@@ -7,7 +7,7 @@ import { type DerivedKeys, type EthQuote, type JointAddress, init } from '@xmrsw
 import { type Address, COUNTER, DEPOSIT_STATE, SWAP_FLAG, SWAP_STATE } from '@xmrswap/protocol';
 import { encodeFunctionData, parseAbi } from 'viem';
 import { type PrivateKeyAccount, privateKeyToAccount } from 'viem/accounts';
-import { ContractError, ETH_SESSION_GAS, ETH_SESSION_GAS_MARGIN_PCT, ETH_SESSION_GAS_PER_CALL, ETH_WATCHER_GAS, ethSessionBudget } from '../../src/ethereum/client.js';
+import { ContractError, ETH_SESSION_GAS, ETH_SESSION_GAS_MARGIN_PCT, ETH_MAKER_GAS, ETH_SESSION_GAS_PER_CALL, ETH_WATCHER_GAS, ethMakerGasLimit, ethSessionBudget } from '../../src/ethereum/client.js';
 import { ethereumCall } from '../../src/flows/execute.js';
 import { buildNotice, jointSpendKey, newSwapNonce, openNotice, swapJointAddress, takerSwapKeys } from '../../src/flows/keys.js';
 import { makerStep } from '../../src/flows/maker.js';
@@ -683,6 +683,125 @@ describe('the wallet-derived key (SPEC 11.3)', () => {
   });
 });
 
+// ------------------------------------------------------------------ the maker's and the registry's calls, for their gas
+
+describe('maker and registry calls (measured for ETH_MAKER_GAS)', () => {
+  const blacklist = (who: Address, on: boolean) => w.send({ to: w.usdc, data: encodeFunctionData({ abi: parseAbi(['function setBlacklisted(address who, bool on)']), functionName: 'setBlacklisted', args: [who, on] }), value: 0n }, w.stranger);
+  const usdcA = () => signQuote({ direction: 0, token: unhex(w.usdc) });
+  const usdcB = (over: Partial<EthQuote> = {}) => signQuote({ token: unhex(w.usdc), ...over, direction: 1 });
+
+  it('direction A, USDC: reject; refund then withhold with evidence, publish, split; release; claim without ready', async () => {
+    // reject
+    {
+      const { q, sig } = await usdcA();
+      const o = await lockA(q, sig, X);
+      await w.exec(o.s, makerStep({ swap: o.s, now: await w.now(), takerProofOk: true, approval: { approve: false, reason: 1 } }), {});
+      expect((await w.swap(o.plan.swapId))!.state).toBe(SWAP_STATE.DONE);
+    }
+    // approve, notice, the taker refunds; the maker withholds with the opening, publishes it; at T_split anyone splits.
+    for (const end of ['split', 'release'] as const) {
+      const { q, sig } = await usdcA();
+      const o = await lockA(q, sig, X);
+      const a = await makerApproves(o.s);
+      const txid = new Uint8Array(32).fill(end === 'split' ? 0xd1 : 0xd2);
+      let s = await notice(a.s, a.share, txid);
+      await w.exec(s, takerStep({ swap: s, now: await w.now(), cancel: true }), { session: o.session }, { secret: o.plan.keys.spend });
+      s = (await w.swap(o.plan.swapId))!;
+      expect(s.state).toBe(SWAP_STATE.HOLD);
+      const evidence = { txid, view: a.share.view };
+      if (end === 'split') {
+        const d = makerStep({ swap: s, now: await w.now(), lockTx: 'prepared', withhold: true });
+        expect(d).toMatchObject({ do: 'call', call: { name: 'withhold', evidence: 'opens' } });
+        await w.exec(s, d, {}, { evidence });
+        s = (await w.swap(o.plan.swapId))!;
+        expect(s.state).toBe(SWAP_STATE.WITHHELD);
+        await w.advanceTo(deadlinesOf('ethereum', s).tSplit!);
+        await w.exec(s, takerStep({ swap: s, now: await w.now() }), {});
+        expect((await w.swap(o.plan.swapId))!).toMatchObject({ state: SWAP_STATE.DONE, depositState: DEPOSIT_STATE.SPLIT });
+      } else {
+        // The opening is published without withholding, then the operator releases the deposit before T_hold.
+        const pub = makerStep({ swap: s, now: await w.now(), lockTx: 'prepared' });
+        expect(pub).toMatchObject({ do: 'call', call: { name: 'publish_evidence' } });
+        await w.exec(s, pub, {}, { evidence });
+        s = (await w.swap(o.plan.swapId))!;
+        expect(s.flags & SWAP_FLAG.EVIDENCE).toBeTruthy();
+        await w.exec(s, makerStep({ swap: s, now: await w.now(), lockTx: 'prepared', release: true }), {});
+        expect((await w.swap(o.plan.swapId))!).toMatchObject({ state: SWAP_STATE.DONE, depositState: DEPOSIT_STATE.RETURNED });
+      }
+    }
+    // claim without ready, paid in USDC to the maker's payout address
+    {
+      const { q, sig } = await usdcA();
+      const o = await lockA(q, sig, X);
+      const a = await makerApproves(o.s);
+      const s = await notice(a.s, a.share, new Uint8Array(32).fill(0xd3));
+      await w.advanceTo(deadlinesOf('ethereum', s).tCo!);
+      await w.exec(s, makerStep({ swap: s, now: await w.now(), lockTx: 'relayed', withoutReady: 'claim' }), {}, { secret: a.share.spend });
+      expect((await w.swap(o.plan.swapId))!.state).toBe(SWAP_STATE.DONE);
+    }
+  });
+
+  it('direction B, USDC: fund with a watcher, freeze by the operator, refund; ready; parked proceeds pushed and withdrawn', async () => {
+    // fund naming a watcher, the operator freezes its own swap, then refunds (Z3)
+    {
+      const { q, sig } = await usdcB({ freezeWindow: FREEZE_WINDOW });
+      const o = await takeB(q, sig, X);
+      const f = await fund(o.s, lower(w.watcher));
+      await w.exec(f.s, takerStep({ swap: f.s, now: await w.now(), makerProofOk: true, paid: true }), { session: o.session }, { notice: buildNotice(f.s, o.plan.keys.encSecret, new Uint8Array(32).fill(0xd4), o.plan.keys.view) });
+      let s = (await w.swap(o.plan.swapId))!;
+      const fz = makerStep({ swap: s, now: await w.now(), freeze: true });
+      expect(fz).toMatchObject({ do: 'call', call: { name: 'freeze' }, caller: 'operator' });
+      await w.exec(s, fz, {});
+      s = (await w.swap(o.plan.swapId))!;
+      expect(s.state).toBe(SWAP_STATE.FROZEN);
+      await w.exec(s, makerStep({ swap: s, now: await w.now(), backOut: true }), {}, { secret: f.share.spend });
+      expect((await w.swap(o.plan.swapId))!.state).toBe(SWAP_STATE.DONE);
+    }
+    // ready by the operator; the claim's proceeds are parked; one balance is pushed by a stranger, one pulled by its owner
+    for (const how of ['push', 'withdraw'] as const) {
+      const account = privateKeyToAccount(hex0x(new Uint8Array(32).fill(how === 'push' ? 0x63 : 0x64)));
+      const fresh = lower(account);
+      const { q, sig } = await usdcB();
+      const o = await takeB(q, sig, X, { payout: fresh });
+      const f = await fund(o.s);
+      await w.exec(f.s, takerStep({ swap: f.s, now: await w.now(), makerProofOk: true, paid: true }), { session: o.session }, { notice: buildNotice(f.s, o.plan.keys.encSecret, new Uint8Array(32).fill(0xd5), o.plan.keys.view) });
+      let s = (await w.swap(o.plan.swapId))!;
+      await w.advanceTo(deadlinesOf('ethereum', s).tReadyMin!);
+      await w.send(w.client.contract.setReady(o.plan.swapId), w.operator);
+      s = (await w.swap(o.plan.swapId))!;
+      expect(s.state).toBe(SWAP_STATE.READY);
+      await blacklist(fresh, true);
+      await w.exec(s, takerStep({ swap: s, now: await w.now(), paid: true }), { session: o.session }, { secret: o.plan.keys.spend });
+      await blacklist(fresh, false);
+      const owed = await w.client.owedOf(w.usdc, fresh, 'latest');
+      expect(owed > 0n).toBe(true);
+      if (how === 'push') await w.send(w.client.contract.pushOwed(w.usdc, fresh), w.stranger);
+      else {
+        await fundForGas(w, fresh);
+        await w.send(w.client.contract.withdrawOwed(w.usdc, fresh), account);
+      }
+      expect(await w.usdcBalance(fresh)).toBe(owed);
+    }
+  });
+
+  it('registry writes: operator, payout, link, pause, epochs, a cancelled quote, a revoked approval', async () => {
+    const m = await w.maker();
+    await w.send(w.client.contract.setPayout(lower(w.payout)), w.owner);
+    await w.send(w.client.contract.setSolanaLink(new Uint8Array(32).fill(8)), w.owner);
+    await w.send(w.client.contract.setPaused(true), w.operator);
+    await w.send(w.client.contract.setPaused(false), w.operator);
+    await w.send(w.client.contract.cancelQuote(999_999n), w.operator);
+    await w.send(w.client.contract.revokeApproval(new Uint8Array(32).fill(0x5a)), w.operator);
+    await w.send(w.client.contract.bumpEpochs(true, true), w.operator);
+    // Setting the current operator again is accepted and bumps both epochs.
+    await w.send(w.client.contract.setOperator(lower(w.operator)), w.owner);
+    const after = await w.maker();
+    expect(after.quoteEpoch).toBe(m.quoteEpoch + 2);
+    expect(after.approvalEpoch).toBe(m.approvalEpoch + 2);
+    expect(after.paused).toBe(false);
+  });
+});
+
 // ------------------------------------------------------------------ gas of the amended calls
 
 describe('gas (Amendment 1)', () => {
@@ -700,6 +819,16 @@ describe('gas (Amendment 1)', () => {
     for (const g of w.gas.filter((x) => !session.has(x.from) && x.fn in ETH_SESSION_GAS)) {
       const figure = ETH_SESSION_GAS[g.fn as keyof typeof ETH_SESSION_GAS];
       expect(g.gasUsed <= (figure * (100n + ETH_SESSION_GAS_MARGIN_PCT)) / 100n, `${g.fn} used ${g.gasUsed}, figure ${figure}`).toBe(true);
+    }
+    // The maker's and the registry's calls: each within its figure plus the margin, and no figure stale by more than a third.
+    const makerFns = Object.keys(ETH_MAKER_GAS) as (keyof typeof ETH_MAKER_GAS)[];
+    for (const fn of makerFns) {
+      const used = dearest.get(fn);
+      expect(used !== undefined, `${fn} was not exercised`).toBe(true);
+      const figure = ETH_MAKER_GAS[fn];
+      expect(used! <= (figure * (100n + ETH_SESSION_GAS_MARGIN_PCT)) / 100n, `${fn} used ${used}, figure ${figure}`).toBe(true);
+      expect(used! * 3n >= figure * 2n, `${fn} used ${used}, figure ${figure}`).toBe(true);
+      expect(ethMakerGasLimit(fn)).toBe((figure * (100n + ETH_SESSION_GAS_MARGIN_PCT)) / 100n);
     }
     for (const fn of ['freeze', 'pushOwed'] as const) {
       const used = dearest.get(fn)!;

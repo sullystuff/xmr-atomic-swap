@@ -6,7 +6,7 @@ import { type DerivedKeys, type EthQuote, type JointAddress, init } from '@xmrsw
 import { type Address, COUNTER, DEPOSIT_STATE, type Hex, SWAP_FLAG, SWAP_STATE } from '@xmrswap/protocol';
 import type { PrivateKeyAccount } from 'viem/accounts';
 import { privateKeyToAccount } from 'viem/accounts';
-import { ContractError, type DecodedEthEvent, ETH_SESSION_GAS, ETH_SESSION_GAS_MARGIN_PCT, ETH_SESSION_GAS_PER_CALL, ethSessionBudget } from '../../src/ethereum/client.js';
+import { ContractError, type DecodedEthEvent, ETH_MAKER_GAS, ETH_SESSION_GAS, ETH_SESSION_GAS_MARGIN_PCT, ETH_SESSION_GAS_PER_CALL, ethSessionBudget } from '../../src/ethereum/client.js';
 import { ethereumCall } from '../../src/flows/execute.js';
 import { buildNotice, checkCounterpartyShare, expectedOpen, jointSpendKey, newSwapNonce, openNotice, secretOpens, swapJointAddress, takerSwapKeys } from '../../src/flows/keys.js';
 import { makerStep } from '../../src/flows/maker.js';
@@ -603,6 +603,12 @@ describe('session budget', () => {
       expect(used <= (figure * (100n + ETH_SESSION_GAS_MARGIN_PCT)) / 100n, `${fn} used ${used}, figure ${figure}`).toBe(true);
       expect(used * 3n >= figure * 2n, `${fn} used ${used}, figure ${figure}`).toBe(true);
       expect(used <= ETH_SESSION_GAS_PER_CALL).toBe(true);
+    }
+    // The maker's and registry's calls seen in this file stay within their figures plus the margin (drift upward fails here too).
+    for (const [fn, used] of all) {
+      if (!(fn in ETH_MAKER_GAS)) continue;
+      const figure = ETH_MAKER_GAS[fn as keyof typeof ETH_MAKER_GAS];
+      expect(used <= (figure * (100n + ETH_SESSION_GAS_MARGIN_PCT)) / 100n, `${fn} used ${used}, figure ${figure}`).toBe(true);
     }
     // Any call at all by anyone fits one budgeted call slot except the opens, which the wallet pays.
     const dearest = w.gas.filter((g) => g.fn !== 'lock' && g.fn !== 'take').reduce((m, g) => (g.gasUsed > m ? g.gasUsed : m), 0n);

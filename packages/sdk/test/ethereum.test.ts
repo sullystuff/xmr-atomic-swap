@@ -9,7 +9,7 @@ import { ethSwapId, init, twinCommitments } from '@xmrswap/core-wasm';
 import { type Address, ETH_ERROR_NAMES, ETH_SWAP_EVENT_NAMES, type Hex, IXmrSwapAbi } from '@xmrswap/protocol';
 import { type Abi, decodeFunctionData, parseTransaction, recoverTransactionAddress, toFunctionSelector } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
-import { ContractError, ETH_DEFAULT_MAX_FEE_PER_GAS, ETH_GAS_CAP, ETH_GAS_CAP_DEFAULT, ETH_SESSION_GAS, ETH_WATCHER_GAS, ethGasCap, ETH_SESSION_GAS_MARGIN_PCT, ETH_SESSION_GAS_PER_CALL, EthereumClient, XmrSwapContract, contractErrorName, ethSessionBudget, secretToUint } from '../src/ethereum/client.js';
+import { ContractError, ETH_DEFAULT_MAX_FEE_PER_GAS, ETH_GAS_CAP, ETH_GAS_CAP_DEFAULT, ETH_MAKER_GAS, ETH_SESSION_GAS, ETH_WATCHER_GAS, ethGasCap, ethMakerGasLimit, ETH_SESSION_GAS_MARGIN_PCT, ETH_SESSION_GAS_PER_CALL, EthereumClient, XmrSwapContract, contractErrorName, ethSessionBudget, secretToUint } from '../src/ethereum/client.js';
 import type { EthSwapStruct } from '../src/machine/view.js';
 import { quoteFromMessage, quoteMessage } from '../src/signing/eip712.js';
 import { priceEthQuote } from '../src/registry/pricing.js';
@@ -242,6 +242,9 @@ describe('EthereumClient over a fake transport', () => {
     // The measured figures fit their caps with the 1.2 factor; the opens have their own.
     for (const [fn, used] of Object.entries({ ...ETH_SESSION_GAS, ...ETH_WATCHER_GAS })) expect((used * 12n) / 10n <= (ETH_GAS_CAP[fn] ?? ETH_GAS_CAP_DEFAULT), fn).toBe(true);
     expect((621_445n * 12n) / 10n <= ETH_GAS_CAP.lock! && (549_071n * 12n) / 10n <= ETH_GAS_CAP.take! && (198_309n * 12n) / 10n <= ETH_GAS_CAP.fund!).toBe(true);
+    // Every maker and registry figure, with the 1.2 factor `send` applies, fits the cap of its call.
+    for (const [fn, used] of Object.entries(ETH_MAKER_GAS)) expect((used * 12n) / 10n <= (ETH_GAS_CAP[fn] ?? ETH_GAS_CAP_DEFAULT), fn).toBe(true);
+    expect(ethMakerGasLimit('fund')).toBe((ETH_MAKER_GAS.fund * 125n) / 100n);
     // A call to another address (a token approve) has the default cap.
     expect(ethGasCap({ to: addr(), data: call.data, value: 0n }, CONTRACT)).toBe(ETH_GAS_CAP_DEFAULT);
 

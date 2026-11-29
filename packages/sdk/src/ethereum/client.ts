@@ -335,6 +335,39 @@ export const ETH_SESSION_GAS_PER_CALL = 273_000n;
 export const ETH_WATCHER_GAS = { freeze: 78_600n, pushOwed: 74_300n } as const;
 
 /**
+ * Gas of the calls a maker's operator, its owner or a third party sends, measured on anvil as
+ * whole transactions, the dearest variant of each (USDC; first write of the slots touched).
+ * The integration suite re-measures on every run and fails when a call exceeds its figure by
+ * more than the margin or the figure is stale by more than a third. `ethMakerGasLimit(fn)` is
+ * the figure plus the margin: a gas limit to sign with instead of an endpoint's estimate.
+ */
+export const ETH_MAKER_GAS = {
+  approve: 93_500n,
+  fund: 222_900n,
+  reject: 93_500n,
+  setReady: 65_600n,
+  freeze: 78_600n,
+  claim: 187_900n,
+  refund: 161_000n,
+  withhold: 143_300n,
+  publishEvidence: 93_800n,
+  releaseDeposit: 83_300n,
+  splitDeposit: 87_300n,
+  pushOwed: 74_300n,
+  withdrawOwed: 75_200n,
+  registerMaker: 141_800n,
+  setOperator: 39_200n,
+  setPayout: 33_200n,
+  setSolanaLink: 60_700n,
+  setPaused: 37_500n,
+  bumpEpochs: 38_600n,
+  cancelQuote: 55_300n,
+  revokeApproval: 55_100n,
+} as const;
+/** `ETH_MAKER_GAS[fn]` plus `ETH_SESSION_GAS_MARGIN_PCT`: the gas limit for that call. */
+export const ethMakerGasLimit = (fn: keyof typeof ETH_MAKER_GAS): bigint => (ETH_MAKER_GAS[fn] * (100n + ETH_SESSION_GAS_MARGIN_PCT)) / 100n;
+
+/**
  * The session budget on Ethereum (SPEC 5.4): four calls at a capped gas price, each sized as
  * the dearest measured session-key call plus 25%. The budget is shown before locking; what is
  * left returns to the taker with a plain transfer at the end. A budget that runs out is a lost
