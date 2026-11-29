@@ -123,7 +123,7 @@ export async function startWorld(o: WorldOpts = {}): Promise<World> {
   await relay.start();
   const ui = await serveWeb(uiPort, {
     solanaRpc: sol.url, ...(eth ? { ethereumRpc: uiEth!.url, ethereumChainId: 31337, contract: eth.contract } : {}), moneroNodes: [NODE_A, uiNodeB.url], moneroNetwork: 'regtest',
-    programId: sol.client.programId, relayUrl: relay.url, mode: o.uiMode ?? 'self-hosted', pollMs: 700, sweepMaxFee: REGTEST_MAX_FEE.toString(),
+    programId: sol.client.programId, relayUrl: relay.url, mode: o.uiMode ?? 'self-hosted', pollMs: 700, sweepMaxFee: REGTEST_MAX_FEE.toString(), walletKeySite: 'xmrswap.example',
   });
 
   const secrets = new Map<string, string>();

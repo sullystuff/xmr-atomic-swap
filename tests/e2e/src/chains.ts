@@ -42,6 +42,8 @@ export interface SolWorld {
   usdc: string;
   genesis: string;
   admin: SolanaSigner;
+  /** `set_caps` by the admin (SPEC 11.1): index 0 SOL (lamports), 1 USDC. A fresh program opens nothing until this ran. */
+  setCaps(maxSwap: [bigint, bigint], maxOpen: [bigint, bigint], on?: boolean): Promise<void>;
   taker: SolanaSigner;
   taker2: SolanaSigner;
   stranger: SolanaSigner;
@@ -60,7 +62,10 @@ export interface SolWorld {
   stop(): Promise<void>;
 }
 
-export async function startSolana(): Promise<SolWorld> {
+/** Caps wide enough that no ordinary scenario meets them. */
+export const WIDE_CAPS = { sol: [10_000n * 1_000_000_000n, 1_000_000n * 1_000_000_000n], usdc: [1_000_000n * 1_000_000n, 100_000_000n * 1_000_000n] } as const;
+
+export async function startSolana(o: { caps?: 'wide' | 'unset' } = {}): Promise<SolWorld> {
   if (!existsSync(SO)) throw new Error(`e2e: ${SO} is missing; build it with \`cd solana/program && cargo build-sbf\``);
   // Chain time starts at the wall clock, so clock-skew warnings appear only after a test warped far ahead.
   const svm = await startSvmRpc({ programs: [{ programId: PROGRAM_ID, soPath: SO }], unixTimestamp: Math.floor(Date.now() / 1000) });
@@ -90,6 +95,7 @@ export async function startSolana(): Promise<SolWorld> {
       if (t > now) await svm.warp(Number(t - now));
     },
     send,
+    setCaps: async (maxSwap, maxOpen, on = true) => void (await send([client.program.setCaps(admin.publicKey, { capsOn: on, maxSwap, maxOpen })], [admin])),
     swap: (ref) => client.getSwap(ref),
     balance: async (pubkey) => (await transport.getAccount(pubkey))?.lamports ?? 0n,
     usdcBalance: (owner) => tokenAmount(ata(owner, usdc).toBase58()),
@@ -100,6 +106,7 @@ export async function startSolana(): Promise<SolWorld> {
     },
     stop: () => svm.stop(),
   };
+  if (o.caps !== 'unset') await w.setCaps([WIDE_CAPS.sol[0], WIDE_CAPS.usdc[0]], [WIDE_CAPS.sol[1], WIDE_CAPS.usdc[1]]);
   return w;
 }
 
@@ -133,12 +140,16 @@ export interface EthWorld {
   setBlacklisted(who: string, on: boolean): Promise<void>;
   treasuryAccrued(): Promise<{ eth: bigint; usdc: bigint }>;
   fund(a: string, wei?: bigint, usdc?: bigint): Promise<void>;
+  /** A call sent by the contract's owner (anvil's first account, unlocked), mined before this returns. */
+  asOwner(call: EthCall): Promise<void>;
+  /** `setCaps` by the owner (SPEC 11.1); `token` is ETH_NATIVE or the USDC address. */
+  setCaps(token: Address, maxSwap: bigint, maxOpen: bigint): Promise<void>;
   stop(): Promise<void>;
 }
 
 export const ethAccount = (n: number): PrivateKeyAccount => privateKeyToAccount(hex0x(fill(n)));
 
-export async function startEthereum(): Promise<EthWorld> {
+export async function startEthereum(o: { caps?: 'wide' | 'unset' } = {}): Promise<EthWorld> {
   const port = await freePort();
   const url = `http://127.0.0.1:${port}`;
   // --slots-in-an-epoch 1: `safe` is one block and `finalized` two blocks behind the head, so finality
@@ -196,8 +207,16 @@ export async function startEthereum(): Promise<EthWorld> {
       if (wei > 0n) await rpc('anvil_setBalance', [a, `0x${wei.toString(16)}`]);
       if (usdcAmount > 0n) await w.send({ to: usdc, data: encodeFunctionData({ abi: USDC_ABI, functionName: 'mint', args: [a as Address, usdcAmount] }), value: 0n }, stranger);
     },
+    async asOwner(call) {
+      const hash = await rpc<Hex>('eth_sendTransaction', [{ from: DEPLOYER, to: call.to, data: call.data, value: `0x${(call.value ?? 0n).toString(16)}` }]);
+      await client.waitMined(hash, { intervalMs: 100 });
+    },
+    setCaps: (token, maxSwap, maxOpen) => w.asOwner(client.contract.setCaps(token, maxSwap, maxOpen)),
     stop: () => proc.stop(2_000),
   };
+  // The deploy script leaves explicit caps (100 ETH / 1,000 ETH, 250,000 / 2,500,000 USDC) with the switch on.
+  // 'unset' puts back what a real fresh deployment has: switch on, every cap zero.
+  if (o.caps === 'unset') for (const t of [ETH_NATIVE, usdc]) await w.setCaps(t, 0n, 0n);
   await w.fund(stranger.address);
   for (const a of [taker, taker2, taker3]) await w.fund(a.address, 1000n * 10n ** 18n, 1_000_000_000_000n);
   return w;

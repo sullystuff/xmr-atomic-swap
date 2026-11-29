@@ -58,7 +58,7 @@ export class RogueMaker {
     for (const s of [this.owner, this.operator, this.payout]) await sol.fund(s.publicKey);
     await sol.send([c.program.registerMaker({ owner: this.owner.publicKey, operator: this.operator.publicKey, payout: this.payout.publicKey, encKey: this.enc.encPub })], [this.owner]);
     this.pda = c.program.makerPda(this.owner.publicKey).toBase58();
-    const t: OfferTerms = { mode: 0, minXmr: XMR / 100n, maxXmr: 5n * XMR, validSecs: 3600, priceAbove: [0n, 0n, 0n], depthAbove: [0n, 0n, 0n], depths: Uint8Array.of(2, 0, 0), depBps: 100, wA: 60, wN: 600, dC: 5400, wC: 1800, wF: 604_800, ...terms };
+    const t: OfferTerms = { mode: 0, minXmr: XMR / 100n, maxXmr: 5n * XMR, validSecs: 3600, priceAbove: [0n, 0n, 0n], depthAbove: [0n, 0n, 0n], depths: Uint8Array.of(2, 0, 0), depBps: 100, wA: 60, wN: 600, dC: 5400, wC: 1800, wF: 604_800, wZ: 0, ...terms };
     await sol.send([c.program.setOffer(this.operator.publicKey, this.pda, 0, 0, t)], [this.operator]);
     await this.refresh(price);
   }
