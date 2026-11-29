@@ -27,11 +27,13 @@ export const DEFAULT_SETTINGS_FILE = 'xmrswap.toml';
 export type MoneroNetwork = 'mainnet' | 'stagenet' | 'testnet' | 'regtest';
 const NETWORKS: readonly MoneroNetwork[] = ['mainnet', 'stagenet', 'testnet', 'regtest'];
 
+export type WatcherTable = 'watcher' | 'watcher.margins' | 'watcher.monero' | 'watcher.rate_limit' | 'watcher.solana' | 'watcher.ethereum';
+
 export interface SettingDef {
   /** TOML table: `ui`, `relay` or `relay.rate_limit`. */
-  table: 'ui' | 'relay' | 'relay.rate_limit';
+  table: 'ui' | 'relay' | 'relay.rate_limit' | WatcherTable;
   key: string;
-  /** Environment variable that overrides the file. */
+  /** Environment variable that overrides the file; empty when the setting has none. */
   env: string;
   /** The default as TOML source text. */
   defaultToml: string;
@@ -134,6 +136,33 @@ export const SETTINGS: readonly SettingDef[] = [
   },
   {
     table: 'ui',
+    key: 'wallet_key_site',
+    env: 'XMRSWAP_UI_WALLET_KEY_SITE',
+    defaultToml: '""',
+    defaultNote: 'unset: the project owner has not chosen the name, and the wallet-key mode shows as unavailable',
+    effect:
+      'The site name written into the message a wallet signs in the optional wallet-key mode, for example "swap.example.org" (a host name only: no https://, no port, no path). Every key of that mode is derived from the signature of that message, so the name is part of the keys: changing it later changes every derived key, and swaps opened under the old name can then only be reached with the old name or a recovery file. Leave it unset unless the project has published the name; while it is unset the page offers only the recovery file.',
+  },
+  {
+    table: 'ui',
+    key: 'hosted_watcher_url',
+    env: 'XMRSWAP_UI_HOSTED_WATCHER_URL',
+    defaultToml: '""',
+    defaultNote: 'unset: the page offers no site watcher',
+    effect:
+      'Address of a watcher service that the page offers to every visitor as "this site\'s watcher", for example "https://watcher.example.org". The page asks that service for its keys and shows them before a swap names it. Whoever runs it sees each swap handed to it. Leave it unset on your own machine: a watcher you run yourself is entered on the page\'s Settings page instead.',
+  },
+  {
+    table: 'ui',
+    key: 'watcher_upstream',
+    env: 'XMRSWAP_UI_WATCHER_UPSTREAM',
+    defaultToml: '""',
+    defaultNote: 'unset: the bundle forwards nothing to a watcher',
+    effect:
+      'Address of your own watcher service, for example "http://127.0.0.1:8790" or "https://watcher.example.org". When set, the UI server passes requests under /watch/ on to it and the page is told that your watcher is at the page\'s own address. This is how the page reaches your watcher: a browser page cannot call a watcher at another address directly, because the watcher sends no cross-origin headers. Nothing else is forwarded there, and no watcher is started by this setting.',
+  },
+  {
+    table: 'ui',
     key: 'poll_ms',
     env: 'XMRSWAP_UI_POLL_MS',
     defaultToml: '4000',
@@ -230,6 +259,51 @@ export const SETTINGS: readonly SettingDef[] = [
   },
 ];
 
+
+/** The watcher's own settings (`packages/watcher`), under `[watcher]`. A test holds this list to the watcher's real keys. */
+const WATCHER_SETTINGS: readonly SettingDef[] = [
+  { table: 'watcher', key: 'bind', env: 'WATCHER_BIND', defaultToml: '"127.0.0.1:8790"', effect: 'Address the watcher listens on. Localhost only. The watcher refuses any other address unless `allow_non_loopback` is set. Never publish this port: people who use your watcher reach it through a TLS reverse proxy or an onion service that you put in front.' },
+  { table: 'watcher', key: 'allow_non_loopback', env: 'WATCHER_ALLOW_NON_LOOPBACK', defaultToml: 'false', effect: 'Allow `bind` to be an address other than localhost, on purpose (for example inside a container whose port goes only to a reverse proxy).' },
+  { table: 'watcher', key: 'trust_proxy_hops', env: 'WATCHER_TRUST_PROXY_HOPS', defaultToml: '0', effect: 'Number of reverse proxies in front of the watcher whose X-Forwarded-For header is trusted for the per-address limits. 0 uses the address that connected.' },
+  { table: 'watcher', key: 'data_dir', env: 'WATCHER_DATA_DIR', defaultToml: '"./watcher-data"', effect: 'Directory holding the watcher\'s keystore (its two fee keys, sealed under the passphrase) and its database of open watches. A relative path is taken from the deploy/ directory. Back it up and keep it private.' },
+  { table: 'watcher', key: 'passphrase_env', env: 'WATCHER_PASSPHRASE_ENV', defaultToml: '"WATCHER_PASSPHRASE"', effect: 'NAME of the environment variable holding the keystore passphrase. The passphrase itself never goes in this file.' },
+  { table: 'watcher', key: 'network', env: 'WATCHER_NETWORK', defaultToml: '"mainnet"', effect: 'Monero network of the swaps it watches: "mainnet", "stagenet", "testnet" or "regtest".' },
+  { table: 'watcher', key: 'poll_secs', env: 'WATCHER_POLL_SECS', defaultToml: '15', effect: 'Seconds between passes over the watched swaps.' },
+  { table: 'watcher', key: 'max_swaps', env: 'WATCHER_MAX_SWAPS', defaultToml: '200', effect: 'Most swaps watched at once. Further requests are refused with `full`.' },
+  { table: 'watcher', key: 'retention_days', env: 'WATCHER_RETENTION_DAYS', defaultToml: '30', effect: 'Days the record of a finished watch is kept. The key that opens the swap\'s lock notice is deleted the moment the watch ends, whatever this says.' },
+  { table: 'watcher', key: 'stop_confirmations', env: '', defaultToml: '3', effect: 'A swap must be seen finished this many passes in a row before its watch is closed, so one wrong answer from an endpoint ends nothing.' },
+  { table: 'watcher', key: 'debug_log', env: 'WATCHER_DEBUG_LOG', defaultToml: 'false', effect: 'When true the watcher logs swap references and client addresses, and prints a warning that it does. Request bodies and keys are never logged. Leave it off.' },
+  { table: 'watcher.margins', key: 'min_lead_secs', env: '', defaultToml: '120', effect: 'A watch is refused when fewer than this many seconds remain before the last moment a pause can still be sent: the watcher would be promising what it cannot do.' },
+  { table: 'watcher.margins', key: 'attempt_timeout_secs', env: '', defaultToml: '150', effect: 'Seconds a sent pause may stay unseen on-chain before it is sent again or replaced.' },
+  { table: 'watcher.margins', key: 'request_max_age_secs', env: '', defaultToml: '3600', effect: 'A watch request older than this is refused.' },
+  { table: 'watcher.margins', key: 'request_clock_skew_secs', env: '', defaultToml: '1800', effect: 'How far the time in a watch request may lie ahead of the chain clock the watcher reads, or behind the swap\'s own lock time. It has to cover how far the finalized clock runs behind real time (about 15 minutes on Ethereum).' },
+  { table: 'watcher.monero', key: 'nodes', env: 'WATCHER_MONERO_NODES', commented: true, defaultToml: '[]', defaultNote: 'the nodes of `[relay] monero_nodes`', effect: 'Monero nodes the watcher checks locks against: two or more run by different people, or exactly one of your own with `own_node = true`. Every node must answer and agree before a lock counts as confirmed, so broken nodes cause wrong pauses. The environment variable takes a comma-separated list.' },
+  { table: 'watcher.monero', key: 'own_node', env: 'WATCHER_MONERO_OWN_NODE', commented: true, defaultToml: 'false', defaultNote: 'the value of `[ui] own_node` when `nodes` is not set here', effect: 'Declare the single node above to be your own.' },
+  { table: 'watcher.rate_limit', key: 'requests_per_minute', env: '', defaultToml: '60', effect: 'Requests one client address may make per minute.' },
+  { table: 'watcher.rate_limit', key: 'registrations_per_minute', env: '', defaultToml: '10', effect: 'Watch requests one client address may make per minute.' },
+  { table: 'watcher.rate_limit', key: 'max_body_bytes', env: '', defaultToml: '1024', effect: 'Largest request body accepted, in bytes. A watch request is about 250.' },
+  { table: 'watcher.solana', key: 'rpc_url_env', env: '', commented: true, defaultToml: '"SOLANA_RPC_URL"', effect: 'NAME of the environment variable holding the Solana RPC URL the watcher uses. The table `[watcher.solana]` must be present for the watcher to serve Solana swaps; at least one of `[watcher.solana]` and `[watcher.ethereum]` is required to start it.' },
+  { table: 'watcher.solana', key: 'program_id', env: 'WATCHER_SOLANA_PROGRAM_ID', commented: true, defaultToml: JSON.stringify(PROGRAM_ID), defaultNote: 'pinned by the release', effect: 'The swap program. The watcher signs a pause only for this program.' },
+  { table: 'watcher.solana', key: 'genesis_hash', env: '', commented: true, defaultToml: '""', defaultNote: 'not checked', effect: 'Genesis hash of the cluster. When set, an endpoint of another cluster is refused at start.' },
+  { table: 'watcher.solana', key: 'commitment', env: '', commented: true, defaultToml: '"finalized"', effect: 'Level swaps and the clock are read at: "finalized" or "confirmed".' },
+  { table: 'watcher.solana', key: 'priority_fee_micro_lamports', env: '', commented: true, defaultToml: '0', effect: 'Priority fee of a pause, in micro-lamports per compute unit.' },
+  { table: 'watcher.solana', key: 'max_compute_units', env: '', commented: true, defaultToml: '200000', effect: 'Upper bound of the compute-unit limit of a pause.' },
+  { table: 'watcher.solana', key: 'per_swap_limit_lamports', env: '', commented: true, defaultToml: '100000', effect: 'Most the watcher will spend on one swap, in lamports. A pause that would exceed it is not sent.' },
+  { table: 'watcher.solana', key: 'per_day_limit_lamports', env: '', commented: true, defaultToml: '5000000', effect: 'Most the watcher will spend in one UTC day, in lamports.' },
+  { table: 'watcher.ethereum', key: 'rpc_url_env', env: '', commented: true, defaultToml: '"ETHEREUM_RPC_URL"', effect: 'NAME of the environment variable holding the Ethereum RPC URL the watcher uses. The table `[watcher.ethereum]` must be present for the watcher to serve Ethereum swaps.' },
+  { table: 'watcher.ethereum', key: 'contract', env: 'WATCHER_ETHEREUM_CONTRACT', commented: true, defaultToml: JSON.stringify(CONTRACT_ADDRESS ?? '<contract address>'), defaultNote: 'none while no contract is deployed; must be set', effect: 'The swap contract. The watcher signs a pause only for this contract.' },
+  { table: 'watcher.ethereum', key: 'chain_id', env: 'WATCHER_ETHEREUM_CHAIN_ID', commented: true, defaultToml: String(CONTRACT_CHAIN_ID ?? 1), defaultNote: 'required; 1 is mainnet', effect: 'Chain id the watcher signs for.' },
+  { table: 'watcher.ethereum', key: 'read_tag', env: '', commented: true, defaultToml: '"finalized"', effect: 'Block tag swaps and the clock are read at: "finalized", "safe" or "latest".' },
+  { table: 'watcher.ethereum', key: 'max_fee_per_gas_gwei', env: '', commented: true, defaultToml: '100', effect: 'The watcher never signs a pause priced above this, in gwei per gas.' },
+  { table: 'watcher.ethereum', key: 'priority_fee_gwei', env: '', commented: true, defaultToml: '1', effect: 'Tip added to a pause, in gwei per gas.' },
+  { table: 'watcher.ethereum', key: 'per_swap_limit_wei', env: '', commented: true, defaultToml: '"30000000000000000"', effect: 'Most the watcher will spend on one swap, in wei (a string: the number is too large for a plain integer).' },
+  { table: 'watcher.ethereum', key: 'per_day_limit_wei', env: '', commented: true, defaultToml: '"300000000000000000"', effect: 'Most the watcher will spend in one UTC day, in wei.' },
+];
+
+/** Every setting of the single settings file: the bundle's own, then the optional watcher's. */
+export const ALL_SETTINGS: readonly SettingDef[] = [...SETTINGS, ...WATCHER_SETTINGS];
+export { WATCHER_SETTINGS };
+
 export interface UiSettings {
   listenHost: string;
   listenPort: number;
@@ -248,12 +322,20 @@ export interface UiSettings {
   moneroNetwork: MoneroNetwork;
   ownNode: boolean;
   pollMs: number;
+  /** Where `/watch/` is forwarded to; empty = nowhere. */
+  watcherUpstream: string;
+  /** Empty = unset. */
+  walletKeySite: string;
+  /** Empty = unset. */
+  hostedWatcherUrl: string;
 }
 
 export interface BundleSettings {
   ui: UiSettings;
   /** What the relay is started with. `trustProxyHops` already counts the UI server. */
   relay: RelayConfig;
+  /** The `[watcher]` table as written (keys checked, values not): the watcher command validates it when it is used. */
+  watcherTable: Record<string, unknown>;
   /** The file the settings were read from, or `null` when only defaults and the environment were used. */
   file: string | null;
 }
@@ -314,7 +396,7 @@ export function loadSettings(opts: LoadOptions = {}): BundleSettings {
       throw new ConfigError(`settings file: ${(e as Error).message}`);
     }
   }
-  for (const k of Object.keys(doc)) if (k !== 'ui' && k !== 'relay') throw new ConfigError(`settings file: unknown table or key "${k}" (expected [ui] and [relay])`);
+  for (const k of Object.keys(doc)) if (k !== 'ui' && k !== 'relay' && k !== 'watcher') throw new ConfigError(`settings file: unknown table or key "${k}" (expected [ui], [relay] and [watcher])`);
   const table = (name: string): Record<string, unknown> => {
     const t = doc[name] ?? {};
     if (typeof t !== 'object' || t === null || Array.isArray(t)) throw new ConfigError(`[${name}]: expected a table`);
@@ -358,6 +440,30 @@ export function loadSettings(opts: LoadOptions = {}): BundleSettings {
   const pollRaw = pick('poll_ms');
   const pollMs = typeof pollRaw === 'string' && /^\d+$/.test(pollRaw) ? Number(pollRaw) : pollRaw;
   if (typeof pollMs !== 'number' || !Number.isSafeInteger(pollMs) || pollMs < 1000 || pollMs > 60_000) throw new ConfigError('ui.poll_ms: expected a whole number of milliseconds from 1000 to 60000');
+  const watcherUpstream = str(pick('watcher_upstream'), 'ui.watcher_upstream').replace(/\/+$/, '');
+  if (watcherUpstream !== '') {
+    let u: URL | null = null;
+    try {
+      u = new URL(watcherUpstream);
+    } catch {
+      /* reported below */
+    }
+    if (!u || (u.protocol !== 'http:' && u.protocol !== 'https:') || u.username || u.password || u.search || u.hash || (u.pathname !== '/' && u.pathname !== ''))
+      throw new ConfigError('ui.watcher_upstream: expected http(s)://host[:port] with no path, credentials or query, or empty');
+  }
+  const walletKeySite = str(pick('wallet_key_site'), 'ui.wallet_key_site');
+  if (walletKeySite !== '' && !/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(walletKeySite))
+    throw new ConfigError('ui.wallet_key_site: expected a lower-case host name such as "swap.example.org" (no scheme, port or path), or empty');
+  const hostedWatcherUrl = str(pick('hosted_watcher_url'), 'ui.hosted_watcher_url').replace(/\/+$/, '');
+  if (hostedWatcherUrl !== '') {
+    let u: URL | null = null;
+    try {
+      u = new URL(hostedWatcherUrl);
+    } catch {
+      /* reported below */
+    }
+    if (!u || (u.protocol !== 'http:' && u.protocol !== 'https:') || u.username || u.password || u.search || u.hash) throw new ConfigError('ui.hosted_watcher_url: expected an http or https URL without credentials or query, or empty');
+  }
   const ethereumRpcUrl = httpUrlFromEnv(env, str(pick('ethereum_rpc_url_env'), 'ui.ethereum_rpc_url_env'), 'ui.ethereum_rpc_url_env');
 
   // The [relay] table is a relay.toml: the relay's own loader validates it and applies RELAY_*.
@@ -393,10 +499,50 @@ export function loadSettings(opts: LoadOptions = {}): BundleSettings {
       moneroNetwork: network,
       ownNode,
       pollMs,
+      watcherUpstream,
+      walletKeySite,
+      hostedWatcherUrl,
     },
     relay,
+    watcherTable: checkWatcherKeys(table('watcher')),
     file: opts.file ?? null,
   };
+}
+
+/** Unknown keys under `[watcher]` are errors at every start, like everywhere else in the file. Values are checked by the watcher itself. */
+function checkWatcherKeys(t: Record<string, unknown>): Record<string, unknown> {
+  const known = (tableName: string): string[] => WATCHER_SETTINGS.filter((d) => d.table === tableName).map((d) => d.key);
+  const subs = ['margins', 'monero', 'rate_limit', 'solana', 'ethereum'];
+  for (const [k, v] of Object.entries(t)) {
+    if (subs.includes(k)) {
+      if (typeof v !== 'object' || v === null || Array.isArray(v)) throw new ConfigError(`[watcher.${k}]: expected a table`);
+      for (const kk of Object.keys(v)) if (!known(`watcher.${k}`).includes(kk)) throw new ConfigError(`settings file: unknown key "watcher.${k}.${kk}"`);
+    } else if (!known('watcher').includes(k)) throw new ConfigError(`settings file: unknown key "watcher.${k}"`);
+  }
+  return t;
+}
+
+/**
+ * The `[watcher]` table as a watcher.toml, with what the bundle fills in when the file leaves it
+ * out: the release's program id, and the Monero nodes of `[relay]`. The watcher's own loader
+ * validates the result and applies the `WATCHER_*` variables.
+ */
+export function watcherToml(s: BundleSettings): string {
+  const t = structuredClone(s.watcherTable) as Record<string, Record<string, unknown> | unknown>;
+  const sol = t['solana'] as Record<string, unknown> | undefined;
+  if (sol && sol['program_id'] === undefined) sol['program_id'] = s.relay.programId ?? PROGRAM_ID;
+  const eth = t['ethereum'] as Record<string, unknown> | undefined;
+  if (eth) {
+    if (eth['contract'] === undefined && s.ui.contractAddress) eth['contract'] = s.ui.contractAddress;
+    if (eth['chain_id'] === undefined) eth['chain_id'] = s.ui.ethereumChainId;
+  }
+  const monero = { ...((t['monero'] as Record<string, unknown> | undefined) ?? {}) };
+  if (monero['nodes'] === undefined && s.relay.moneroNodes.length > 0) {
+    monero['nodes'] = s.relay.moneroNodes;
+    if (monero['own_node'] === undefined) monero['own_node'] = s.ui.ownNode;
+  }
+  t['monero'] = monero;
+  return stringifyToml(t as Record<string, unknown>);
 }
 
 /**
@@ -449,15 +595,25 @@ export function exampleToml(): string {
     '# This file is generated: `pnpm --filter @xmrswap/deploy run docs` rewrites it.',
   ];
   let current = '';
-  for (const s of SETTINGS) {
+  for (const s of ALL_SETTINGS) {
+    // Opt-in tables (a chain the watcher serves) are shown commented out: uncommenting the header switches them on.
+    const c = s.commented ? '# ' : '';
     if (s.table !== current) {
       current = s.table;
-      lines.push('', `[${current}]`);
+      if (current === 'watcher')
+        lines.push(
+          '',
+          '# ---------------------------------------------------------------------------------------------',
+          '# The optional watcher (docs/self-hosting/watcher.md). Nothing below is used by the start',
+          '# command: a watcher runs only when you start it with `pnpm --filter @xmrswap/deploy run watcher start`.',
+          '# ---------------------------------------------------------------------------------------------',
+        );
+      lines.push('', `${c}[${current}]`);
     }
     lines.push('');
     for (const l of wrap(s.effect)) lines.push(`# ${l}`);
-    lines.push(`# Environment: ${s.env}${s.defaultNote ? `. Default: ${s.defaultNote}.` : ''}`);
-    lines.push(`${s.key} = ${s.defaultToml}`);
+    lines.push(`# Environment: ${s.env || 'none'}${s.defaultNote ? `. Default: ${s.defaultNote}.` : ''}`);
+    lines.push(`${c}${s.key} = ${s.defaultToml}`);
   }
   return `${lines.join('\n')}\n`;
 }
@@ -465,11 +621,11 @@ export function exampleToml(): string {
 const cell = (s: string): string => s.replace(/\|/g, '\\|');
 
 /** The Markdown table of the bundle's settings for the configuration reference. */
-export function settingsTable(): string {
+export function settingsTable(list: readonly SettingDef[] = SETTINGS): string {
   const rows = ['| Setting | Environment variable | Default | What it does |', '| --- | --- | --- | --- |'];
-  for (const s of SETTINGS) {
+  for (const s of list) {
     const def = `\`${s.defaultToml}\`${s.defaultNote ? ` (${s.defaultNote})` : ''}`;
-    rows.push(`| \`[${s.table}] ${s.key}\` | \`${s.env}\` | ${cell(def)} | ${cell(s.effect)} |`);
+    rows.push(`| \`[${s.table}] ${s.key}\` | ${s.env ? `\`${s.env}\`` : 'none'} | ${cell(def)} | ${cell(s.effect)} |`);
   }
   return rows.join('\n');
 }
@@ -507,6 +663,10 @@ export const PAGE_SETTINGS: readonly PageSettingDef[] = [
   { key: 'theme', defaultJson: '"system"', bundle: null, effect: 'Appearance: `system`, `light` or `dark`.' },
   { key: 'pollMs', defaultJson: '4000', bundle: '`[ui] poll_ms`', effect: 'How often the page re-reads chain state, in milliseconds. Raise it if your RPC provider rate-limits you.' },
   { key: 'sweepMaxFee', defaultJson: '""', bundle: null, effect: 'Override of the Monero sweep fee cap, in piconero. Empty uses the protocol cap. For test networks only.' },
+  { key: 'walletKeySite', defaultJson: '""', bundle: '`[ui] wallet_key_site`, when it is set', effect: 'The site name in the wallet-key message. Empty means the owner has not chosen it: the wallet-key mode is shown as unavailable.' },
+  { key: 'hostedWatcherUrl', defaultJson: '""', bundle: '`[ui] hosted_watcher_url`, when it is set', effect: "The watcher this site offers to its visitors. Empty means none." },
+  { key: 'watcherUrl', defaultJson: '""', bundle: "the page's own address, when `[ui] watcher_upstream` is set", effect: 'A watcher you run yourself. You enter it on the Settings page; it is offered when you open a swap whose offer allows a pause.' },
+  { key: 'watcherKey', defaultJson: '""', bundle: null, effect: "The Solana key your own watcher must answer with. If set, a watcher at that address answering with another key is refused." },
 ];
 
 export function pageSettingsTable(): string {
@@ -520,6 +680,7 @@ export const OTHER_ENV: readonly { env: string; effect: string }[] = [
   { env: SETTINGS_FILE_ENV, effect: 'Path of the settings file. Without it, `xmrswap.toml` in `deploy/` is used if it exists; otherwise defaults and environment variables only.' },
   { env: 'SOLANA_RPC_URL', effect: 'The Solana RPC URL (the name can be changed with `[relay] solana_rpc_url_env`). No default.' },
   { env: 'ETHEREUM_RPC_URL', effect: 'The Ethereum RPC URL (the name can be changed with `[ui] ethereum_rpc_url_env`). Optional.' },
+  { env: 'WATCHER_PASSPHRASE', effect: 'Only for the optional watcher: the passphrase that seals its keystore (the name can be changed with `[watcher] passphrase_env`).' },
 ];
 
 export function otherEnvTable(): string {
@@ -543,6 +704,12 @@ export function generatedDocs(): string {
     '## Other environment variables',
     '',
     otherEnvTable(),
+    '',
+    '## Watcher settings',
+    '',
+    'Used only by the optional watcher (`run watcher start`); see [Running a watcher](watcher.md). The tables `[watcher.solana]` and `[watcher.ethereum]` are shown commented out in the example file: a chain is served only when its table is present.',
+    '',
+    settingsTable(WATCHER_SETTINGS),
     '',
     '## Settings in the browser',
     '',

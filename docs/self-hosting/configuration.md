@@ -71,6 +71,9 @@ The three tables below are generated from the code and checked by the bundle's t
 | `[ui] contract_address` | `XMRSWAP_UI_CONTRACT_ADDRESS` | `""` (pinned by the release; empty while no contract is deployed) | Ethereum contract address given to the page. Leave it alone unless you are testing: it must equal the published address, and the page shows it for checking. |
 | `[ui] monero_network` | `XMRSWAP_UI_MONERO_NETWORK` | `"mainnet"` | Monero network the page expects its nodes to be on: "mainnet", "stagenet", "testnet" or "regtest". |
 | `[ui] own_node` | `XMRSWAP_UI_OWN_NODE` | `false` | Set to true only if `monero_nodes` lists exactly one node and you run that node yourself. With false, the page needs two or more nodes and refuses to count a lock as confirmed unless they agree. |
+| `[ui] wallet_key_site` | `XMRSWAP_UI_WALLET_KEY_SITE` | `""` (unset: the project owner has not chosen the name, and the wallet-key mode shows as unavailable) | The site name written into the message a wallet signs in the optional wallet-key mode, for example "swap.example.org" (a host name only: no https://, no port, no path). Every key of that mode is derived from the signature of that message, so the name is part of the keys: changing it later changes every derived key, and swaps opened under the old name can then only be reached with the old name or a recovery file. Leave it unset unless the project has published the name; while it is unset the page offers only the recovery file. |
+| `[ui] hosted_watcher_url` | `XMRSWAP_UI_HOSTED_WATCHER_URL` | `""` (unset: the page offers no site watcher) | Address of a watcher service that the page offers to every visitor as "this site's watcher", for example "https://watcher.example.org". The page asks that service for its keys and shows them before a swap names it. Whoever runs it sees each swap handed to it. Leave it unset on your own machine: a watcher you run yourself is entered on the page's Settings page instead. |
+| `[ui] watcher_upstream` | `XMRSWAP_UI_WATCHER_UPSTREAM` | `""` (unset: the bundle forwards nothing to a watcher) | Address of your own watcher service, for example "http://127.0.0.1:8790" or "https://watcher.example.org". When set, the UI server passes requests under /watch/ on to it and the page is told that your watcher is at the page's own address. This is how the page reaches your watcher: a browser page cannot call a watcher at another address directly, because the watcher sends no cross-origin headers. Nothing else is forwarded there, and no watcher is started by this setting. |
 | `[ui] poll_ms` | `XMRSWAP_UI_POLL_MS` | `4000` | How often the page re-reads chain state, in milliseconds (1000 to 60000). Raise it if your Solana RPC provider rate-limits you. A slower page notices the maker's steps later, so do not raise it far. |
 | `[relay] bind` | `RELAY_BIND` | `"127.0.0.1:8787"` | Address the relay itself listens on. The browser never calls it directly; the UI server passes requests on to it. Localhost only unless changed on purpose. |
 | `[relay] tor_socks` | `RELAY_TOR_SOCKS` | `"127.0.0.1:9050"` | Address of the Tor client's SOCKS5 proxy. 9050 is Tor's standard port; Tor Browser uses 9150. The bundle does not start Tor: it only connects to this address. Onion names are resolved by Tor, never by the relay. |
@@ -91,6 +94,50 @@ The three tables below are generated from the code and checked by the bundle's t
 | `XMRSWAP_SELFHOST_CONFIG` | Path of the settings file. Without it, `xmrswap.toml` in `deploy/` is used if it exists; otherwise defaults and environment variables only. |
 | `SOLANA_RPC_URL` | The Solana RPC URL (the name can be changed with `[relay] solana_rpc_url_env`). No default. |
 | `ETHEREUM_RPC_URL` | The Ethereum RPC URL (the name can be changed with `[ui] ethereum_rpc_url_env`). Optional. |
+| `WATCHER_PASSPHRASE` | Only for the optional watcher: the passphrase that seals its keystore (the name can be changed with `[watcher] passphrase_env`). |
+
+## Watcher settings
+
+Used only by the optional watcher (`run watcher start`); see [Running a watcher](watcher.md). The tables `[watcher.solana]` and `[watcher.ethereum]` are shown commented out in the example file: a chain is served only when its table is present.
+
+| Setting | Environment variable | Default | What it does |
+| --- | --- | --- | --- |
+| `[watcher] bind` | `WATCHER_BIND` | `"127.0.0.1:8790"` | Address the watcher listens on. Localhost only. The watcher refuses any other address unless `allow_non_loopback` is set. Never publish this port: people who use your watcher reach it through a TLS reverse proxy or an onion service that you put in front. |
+| `[watcher] allow_non_loopback` | `WATCHER_ALLOW_NON_LOOPBACK` | `false` | Allow `bind` to be an address other than localhost, on purpose (for example inside a container whose port goes only to a reverse proxy). |
+| `[watcher] trust_proxy_hops` | `WATCHER_TRUST_PROXY_HOPS` | `0` | Number of reverse proxies in front of the watcher whose X-Forwarded-For header is trusted for the per-address limits. 0 uses the address that connected. |
+| `[watcher] data_dir` | `WATCHER_DATA_DIR` | `"./watcher-data"` | Directory holding the watcher's keystore (its two fee keys, sealed under the passphrase) and its database of open watches. A relative path is taken from the deploy/ directory. Back it up and keep it private. |
+| `[watcher] passphrase_env` | `WATCHER_PASSPHRASE_ENV` | `"WATCHER_PASSPHRASE"` | NAME of the environment variable holding the keystore passphrase. The passphrase itself never goes in this file. |
+| `[watcher] network` | `WATCHER_NETWORK` | `"mainnet"` | Monero network of the swaps it watches: "mainnet", "stagenet", "testnet" or "regtest". |
+| `[watcher] poll_secs` | `WATCHER_POLL_SECS` | `15` | Seconds between passes over the watched swaps. |
+| `[watcher] max_swaps` | `WATCHER_MAX_SWAPS` | `200` | Most swaps watched at once. Further requests are refused with `full`. |
+| `[watcher] retention_days` | `WATCHER_RETENTION_DAYS` | `30` | Days the record of a finished watch is kept. The key that opens the swap's lock notice is deleted the moment the watch ends, whatever this says. |
+| `[watcher] stop_confirmations` | none | `3` | A swap must be seen finished this many passes in a row before its watch is closed, so one wrong answer from an endpoint ends nothing. |
+| `[watcher] debug_log` | `WATCHER_DEBUG_LOG` | `false` | When true the watcher logs swap references and client addresses, and prints a warning that it does. Request bodies and keys are never logged. Leave it off. |
+| `[watcher.margins] min_lead_secs` | none | `120` | A watch is refused when fewer than this many seconds remain before the last moment a pause can still be sent: the watcher would be promising what it cannot do. |
+| `[watcher.margins] attempt_timeout_secs` | none | `150` | Seconds a sent pause may stay unseen on-chain before it is sent again or replaced. |
+| `[watcher.margins] request_max_age_secs` | none | `3600` | A watch request older than this is refused. |
+| `[watcher.margins] request_clock_skew_secs` | none | `1800` | How far the time in a watch request may lie ahead of the chain clock the watcher reads, or behind the swap's own lock time. It has to cover how far the finalized clock runs behind real time (about 15 minutes on Ethereum). |
+| `[watcher.monero] nodes` | `WATCHER_MONERO_NODES` | `[]` (the nodes of `[relay] monero_nodes`) | Monero nodes the watcher checks locks against: two or more run by different people, or exactly one of your own with `own_node = true`. Every node must answer and agree before a lock counts as confirmed, so broken nodes cause wrong pauses. The environment variable takes a comma-separated list. |
+| `[watcher.monero] own_node` | `WATCHER_MONERO_OWN_NODE` | `false` (the value of `[ui] own_node` when `nodes` is not set here) | Declare the single node above to be your own. |
+| `[watcher.rate_limit] requests_per_minute` | none | `60` | Requests one client address may make per minute. |
+| `[watcher.rate_limit] registrations_per_minute` | none | `10` | Watch requests one client address may make per minute. |
+| `[watcher.rate_limit] max_body_bytes` | none | `1024` | Largest request body accepted, in bytes. A watch request is about 250. |
+| `[watcher.solana] rpc_url_env` | none | `"SOLANA_RPC_URL"` | NAME of the environment variable holding the Solana RPC URL the watcher uses. The table `[watcher.solana]` must be present for the watcher to serve Solana swaps; at least one of `[watcher.solana]` and `[watcher.ethereum]` is required to start it. |
+| `[watcher.solana] program_id` | `WATCHER_SOLANA_PROGRAM_ID` | `"5SDDBJfrRbEehBjzKwZKRLdRNyqHi6sNynGwmmUW947u"` (pinned by the release) | The swap program. The watcher signs a pause only for this program. |
+| `[watcher.solana] genesis_hash` | none | `""` (not checked) | Genesis hash of the cluster. When set, an endpoint of another cluster is refused at start. |
+| `[watcher.solana] commitment` | none | `"finalized"` | Level swaps and the clock are read at: "finalized" or "confirmed". |
+| `[watcher.solana] priority_fee_micro_lamports` | none | `0` | Priority fee of a pause, in micro-lamports per compute unit. |
+| `[watcher.solana] max_compute_units` | none | `200000` | Upper bound of the compute-unit limit of a pause. |
+| `[watcher.solana] per_swap_limit_lamports` | none | `100000` | Most the watcher will spend on one swap, in lamports. A pause that would exceed it is not sent. |
+| `[watcher.solana] per_day_limit_lamports` | none | `5000000` | Most the watcher will spend in one UTC day, in lamports. |
+| `[watcher.ethereum] rpc_url_env` | none | `"ETHEREUM_RPC_URL"` | NAME of the environment variable holding the Ethereum RPC URL the watcher uses. The table `[watcher.ethereum]` must be present for the watcher to serve Ethereum swaps. |
+| `[watcher.ethereum] contract` | `WATCHER_ETHEREUM_CONTRACT` | `"<contract address>"` (none while no contract is deployed; must be set) | The swap contract. The watcher signs a pause only for this contract. |
+| `[watcher.ethereum] chain_id` | `WATCHER_ETHEREUM_CHAIN_ID` | `1` (required; 1 is mainnet) | Chain id the watcher signs for. |
+| `[watcher.ethereum] read_tag` | none | `"finalized"` | Block tag swaps and the clock are read at: "finalized", "safe" or "latest". |
+| `[watcher.ethereum] max_fee_per_gas_gwei` | none | `100` | The watcher never signs a pause priced above this, in gwei per gas. |
+| `[watcher.ethereum] priority_fee_gwei` | none | `1` | Tip added to a pause, in gwei per gas. |
+| `[watcher.ethereum] per_swap_limit_wei` | none | `"30000000000000000"` | Most the watcher will spend on one swap, in wei (a string: the number is too large for a plain integer). |
+| `[watcher.ethereum] per_day_limit_wei` | none | `"300000000000000000"` | Most the watcher will spend in one UTC day, in wei. |
 
 ## Settings in the browser
 
@@ -113,16 +160,37 @@ The three tables below are generated from the code and checked by the bundle's t
 | `theme` | `"system"` | not set (page default) | Appearance: `system`, `light` or `dark`. |
 | `pollMs` | `4000` | `[ui] poll_ms` | How often the page re-reads chain state, in milliseconds. Raise it if your RPC provider rate-limits you. |
 | `sweepMaxFee` | `""` | not set (page default) | Override of the Monero sweep fee cap, in piconero. Empty uses the protocol cap. For test networks only. |
+| `walletKeySite` | `""` | `[ui] wallet_key_site`, when it is set | The site name in the wallet-key message. Empty means the owner has not chosen it: the wallet-key mode is shown as unavailable. |
+| `hostedWatcherUrl` | `""` | `[ui] hosted_watcher_url`, when it is set | The watcher this site offers to its visitors. Empty means none. |
+| `watcherUrl` | `""` | the page's own address, when `[ui] watcher_upstream` is set | A watcher you run yourself. You enter it on the Settings page; it is offered when you open a swap whose offer allows a pause. |
+| `watcherKey` | `""` | not set (page default) | The Solana key your own watcher must answer with. If set, a watcher at that address answering with another key is refused. |
 
 <!-- END GENERATED SETTINGS -->
 
 ## How the file and the browser settings fit together
 
-The page keeps its settings in your browser. The bundle only supplies **starting values**, through a small file the page reads when it loads (`/config.json`, served by the bundle and never written to disk).
+The page keeps its settings in your browser. The bundle supplies the **site's values** through a small file the page reads every time it loads (`/config.json`, served by the bundle and never written to disk).
 
-This has one consequence you need to know: **once you press "Save settings" in the page, the browser's saved copy wins over the bundle for every setting**, including ones you did not change. If you later edit `deploy/xmrswap.toml` (for example to add a Monero node), also make the change on the page's Settings page, or the page keeps using the old value. The Status page always shows what the page is really using.
+The browser stores only the settings **you changed** on the page's Settings page. Every other setting follows the bundle, so a change in `deploy/xmrswap.toml` reaches the page at the next reload. A setting you changed in the browser keeps your value; the Settings page marks it "Changed in this browser", shows the site's value beside it, and offers "Use the site's value" and "Reset to this site's defaults". The Status page always shows what the page is really using.
 
 The Monero node addresses the page is given look like `http://127.0.0.1:8780/monero/0`. They point at the bundle, which passes the calls on to the nodes you listed in `monero_nodes`, in the same order. The page never learns the real node addresses and they are not shown in the browser.
+
+Besides `/config.json` the page reads `/release.json` from the bundle: which recorded build the served files are. See [Checking it works](checking-it-works.md#the-release-panel).
+
+## Three settings that are unset on purpose
+
+**`[ui] wallet_key_site`: the site name of the wallet-key mode.** The optional wallet-key mode derives your swap keys from a wallet signature over a message that names one site. That name must be the same for everyone, including people running their own copy, or their keys would differ. **The project owner has not chosen it yet, so it is unset**, and the page shows the wallet-key mode as unavailable; the recovery file works as always. Do not invent a value:
+
+- the name is part of every derived key, so **changing it later changes every derived key**. Swaps opened under one name can only be reached again under that name, or with a recovery file;
+- a name that is not the project's makes your wallet sign a message that no other copy of the software uses.
+
+When the project publishes the name, set it here (a host name only, such as `swap.example.org`). See [Who sees what](who-sees-what.md#the-wallet-key-mode-and-phishing) for the risk of that mode.
+
+**`[ui] hosted_watcher_url`: a watcher offered to every visitor.** Unset: the page offers no site watcher. It is meant for someone who runs the page for other people and also runs a watcher for them. On your own machine leave it unset.
+
+**`[ui] watcher_upstream`: your own watcher.** Unset: nothing is forwarded. Set it to reach a watcher that you run; see [Running a watcher](watcher.md#pointing-the-taker-page-at-it).
+
+The Ethereum chain id (`[ui] ethereum_chain_id`) is the opposite case: it is always served, pinned by the release. The page signs and sends Ethereum transactions only for that chain and refuses an RPC or a wallet on another one.
 
 ## Checking that this page is current
 

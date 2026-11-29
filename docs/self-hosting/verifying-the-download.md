@@ -290,7 +290,7 @@ The page and the relay act on one Solana program and one Ethereum contract. The 
 
 Once the project publishes a program id, compare with at least two independent sources (for example the project's announcement and a block explorer page for the program), and compare the whole string, not just the first and last characters.
 
-If you saved settings in the page earlier, the browser's saved program id and contract address take precedence over the bundle's. After upgrading to a release that pins new values, check the Settings page.
+The page takes the program id, the contract address and the Ethereum chain id from the bundle at every load. If you ever changed one of them on the page's Settings page, that field is marked "Changed in this browser"; press "Use the site's value" unless you are testing.
 
 The Status page also has a line for each chain's upgrade status: "still upgradable", "immutable", or "upgrade status unknown". Until it says "immutable", the project owner can change the contract. "Unknown" means the page could not read it; treat that as upgradable.
 

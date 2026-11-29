@@ -82,7 +82,7 @@ Upgrading does not touch your swap state, because none of it is in the bundle. T
    ```
 
 8. Reload the tab so the browser loads the new page. Your settings and seed are still there, because the address did not change.
-9. Run the checks in [Checking it works](checking-it-works.md), and compare the program id and contract address with the published ones again. A new release can pin new ones. If you saved settings in the page before, the browser's saved program id and contract address win over the release's; update them on the Settings page if the release changed them.
+9. Run the checks in [Checking it works](checking-it-works.md), and compare the program id and contract address with the published ones again. A new release can pin new ones, and the page follows the bundle for them at the next reload. A field you changed yourself on the Settings page keeps your value and is marked "Changed in this browser"; press "Use the site's value" there.
 
 ### If a swap is in progress and you cannot wait
 

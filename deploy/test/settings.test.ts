@@ -12,7 +12,7 @@ import { ConfigError, loadConfig as loadRelayConfig } from '@xmrswap/relay';
 import { parse as parseToml } from 'smol-toml';
 import { describe, expect, it } from 'vitest';
 import { pageConfig } from '../src/server.js';
-import { DOCS_BEGIN, DOCS_END, OTHER_ENV, PAGE_SETTINGS, SETTINGS, SETTINGS_FILE_ENV, exampleToml, generatedDocs, loadSettings, loadSettingsFromProcess } from '../src/settings.js';
+import { ALL_SETTINGS, DOCS_BEGIN, DOCS_END, OTHER_ENV, PAGE_SETTINGS, SETTINGS, SETTINGS_FILE_ENV, exampleToml, generatedDocs, loadSettings, loadSettingsFromProcess } from '../src/settings.js';
 
 const repo = (rel: string): string => fileURLToPath(new URL(`../../${rel}`, import.meta.url));
 const read = (rel: string): string => readFileSync(repo(rel), 'utf8');
@@ -29,6 +29,9 @@ const SAMPLES: Record<string, { toml: string; env: string }> = {
   'ui.ethereum_chain_id': { toml: '11155111', env: '11155111' },
   'ui.contract_address': { toml: `"0x${'12'.repeat(20)}"`, env: `0x${'12'.repeat(20)}` },
   'ui.monero_network': { toml: '"stagenet"', env: 'stagenet' },
+  'ui.wallet_key_site': { toml: '"swap.example.org"', env: 'swap.example.org' },
+  'ui.hosted_watcher_url': { toml: '"https://swap.example.org/watcher"', env: 'https://swap.example.org/watcher' },
+  'ui.watcher_upstream': { toml: '"http://127.0.0.1:8790"', env: 'http://127.0.0.1:8790' },
   'ui.poll_ms': { toml: '10000', env: '10000' },
   'ui.own_node': { toml: 'true', env: 'true' },
   'relay.bind': { toml: '"127.0.0.1:9998"', env: '127.0.0.1:9998' },
@@ -158,7 +161,7 @@ describe('every documented setting is real', () => {
     expect(s.relay.solanaRpcUrl).toBe('https://sol.example/?k=1');
     expect(s.ui.ethereumRpcUrl).toBe('https://eth.example/k');
     expect(() => loadSettings({ env: { ETHEREUM_RPC_URL: 'ftp://x' } })).toThrow(/ETHEREUM_RPC_URL: expected an http or https URL/);
-    expect(sorted(OTHER_ENV.map((e) => e.env))).toEqual(sorted([SETTINGS_FILE_ENV, 'SOLANA_RPC_URL', 'ETHEREUM_RPC_URL']));
+    expect(sorted(OTHER_ENV.map((e) => e.env))).toEqual(sorted([SETTINGS_FILE_ENV, 'SOLANA_RPC_URL', 'ETHEREUM_RPC_URL', 'WATCHER_PASSPHRASE']));
   });
 
   it('finds the file through XMRSWAP_SELFHOST_CONFIG or as ./xmrswap.toml, and ignores RELAY_CONFIG', () => {
@@ -176,6 +179,10 @@ describe('every documented setting is real', () => {
     expect(() => loadSettings({ toml: '[ui]\nmonero_network = "mainet"' })).toThrow(/expected one of/);
     expect(() => loadSettings({ toml: '[ui]\ncontract_address = "0x12"' })).toThrow(/40 hex digits/);
     expect(() => loadSettings({ toml: '[ui]\npoll_ms = 50' })).toThrow(/from 1000 to 60000/);
+    // The wallet-key site is a host name and nothing else; it is part of every derived key.
+    for (const bad of ['https://swap.example.org', 'swap.example.org:443', 'swap.example.org/app', 'Swap.Example.org', 'localhost']) expect(() => loadSettings({ env: { XMRSWAP_UI_WALLET_KEY_SITE: bad } }), bad).toThrow(/wallet_key_site/);
+    expect(() => loadSettings({ env: { XMRSWAP_UI_HOSTED_WATCHER_URL: 'watcher.example.org' } })).toThrow(/hosted_watcher_url/);
+    expect(() => loadSettings({ env: { XMRSWAP_UI_HOSTED_WATCHER_URL: 'https://user:pw@swap.example.org' } })).toThrow(/hosted_watcher_url/);
     expect(() => loadSettings({ toml: '[relay]\nmonero_nodes = ["http://user:pw@node.example:18081"]' })).toThrow(/credentials/);
   });
 });
@@ -189,7 +196,7 @@ describe('the page settings against the web UI', () => {
   });
 
   it('says exactly which page settings the bundle supplies', () => {
-    const cfg = pageConfig(loadSettings({ env: { SOLANA_RPC_URL: 'http://127.0.0.1:1/', ETHEREUM_RPC_URL: 'http://127.0.0.1:2/' } }), 'http://127.0.0.1:8780');
+    const cfg = pageConfig(loadSettings({ env: { SOLANA_RPC_URL: 'http://127.0.0.1:1/', ETHEREUM_RPC_URL: 'http://127.0.0.1:2/', XMRSWAP_UI_WALLET_KEY_SITE: 'swap.example.org', XMRSWAP_UI_HOSTED_WATCHER_URL: 'https://swap.example.org/watcher', XMRSWAP_UI_WATCHER_UPSTREAM: 'http://127.0.0.1:8790' } }), 'http://127.0.0.1:8780');
     expect(sorted(Object.keys(cfg))).toEqual(sorted(PAGE_SETTINGS.filter((s) => s.bundle !== null).map((s) => s.key)));
   });
 });
@@ -202,15 +209,15 @@ describe('the published text', () => {
     expect(begin).toBeGreaterThan(0);
     expect(page.slice(begin, end + DOCS_END.length)).toBe(generatedDocs());
     // Belt and braces: every key, variable and default is literally on the page.
-    for (const s of SETTINGS) {
+    for (const s of ALL_SETTINGS) {
       expect(page, name(s)).toContain(`\`[${s.table}] ${s.key}\``);
-      expect(page, s.env).toContain(`\`${s.env}\``);
+      if (s.env) expect(page, s.env).toContain(`\`${s.env}\``);
       expect(page, name(s)).toContain(`\`${s.defaultToml}\``);
     }
     for (const s of PAGE_SETTINGS) expect(page, s.key).toContain(`| \`${s.key}\` |`);
     // And the page documents nothing that is not a setting.
     const documented = [...page.matchAll(/^\| `\[([a-z_.]+)\] ([a-z_]+)` \|/gm)].map((m) => `${m[1]}.${m[2]}`);
-    expect(sorted(documented)).toEqual(sorted(SETTINGS.map(name)));
+    expect(sorted(documented)).toEqual(sorted(ALL_SETTINGS.map(name)));
     const documentedPage = [...page.slice(page.indexOf('## Settings in the browser')).matchAll(/^\| `([A-Za-z]+)` \|/gm)].map((m) => m[1]!);
     expect(documentedPage).toEqual(PAGE_SETTINGS.map((s) => s.key));
   });
@@ -218,9 +225,20 @@ describe('the published text', () => {
   it('the example file is the generated one, lists every setting, and loads to the defaults', () => {
     const example = read('deploy/xmrswap.example.toml');
     expect(example).toBe(exampleToml());
-    const doc = parseToml(example) as { ui: Record<string, unknown>; relay: Record<string, unknown> & { rate_limit: Record<string, unknown> } };
-    const keys = [...Object.keys(doc.ui).map((k) => `ui.${k}`), ...Object.keys(doc.relay).filter((k) => k !== 'rate_limit').map((k) => `relay.${k}`), ...Object.keys(doc.relay.rate_limit).map((k) => `relay.rate_limit.${k}`)];
-    expect(sorted(keys)).toEqual(sorted(SETTINGS.map(name)));
-    expect(loadSettings({ toml: example })).toEqual(loadSettings());
+    // Opt-in settings are shown commented out; uncommented, the file must still be valid TOML naming every setting.
+    const full = example.replace(/^# (\[[a-z_.]+\]|[a-z_]+ = .*)$/gm, '$1');
+    const keys: string[] = [];
+    const walk = (t: Record<string, unknown>, prefix: string): void => {
+      for (const [k, v] of Object.entries(t)) {
+        if (typeof v === 'object' && v !== null && !Array.isArray(v)) walk(v as Record<string, unknown>, `${prefix}${k}.`);
+        else keys.push(`${prefix.slice(0, -1)}.${k}`);
+      }
+    };
+    walk(parseToml(full) as Record<string, unknown>, '');
+    expect(sorted(keys)).toEqual(sorted(ALL_SETTINGS.map(name)));
+    // As shipped (nothing uncommented) it changes nothing: the bundle's settings are the defaults.
+    const loaded = loadSettings({ toml: example });
+    expect({ ...loaded, watcherTable: {} }).toEqual(loadSettings());
+    expect(Object.keys(loaded.watcherTable).sort()).toEqual(['allow_non_loopback', 'bind', 'data_dir', 'debug_log', 'margins', 'max_swaps', 'network', 'passphrase_env', 'poll_secs', 'rate_limit', 'retention_days', 'stop_confirmations', 'trust_proxy_hops']);
   });
 });

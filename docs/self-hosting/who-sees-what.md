@@ -84,6 +84,47 @@ Ethereum swaps are not possible this way: they need a relay or a maker's HTTPS e
 
 This mode has not been tested. Do not rely on it for a swap that matters.
 
+## A watcher
+
+A watcher is an optional service that can pause a swap for you while you are offline ([Running a watcher](watcher.md) explains what a pause is). It is off by default; you choose it per swap.
+
+| Party | What it sees | What it can do |
+| --- | --- | --- |
+| The operator of the watcher you choose | Which swap you are in, its amount and timing, and **the Monero transaction that pays the swap, its address and its amount**. Nobody else sees that link. It also sees the IP address the request to it came from: yours, or the UI server's when the request is forwarded | Pause that one swap once. It cannot move funds, refund, confirm or claim, and it can fail to act |
+| Everyone, on-chain | That your swap named a watcher (the watcher's public key is in the swap), and, if it happens, that the swap was paused and when | |
+| The maker | The same as everyone: that a watcher is named, and which key | Refuse swaps that name a watcher, or a particular watcher key |
+
+If the watcher is your own, the first row is you. If it is "this site's watcher", it is the site operator, on top of what that operator already sees.
+
+## A separate payout address when selling XMR
+
+When you sell XMR you may name a payout address other than the wallet you connect. The proceeds are then paid to that address, which needs no balance of its own, while the connected wallet posts the small deposit and pays the fees.
+
+Be clear about what this does and does not hide:
+
+| An observer of the chain | Can it tell? |
+| --- | --- |
+| That the connected wallet opened the swap | Yes |
+| The payout address, the amount and the time | Yes |
+| That the connected wallet and the payout address belong to the same swap | **Yes. The payout address is written in the swap that the connected wallet opened.** |
+| Which Monero address or transaction is on the other side | No. Nothing on Solana or Ethereum links either address to the Monero side |
+
+So a fresh payout address keeps the proceeds out of the wallet you connected. It does not hide that the two are related. Everything other than the proceeds (the returned deposit, a refund) goes back to the connected wallet.
+
+## The wallet-key mode and phishing
+
+By default your swap keys come from a recovery file. The optional wallet-key mode derives them instead from one signature made by your wallet over a fixed message, so that the wallet alone can resume your swaps on any device. It is off by default, and in this version it shows as **unavailable**, because the project owner has not yet chosen the site name that the message must contain (`[ui] wallet_key_site` in the [configuration reference](configuration.md)).
+
+When it becomes available, know its one large risk:
+
+- **Anyone who obtains that signature can take XMR you have not yet collected and act on your open swaps.** The signature is the key. A phishing site only has to get you to sign the same message once.
+- The message names one site. **Sign it only on that site, or on a copy you run yourself.** A page served from any other address warns you before asking; do not continue past that warning on a page you do not run.
+- Wallets show the message before signing. Read it. A request to sign "unlock your XMR swap keys" on a site you did not open for swapping is an attack.
+- The signature is never sent anywhere or stored by the page. That does not help if you sign it for an attacker's page.
+- If you lose the wallet, you lose access to those swaps, unless you also exported a recovery file. The page offers "Export recovery file" in this mode; use it.
+
+Who sees what in this mode: nobody new. The signature never leaves your browser, and the chain shows nothing different. The mode changes what can be stolen from you by trickery, not what is visible.
+
 ## Reducing what others see
 
 | You want | Do this |
@@ -92,3 +133,4 @@ This mode has not been tested. Do not rely on it for a swap that matters.
 | Your RPC provider not seeing your queries | Run your own Solana node and set `SOLANA_RPC_URL` to it |
 | Monero nodes not seeing your IP address or your lock transaction | Run your own Monero node, or use `.onion` nodes |
 | Nobody choosing the code you run | Run the bundle from a download you have [verified](verifying-the-download.md) |
+| Nobody but you seeing the Monero side of a watched swap | Run [your own watcher](watcher.md), on a machine that stays up |

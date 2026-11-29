@@ -44,7 +44,8 @@ describe('a release built twice on this machine', () => {
     const out = path.join(tmp(), 'release');
     const r = await cli(['release', '--offline', '--out', out]);
     expect(r.code, `${r.out}\n${r.err}`).toBe(0);
-    expect(r.out).toContain('build 2 (different directory; the wasm core also with the cargo home at a different path):');
+    expect(r.out).toContain('build 2 (front ends in a different directory, the wasm core also with the cargo home at a different path; the program again from clean at its fixed path):');
+    expect(r.out).toContain('program (compiled at /tmp/xmrswap-program-build)');
     expect(r.out).toContain('The two builds are identical.');
     expect(r.out).toContain('double build       identical in two directories');
 

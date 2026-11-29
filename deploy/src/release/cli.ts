@@ -95,7 +95,7 @@ async function buildFromCommit(commit: string, epoch: number, work: string, targ
 
   // The second build runs somewhere else, with the cargo home at another path too, so that a
   // path written into an artefact shows up as a difference.
-  out('build 2 (different directory; the wasm core also with the cargo home at a different path):');
+  out('build 2 (front ends in a different directory, the wasm core also with the cargo home at a different path; the program again from clean at its fixed path):');
   const two = path.join(work, 'second-build', 'in-a-deeper-directory');
   exportCommit(REPO, commit, two);
   const second = buildStage(two, epoch, { offline: opts.offline, targets, log: out, allowLockfileUpdate: opts.allowLockfileUpdate, wasmCargoHome: aliasCargoHome(path.join(work, 'cargo-home-alias')) });

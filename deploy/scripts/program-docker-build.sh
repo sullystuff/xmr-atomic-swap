@@ -5,8 +5,8 @@
 #
 #   bash deploy/scripts/program-docker-build.sh [<commit>] [--record releases/<version>]
 #
-# It exports <commit> (default HEAD; with --record: the record's commit) of solana/program into
-# two fresh temporary directories, builds each in Docker, and requires the two executable hashes
+# It exports <commit> (default HEAD; with --record: the record's commit) of solana/program and
+# crates/escrow-logic into two fresh temporary directories, builds each in Docker, and requires the two executable hashes
 # to be equal. With --record it then adds the hash to that record with method
 # "solana-verify-docker". It builds only: no wallet, no cluster, no deployment, no published port.
 #
@@ -51,12 +51,21 @@ commit="$(git -C "$repo" rev-parse --verify "${commit:-HEAD}^{commit}")"
 work="$(mktemp -d "${TMPDIR:-/tmp}/xmrswap-program-docker-XXXXXX")"
 # solana-verify reads the Solana CLI's configuration from the home directory. It is given an empty one.
 mkdir -p "$work/home"
+# The program depends on crates/escrow-logic by a path outside its own directory, so the tree
+# given to solana-verify holds both, laid out as in the repository. solana-verify reads the
+# Solana version from a Cargo.lock at the top of that tree and looks for the result in a target/
+# directory there, so the program's own lock file is copied to the top and target/ is a link to
+# the program's. Nothing in solana/program or crates/ is changed. Inside the container the tree
+# is always at /build, which is what makes the result the same for everyone.
 build() {
   local dir="$1"
   mkdir -p "$dir"
-  git -C "$repo" archive --format=tar "$commit" solana/program | tar -x -C "$dir"
-  (cd "$dir/solana/program" && HOME="$work/home" DOCKER_HOST="${DOCKER_HOST:-}" "$sv" build --library-name xmr_swap) > "$dir/build.log" 2>&1 \
-    || { tail -30 "$dir/build.log" >&2; echo "the Docker build failed; full log: $dir/build.log" >&2; exit 1; }
+  git -C "$repo" archive --format=tar "$commit" solana/program crates/escrow-logic | tar -x -C "$dir"
+  cp "$dir/solana/program/Cargo.lock" "$dir/Cargo.lock"
+  mkdir -p "$dir/solana/program/target"
+  ln -s solana/program/target "$dir/target"
+  (cd "$dir" && HOME="$work/home" DOCKER_HOST="${DOCKER_HOST:-}" "$sv" build "$dir" --library-name xmr_swap) > "$dir.log" 2>&1 \
+    || { tail -30 "$dir.log" >&2; echo "the Docker build failed; full log: $dir.log" >&2; exit 1; }
   HOME="$work/home" "$sv" get-executable-hash "$dir/solana/program/target/deploy/xmr_swap.so" | tail -1
 }
 

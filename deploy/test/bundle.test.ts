@@ -114,6 +114,36 @@ describe('the static web UI', () => {
     expect(viaLocalhost.json().moneroNodes).toEqual([`http://localhost:${s.bundle.port}/monero/0`, `http://localhost:${s.bundle.port}/monero/1`]);
   });
 
+  it('leaves the wallet-key site and the site watcher unset unless the operator sets them', async () => {
+    const unset = await stack();
+    const cfg = (await call(unset.bundle.port, '/config.json')).json();
+    // Unset by default: the owner has not chosen a site name, and no watcher is offered.
+    expect(cfg).not.toHaveProperty('walletKeySite');
+    expect(cfg).not.toHaveProperty('hostedWatcherUrl');
+    // The pinned Ethereum chain id is always served.
+    expect(cfg.ethereumChainId).toBe(1);
+
+    const set = await stack({ XMRSWAP_UI_WALLET_KEY_SITE: 'swap.example.org', XMRSWAP_UI_HOSTED_WATCHER_URL: 'https://swap.example.org/watcher/', XMRSWAP_UI_ETHEREUM_CHAIN_ID: '11155111' });
+    expect((await call(set.bundle.port, '/config.json')).json()).toMatchObject({ walletKeySite: 'swap.example.org', hostedWatcherUrl: 'https://swap.example.org/watcher', ethereumChainId: 11155111 });
+  });
+
+  it('serves every file the page reads beside itself: config.json and release.json', async () => {
+    const s = await stack();
+    for (const p of ['/config.json', '/release.json']) {
+      const res = await call(s.bundle.port, p);
+      expect(res.status, p).toBe(200);
+      expect(res.headers['content-type'], p).toBe('application/json; charset=utf-8');
+      expect(res.headers['cache-control'], p).toBe('no-store');
+    }
+    // The page's own parser accepts what the bundle serves.
+    const web = (await import(/* @vite-ignore */ new URL('../../apps/web/src/lib/release.ts', import.meta.url).pathname)) as { parseServedRelease(j: unknown): unknown };
+    const served = (await call(s.bundle.port, '/release.json')).json();
+    expect(web.parseServedRelease(served)).toEqual(served);
+    // And every key of config.json is a setting the page knows.
+    const settings = (await import(/* @vite-ignore */ new URL('../../apps/web/src/lib/settings.ts', import.meta.url).pathname)) as { DEFAULT_SETTINGS: Record<string, unknown> };
+    for (const key of Object.keys((await call(s.bundle.port, '/config.json')).json())) expect(Object.keys(settings.DEFAULT_SETTINGS), key).toContain(key);
+  });
+
   it('leaves the RPC settings out of config.json when no URL is set', async () => {
     const s = await stack({ SOLANA_RPC_URL: '' });
     const cfg = (await call(s.bundle.port, '/config.json')).json();

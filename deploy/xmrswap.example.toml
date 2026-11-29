@@ -67,6 +67,31 @@ monero_network = "mainnet"
 # Environment: XMRSWAP_UI_OWN_NODE
 own_node = false
 
+# The site name written into the message a wallet signs in the optional wallet-key mode, for
+# example "swap.example.org" (a host name only: no https://, no port, no path). Every key of that
+# mode is derived from the signature of that message, so the name is part of the keys: changing it
+# later changes every derived key, and swaps opened under the old name can then only be reached
+# with the old name or a recovery file. Leave it unset unless the project has published the name;
+# while it is unset the page offers only the recovery file.
+# Environment: XMRSWAP_UI_WALLET_KEY_SITE. Default: unset: the project owner has not chosen the name, and the wallet-key mode shows as unavailable.
+wallet_key_site = ""
+
+# Address of a watcher service that the page offers to every visitor as "this site's watcher", for
+# example "https://watcher.example.org". The page asks that service for its keys and shows them
+# before a swap names it. Whoever runs it sees each swap handed to it. Leave it unset on your own
+# machine: a watcher you run yourself is entered on the page's Settings page instead.
+# Environment: XMRSWAP_UI_HOSTED_WATCHER_URL. Default: unset: the page offers no site watcher.
+hosted_watcher_url = ""
+
+# Address of your own watcher service, for example "http://127.0.0.1:8790" or
+# "https://watcher.example.org". When set, the UI server passes requests under /watch/ on to it
+# and the page is told that your watcher is at the page's own address. This is how the page
+# reaches your watcher: a browser page cannot call a watcher at another address directly, because
+# the watcher sends no cross-origin headers. Nothing else is forwarded there, and no watcher is
+# started by this setting.
+# Environment: XMRSWAP_UI_WATCHER_UPSTREAM. Default: unset: the bundle forwards nothing to a watcher.
+watcher_upstream = ""
+
 # How often the page re-reads chain state, in milliseconds (1000 to 60000). Raise it if your
 # Solana RPC provider rate-limits you. A slower page notices the maker's steps later, so do not
 # raise it far.
@@ -143,3 +168,184 @@ requests_per_minute = 6000
 # exposing the relay publicly.
 # Environment: RELAY_RATE_BYTES_PER_MINUTE. Default: 1 GiB; this bundle's default for one user on localhost; the relay's own default is 4194304 (4 MiB).
 bytes_per_minute = 1073741824
+
+# ---------------------------------------------------------------------------------------------
+# The optional watcher (docs/self-hosting/watcher.md). Nothing below is used by the start
+# command: a watcher runs only when you start it with `pnpm --filter @xmrswap/deploy run watcher start`.
+# ---------------------------------------------------------------------------------------------
+
+[watcher]
+
+# Address the watcher listens on. Localhost only. The watcher refuses any other address unless
+# `allow_non_loopback` is set. Never publish this port: people who use your watcher reach it
+# through a TLS reverse proxy or an onion service that you put in front.
+# Environment: WATCHER_BIND
+bind = "127.0.0.1:8790"
+
+# Allow `bind` to be an address other than localhost, on purpose (for example inside a container
+# whose port goes only to a reverse proxy).
+# Environment: WATCHER_ALLOW_NON_LOOPBACK
+allow_non_loopback = false
+
+# Number of reverse proxies in front of the watcher whose X-Forwarded-For header is trusted for
+# the per-address limits. 0 uses the address that connected.
+# Environment: WATCHER_TRUST_PROXY_HOPS
+trust_proxy_hops = 0
+
+# Directory holding the watcher's keystore (its two fee keys, sealed under the passphrase) and its
+# database of open watches. A relative path is taken from the deploy/ directory. Back it up and
+# keep it private.
+# Environment: WATCHER_DATA_DIR
+data_dir = "./watcher-data"
+
+# NAME of the environment variable holding the keystore passphrase. The passphrase itself never
+# goes in this file.
+# Environment: WATCHER_PASSPHRASE_ENV
+passphrase_env = "WATCHER_PASSPHRASE"
+
+# Monero network of the swaps it watches: "mainnet", "stagenet", "testnet" or "regtest".
+# Environment: WATCHER_NETWORK
+network = "mainnet"
+
+# Seconds between passes over the watched swaps.
+# Environment: WATCHER_POLL_SECS
+poll_secs = 15
+
+# Most swaps watched at once. Further requests are refused with `full`.
+# Environment: WATCHER_MAX_SWAPS
+max_swaps = 200
+
+# Days the record of a finished watch is kept. The key that opens the swap's lock notice is
+# deleted the moment the watch ends, whatever this says.
+# Environment: WATCHER_RETENTION_DAYS
+retention_days = 30
+
+# A swap must be seen finished this many passes in a row before its watch is closed, so one wrong
+# answer from an endpoint ends nothing.
+# Environment: none
+stop_confirmations = 3
+
+# When true the watcher logs swap references and client addresses, and prints a warning that it
+# does. Request bodies and keys are never logged. Leave it off.
+# Environment: WATCHER_DEBUG_LOG
+debug_log = false
+
+[watcher.margins]
+
+# A watch is refused when fewer than this many seconds remain before the last moment a pause can
+# still be sent: the watcher would be promising what it cannot do.
+# Environment: none
+min_lead_secs = 120
+
+# Seconds a sent pause may stay unseen on-chain before it is sent again or replaced.
+# Environment: none
+attempt_timeout_secs = 150
+
+# A watch request older than this is refused.
+# Environment: none
+request_max_age_secs = 3600
+
+# How far the time in a watch request may lie ahead of the chain clock the watcher reads, or
+# behind the swap's own lock time. It has to cover how far the finalized clock runs behind real
+# time (about 15 minutes on Ethereum).
+# Environment: none
+request_clock_skew_secs = 1800
+
+# [watcher.monero]
+
+# Monero nodes the watcher checks locks against: two or more run by different people, or exactly
+# one of your own with `own_node = true`. Every node must answer and agree before a lock counts as
+# confirmed, so broken nodes cause wrong pauses. The environment variable takes a comma-separated
+# list.
+# Environment: WATCHER_MONERO_NODES. Default: the nodes of `[relay] monero_nodes`.
+# nodes = []
+
+# Declare the single node above to be your own.
+# Environment: WATCHER_MONERO_OWN_NODE. Default: the value of `[ui] own_node` when `nodes` is not set here.
+# own_node = false
+
+[watcher.rate_limit]
+
+# Requests one client address may make per minute.
+# Environment: none
+requests_per_minute = 60
+
+# Watch requests one client address may make per minute.
+# Environment: none
+registrations_per_minute = 10
+
+# Largest request body accepted, in bytes. A watch request is about 250.
+# Environment: none
+max_body_bytes = 1024
+
+# [watcher.solana]
+
+# NAME of the environment variable holding the Solana RPC URL the watcher uses. The table
+# `[watcher.solana]` must be present for the watcher to serve Solana swaps; at least one of
+# `[watcher.solana]` and `[watcher.ethereum]` is required to start it.
+# Environment: none
+# rpc_url_env = "SOLANA_RPC_URL"
+
+# The swap program. The watcher signs a pause only for this program.
+# Environment: WATCHER_SOLANA_PROGRAM_ID. Default: pinned by the release.
+# program_id = "5SDDBJfrRbEehBjzKwZKRLdRNyqHi6sNynGwmmUW947u"
+
+# Genesis hash of the cluster. When set, an endpoint of another cluster is refused at start.
+# Environment: none. Default: not checked.
+# genesis_hash = ""
+
+# Level swaps and the clock are read at: "finalized" or "confirmed".
+# Environment: none
+# commitment = "finalized"
+
+# Priority fee of a pause, in micro-lamports per compute unit.
+# Environment: none
+# priority_fee_micro_lamports = 0
+
+# Upper bound of the compute-unit limit of a pause.
+# Environment: none
+# max_compute_units = 200000
+
+# Most the watcher will spend on one swap, in lamports. A pause that would exceed it is not sent.
+# Environment: none
+# per_swap_limit_lamports = 100000
+
+# Most the watcher will spend in one UTC day, in lamports.
+# Environment: none
+# per_day_limit_lamports = 5000000
+
+# [watcher.ethereum]
+
+# NAME of the environment variable holding the Ethereum RPC URL the watcher uses. The table
+# `[watcher.ethereum]` must be present for the watcher to serve Ethereum swaps.
+# Environment: none
+# rpc_url_env = "ETHEREUM_RPC_URL"
+
+# The swap contract. The watcher signs a pause only for this contract.
+# Environment: WATCHER_ETHEREUM_CONTRACT. Default: none while no contract is deployed; must be set.
+# contract = "<contract address>"
+
+# Chain id the watcher signs for.
+# Environment: WATCHER_ETHEREUM_CHAIN_ID. Default: required; 1 is mainnet.
+# chain_id = 1
+
+# Block tag swaps and the clock are read at: "finalized", "safe" or "latest".
+# Environment: none
+# read_tag = "finalized"
+
+# The watcher never signs a pause priced above this, in gwei per gas.
+# Environment: none
+# max_fee_per_gas_gwei = 100
+
+# Tip added to a pause, in gwei per gas.
+# Environment: none
+# priority_fee_gwei = 1
+
+# Most the watcher will spend on one swap, in wei (a string: the number is too large for a plain
+# integer).
+# Environment: none
+# per_swap_limit_wei = "30000000000000000"
+
+# Most the watcher will spend in one UTC day, in wei.
+# Environment: none
+# per_day_limit_wei = "300000000000000000"

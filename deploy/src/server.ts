@@ -55,6 +55,11 @@ export function pageConfig(s: BundleSettings, origin: string): Record<string, un
     programId: s.relay.programId,
     contract: s.ui.contractAddress,
     pollMs: s.ui.pollMs,
+    // Unset stays unset: the page then shows the wallet-key mode as unavailable and offers no site watcher.
+    ...(s.ui.walletKeySite ? { walletKeySite: s.ui.walletKeySite } : {}),
+    ...(s.ui.hostedWatcherUrl ? { hostedWatcherUrl: s.ui.hostedWatcherUrl } : {}),
+    // The user's own watcher is reached through this server (`/watch/`), so its address is the page's.
+    ...(s.ui.watcherUpstream ? { watcherUrl: origin } : {}),
   };
 }
 
@@ -165,6 +170,46 @@ export async function startBundle(s: BundleSettings, deps: BundleDeps = {}): Pro
     req.pipe(up);
   };
 
+  /**
+   * `/watch/v1/...` goes to the one watcher the settings name, and nowhere else. Only the path,
+   * the method and a small JSON body travel; the answer's status, type and body come back.
+   */
+  const WATCH_PATH = /^\/watch\/v1\/(info|health|swaps|swaps\/[0-9A-Za-z]{1,128})$/;
+  const forwardToWatcher = (req: IncomingMessage, res: ServerResponse, pathname: string): void => {
+    if (!s.ui.watcherUpstream) return fail(res, 404, 'no_watcher_configured');
+    if (!WATCH_PATH.test(pathname)) return fail(res, 404, 'not_found');
+    if (req.method !== 'GET' && req.method !== 'POST') return fail(res, 405, 'bad_method', { Allow: 'GET, POST' });
+    const chunks: Buffer[] = [];
+    let size = 0;
+    req.on('data', (c: Buffer) => {
+      size += c.length;
+      if (size > 4096) {
+        fail(res, 413, 'too_large');
+        req.destroy();
+      } else chunks.push(c);
+    });
+    req.on('end', () => {
+      if (res.headersSent) return;
+      const body = Buffer.concat(chunks);
+      fetch(`${s.ui.watcherUpstream}${pathname}`, {
+        method: req.method ?? 'GET',
+        ...(req.method === 'POST' ? { body, headers: { 'content-type': 'application/json' } } : {}),
+        redirect: 'error',
+        signal: AbortSignal.timeout(30_000),
+      }).then(
+        async (up) => {
+          const text = Buffer.from(await up.arrayBuffer());
+          const retry = up.headers.get('retry-after');
+          res.writeHead(up.status, { ...SECURITY_HEADERS, 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': text.length, 'Cache-Control': 'no-store', ...(retry ? { 'Retry-After': retry } : {}) });
+          res.end(text);
+        },
+        () => {
+          if (!res.headersSent) fail(res, 502, 'watcher_unreachable');
+        },
+      );
+    });
+  };
+
   const serveFile = (req: IncomingMessage, res: ServerResponse, pathname: string): void => {
     let rel: string;
     try {
@@ -202,6 +247,7 @@ export async function startBundle(s: BundleSettings, deps: BundleDeps = {}): Pro
     const url = req.url ?? '/';
     const pathname = url.split('?')[0]!;
     if (pathname.startsWith('/relay/') || pathname === '/monero' || pathname.startsWith('/monero/')) return proxy(req, res);
+    if (pathname.startsWith('/watch/')) return forwardToWatcher(req, res, pathname);
     if (req.method !== 'GET' && req.method !== 'HEAD') return fail(res, 405, 'bad_method', { Allow: 'GET, HEAD' });
     if (pathname === '/config.json') {
       // Behind a TLS reverse proxy the public origin is configured; otherwise it is the name the browser used.

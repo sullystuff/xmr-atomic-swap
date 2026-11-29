@@ -24,6 +24,7 @@ Running it yourself does **not** hide you from your Solana RPC provider or from 
 | Tor client | The proxy the relay sends through. **You start it; the bundle never starts or changes Tor.** | Only for the Tor channel |
 | Solana RPC endpoint | Reads the list of makers and your swaps; submits your transactions. | Yes: your own node, or a provider |
 | Monero nodes | Used to check that the maker really locked the XMR. | Yes: your own node, or at least two nodes run by different people |
+| Watcher | Can pause a swap for you while you are offline. Never started unless you start it, and best run on another machine. | No |
 
 One command starts the web UI and the relay together, both on `127.0.0.1`.
 
@@ -40,7 +41,8 @@ One command starts the web UI and the relay together, both on `127.0.0.1`.
 | [Checking it works](checking-it-works.md) | The status command and the Status page |
 | [Troubleshooting](troubleshooting.md) | Tor unreachable, RPC rate limits, Monero nodes out of sync or disagreeing |
 | [Backups and upgrades](backups-and-upgrades.md) | Where your swap state lives; upgrading without losing a swap in progress |
-| [For makers](makers.md) | Running the daemon and the console on your own machine |
+| [Running a watcher](watcher.md) | Optional: a service that can pause a swap while you are offline; what it sees, how it fails, how to run one |
+| [For makers](makers.md) | Running the daemon and the console on your own machine; beta limits, pause windows, a watcher for the daemon |
 
 ## How to read the commands
 

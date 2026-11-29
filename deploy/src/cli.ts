@@ -28,6 +28,10 @@ function describe(s: BundleSettings): string[] {
     `ui.dist            ${s.ui.dist}`,
     `ui.releases        ${s.ui.releases}`,
     `ui.public_origin   ${s.ui.publicOrigin || '(same as listen)'}`,
+    `wallet-key site    ${s.ui.walletKeySite || '(unset: the wallet-key mode shows as unavailable)'}`,
+    `site watcher       ${s.ui.hostedWatcherUrl || '(none)'}`,
+    `own watcher via    ${s.ui.watcherUpstream ? `${s.ui.watcherUpstream} (forwarded from /watch/)` : '(none)'}`,
+    `watcher service    ${Object.keys(s.watcherTable).length ? 'configured in [watcher]; started only by "run watcher start"' : 'not configured'}`,
     `RPC URLs to page   ${s.ui.givePageRpcUrls ? 'yes (anyone who can load the page can read them)' : 'no'}`,
     `Solana RPC URL     ${set(s.relay.solanaRpcUrl)}`,
     `Ethereum RPC URL   ${set(s.ui.ethereumRpcUrl)}`,
@@ -62,6 +66,7 @@ async function start(): Promise<number> {
   out(bundle.served.recorded && bundle.served.release ? `Build:        recorded build ${bundle.served.release.version} (${bundle.served.release.status}), commit ${bundle.served.release.commit.slice(0, 12)}` : 'Build:        not a recorded build (your own build, or changed files)');
   out(`              UI tree hash ${bundle.served.ui.tree_hash}`);
   out(`Status check: pnpm --filter @xmrswap/deploy run status`);
+  if (s.ui.watcherUpstream) out(`Watcher:      /watch/ is forwarded to ${s.ui.watcherUpstream} (this command does not start a watcher)`);
   out('');
 
   const publicHost = s.ui.publicOrigin ? new URL(s.ui.publicOrigin).hostname.replace(/^\[|\]$/g, '') : s.ui.listenHost;
@@ -139,7 +144,12 @@ async function main(argv: string[]): Promise<number> {
     return 0;
   }
   if (cmd === 'docs') return docs(rest);
-  process.stderr.write('usage: start | status [--json] | settings | pinned | docs [--check]\n');
+  if (cmd === 'watcher') {
+    // Loaded only for this command: the bundle's own start path does not need the watcher package.
+    const { watcherCommand } = await import('./watcher.js');
+    return watcherCommand(rest[0], loadSettingsFromProcess());
+  }
+  process.stderr.write('usage: start | status [--json] | settings | pinned | docs [--check] | watcher start|status|pubkey\n');
   return 2;
 }
 

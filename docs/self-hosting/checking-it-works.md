@@ -86,6 +86,31 @@ Below the rows, "This browser" shows whether the page can keep the screen on, wh
 
 After changing anything, press **"Check again"**.
 
+## The release panel
+
+Below the checks, the Status page has a section called **"This build"**. It answers two different questions and keeps them apart.
+
+**Which build are these files?** This part is what the server says about itself (the bundle serves it at `/release.json`). The page marks it "Not checked by this page", because a server describing itself proves nothing; it is there so you know what to compare.
+
+| What it shows | Meaning |
+| --- | --- |
+| "Development snapshot" | The files are a recorded build, but **not a release**. A development snapshot was built from a commit that is still being worked on; nothing is deployed for it, and its hashes exist so that the build tools can be checked, not so that anyone relies on them. Every record in this version is a development snapshot. |
+| "Its program hash comes from a local build" | The record's program hash is from one machine's own tools, not from the repeatable Docker build. It cannot be compared with anyone else's. |
+| "These files match no recorded release" | The server's files have a tree hash that no record has. Normal for your own build of a newer commit, or a build made the ordinary way; otherwise a sign the files were changed. |
+| "No release record" | The server provides no `/release.json` (a plain static host, not this bundle). |
+| Version, commit, UI tree hash, program id, program executable hash | What to compare, with the commands, in [Verifying the download](verifying-the-download.md). |
+
+**Is the program on-chain the published build?** This part the page **computes itself**: it reads the deployed program from the chain through your RPC, hashes it the way `solana-verify` does, and compares the result with the build this copy of the page expects.
+
+| What it shows | Meaning |
+| --- | --- |
+| "it matches the published build" | The deployed program is the expected build. Remember that the program is still upgradable: this is true now, not for good. |
+| "it is NOT the build this page expects. The page and the chain disagree, so locking is disabled" | **The page refuses to open new swaps.** See [Troubleshooting](troubleshooting.md#the-program-hash-does-not-match). |
+| "There is no published build to compare with" | This copy of the page has no expected hash. **This is what every copy shows today**, because nothing is deployed and no build is published. |
+| "Could not be read from the chain" | The RPC did not return the program. The page cannot tell either way. |
+
+The status command has the matching line: `ok    Served UI is the recorded build dev-snapshot` followed by "A development snapshot (not a release)", or `warn  Served UI is not a recorded build`.
+
 ## A quick check without the page
 
 The relay's own status, through the address the page uses:

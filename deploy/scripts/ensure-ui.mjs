@@ -30,7 +30,9 @@ const need = [
   ['@xmrswap/protocol', 'packages/protocol/dist/index.js'],
   ['@xmrswap/relay', 'packages/relay/dist/index.js'],
 ];
-if (uiDir() === DEFAULT_UI) need.push(['@xmrswap/web', 'apps/web/dist/index.html']);
+if (uiDir() === DEFAULT_UI && !process.argv.includes('--watcher')) need.push(['@xmrswap/web', 'apps/web/dist/index.html']);
+// The optional watcher: needed by `run watcher` and by the tests, never by `start`.
+if (process.argv.includes('--watcher') || process.argv.includes('--all')) need.push(['@xmrswap/watcher', 'packages/watcher/dist/index.js']);
 // --plan: only say what would be required (used by the tests).
 if (process.argv.includes('--plan')) {
   for (const [pkg, file] of need) console.log(`${pkg} ${file}`);

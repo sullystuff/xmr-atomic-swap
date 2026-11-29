@@ -12,6 +12,7 @@ The same warnings apply, with more at stake: the software is unaudited, the cont
 | The console (`apps/console`) | A web page for configuring and watching the daemon. It holds no keys and talks only to your daemon. |
 | `monero-wallet-rpc` and a Monero node | Your XMR inventory and your view of the Monero chain. |
 | A Tor client (optional) | Lets takers reach you over an onion service instead of on-chain messages. You run it; the daemon does not start it. |
+| A watcher on a second machine (optional) | Can pause a buy-XMR swap when your daemon is down. See [A watcher for the daemon](#a-watcher-for-the-daemon). |
 
 **Run all of it on a machine you control.** No hosted site ever holds maker keys, and none should be given them. The daemon's API and the console listen on `127.0.0.1` only. To use the console from another computer, use an SSH tunnel; do not expose the port.
 
@@ -133,7 +134,7 @@ The daemon has to act inside time windows. If it is down, cut off from its RPC o
 | What was missed | When you buy XMR (you escrow SOL, ETH or USDC; the taker sends XMR) | Cost to you |
 | --- | --- | --- |
 | Funding the escrow by the deadline after a taker takes your offer | The take lapses; the taker's small deposit is returned. | No funds. **A public fault** (`missed_funds`) outside window mode. |
-| **Checking the taker's XMR lock, then either setting ready or refunding, before your deadline** | A taker who never really locked the XMR can claim your escrow once the deadline passes. | **You can lose the whole escrowed amount.** This is the daemon's hardest deadline, and the maker's version of a taker closing the tab at the wrong moment. |
+| **Checking the taker's XMR lock, then either setting ready or refunding, before your deadline** | A taker who never really locked the XMR can claim your escrow once the deadline passes. | **You can lose the whole escrowed amount.** This is the daemon's hardest deadline, and the maker's version of a taker closing the tab at the wrong moment. [A watcher of your own](#a-watcher-for-the-daemon) can buy you time here. |
 
 In every case the record is public and permanent. Takers choose makers by it: missed deadlines, withhold rates and completed volume are shown beside your offers. A maker that was provably late also cannot withhold the taker's deposit for that swap.
 
@@ -144,6 +145,77 @@ What reduces the risk:
 - Use the pause switch before planned downtime, and wait for open swaps to finish.
 - Size `max_in_flight_xmr` and `paying_caps` to what you can afford to have at risk at once.
 - Answer alerts. Anything the daemon is unsure about is parked as "needs review" and waits for you; it is never re-sent blindly.
+
+## Beta limits
+
+The contracts carry limits set by the protocol's administrator (the project owner), per asset: the largest single swap and the largest total value open at once. You cannot change them and neither can a taker.
+
+- While the limits for an asset are zero, **the protocol is not open** for it: no swap can be opened, and your offers for that asset show no capacity. This is the state the contracts start in. It is not a fault of your daemon.
+- When the limits are set, the daemon reduces each offer's capacity to what the protocol still allows (the room left in the total, and the per-swap limit at the current price). The console shows the open value against the limit and says when a limit, not your inventory or your own settings, is what stops an offer.
+- A taker refused by a limit is reported as that, not as a failure of yours.
+- The limits gate only **new** swaps. No limit, pause or other switch can stop, delay or change a swap that is already open: you can always fund, post your notice, claim and refund. Funding a swap that a taker already took is never refused by a limit.
+
+## Letting takers pause a swap
+
+Each offer has a **pause window**, `freeze_window_hours` under `[markets.<market>.<direction>]`. (The protocol calls a pause a *freeze*; the taker's page says *pause*. They are the same thing.)
+
+- **`0`, the default: no pause.** A taker cannot name a watcher on this offer, and nothing changes for you.
+- **1 to 72 hours.** A taker selling you SOL, ETH or USDC for XMR may name a watcher. If your XMR lock does not check out, or the watcher cannot confirm it in time, the taker or its watcher may pause the swap **once**.
+
+What allowing it costs you, on a sell-XMR offer:
+
+- Without a pause, a taker can keep your XMR tied up, free to walk away, until your claim delay has passed: typically 1.5 to 3 hours after your notice. With a pause that becomes your claim delay **plus the pause window**. With a 24-hour window and a 1.5-hour claim delay that is 25.5 hours, 17 times longer; with 72 hours, 49 times.
+- A pause can be wrong: a watcher pauses when it cannot confirm a lock that is in fact good, for example because its own Monero nodes are down.
+- At the end of the window you claim. A pause shortens nothing for the taker and never removes your claim.
+
+What you get for it: takers who cannot stay online for the whole swap can still trade with you, and takers can filter for offers that allow a pause.
+
+How you price it:
+
+- **The deposit.** A refund or cancellation after a pause always leaves the taker's deposit open to being withheld. Set a deposit on offers with a pause window; with no deposit, nothing prices the longer wait. `config:check` and the console print this warning with the figures of your offer.
+- **Refusing.** Under `[approvals]`, `deny_watchers` lists watcher keys you refuse, and `refuse_watchers = true` refuses every lock that names a watcher. These apply where you approve locks before they bind you (window mode, and on Ethereum).
+- **The record.** Pauses, refunds after a pause and claims after a pause are counted publicly per maker, and each pause names the taker and the watcher.
+
+On a **buy-XMR** offer the roles are reversed: the pause window lets **your own** watcher pause the swap (next section). The cost there is the taker's, whose XMR can stay locked longer, and the taker's page shows a warning before taking such an offer. Some takers will filter those offers out.
+
+## A watcher for the daemon
+
+On buy-XMR offers you escrow SOL, ETH or USDC and the taker locks XMR. Your daemon must check that lock and either confirm or refund before a deadline; if it is down at that moment, a taker who announced a lock that does not exist can take your escrow. This is the hardest deadline in the table above.
+
+A watcher of your own reduces that risk. It is a small service on a **second machine** that holds no keys to your funds and no inventory. When it cannot confirm the taker's XMR lock by the cut-off, it pauses the swap, which gives you the offer's pause window to bring the daemon back and refund.
+
+To use one:
+
+1. Run a watcher on another machine: [Running a watcher](watcher.md). Fund its two fee keys. Note its keys from its `pubkey` command.
+2. Give the buy-XMR offers a pause window (`freeze_window_hours`, 1 to 72). With `0` the daemon names no watcher.
+3. Point the daemon at it, in the maker file:
+
+   ```toml
+   [watcher]
+   url = "https://watcher.example.org"
+   solana_key = "<the watcher's Solana key>"
+   ethereum_key = "<the watcher's Ethereum address>"
+   ```
+
+   `solana_key` is required with `url`. Without `ethereum_key`, Ethereum swaps are funded with no watcher, and the daemon warns. `retry_seconds` (default 30) is the pause between attempts to hand a swap to a watcher that did not answer.
+
+What to know:
+
+- **It is a mitigation, not a guarantee.** A watcher that is down, unfunded or cut off does nothing. The daemon names the watcher when it funds, and keeps trying to hand the swap over; until the watcher has acknowledged, the console shows the swap as unwatched.
+- **A pause buys time, nothing more.** You still have to get the daemon running and refund before the pause ends.
+- **A refund after a pause returns the taker's deposit at once.** You have no deposit of your own at stake, so on these swaps a pause can never let you withhold one. Such refunds are counted publicly against you as back-outs after a pause.
+- **Do not run the watcher on the daemon's machine.** They would go down together. A watcher beside the daemon protects against a crashed daemon process and nothing else.
+- The watcher sees the Monero side of the swaps you hand it. Run your own.
+
+## The priority fee bound
+
+`[solana].priority_fee_microlamports` is what the daemon pays per compute unit to get its Solana transactions included. `[solana].max_priority_fee_microlamports` is an upper bound on it that the daemon enforces on everything it signs.
+
+- Default bound: 5,000,000 micro-lamports per compute unit.
+- A `priority_fee_microlamports` above the bound is a configuration **error**, not a warning: the daemon refuses the file and names the key to raise. This is deliberate, so that a mistaken value cannot drain the operator key's fee balance.
+- Raising the bound above the default is allowed and produces a warning that states the worst-case cost per transaction.
+
+Set the bound to the most you would ever knowingly pay when the network is congested, and keep the fee itself low in normal times. A fee that is too low when the network is busy is how deadlines are missed; a bound that is too low is how you are stopped from raising it in time. A change to the fee takes effect without a restart. Whether a change to the bound does was not checked here; restart the daemon after changing it.
 
 ## Tor for makers
 

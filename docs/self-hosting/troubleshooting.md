@@ -62,7 +62,7 @@ On the page: an empty offer list, "Solana RPC unreachable" on the Status page, o
 
 - Use an endpoint that allows `getProgramAccounts`. This is a hard requirement: without it the page cannot list makers or offers and the relay cannot build its maker list.
 - Use a paid plan, or your own Solana node. Your own node is also the only way to keep your queries to yourself.
-- Slow the page down: `[ui] poll_ms` (default 4000 milliseconds) controls how often the page re-reads state. A slower page notices the maker's steps later, so do not raise it far. If you have already saved settings in the page, the browser's copy wins; see the last rows of the table under "Other messages".
+- Slow the page down: `[ui] poll_ms` (default 4000 milliseconds), or "Check the chains every (seconds)" on the page's Settings page, controls how often the page re-reads state. A slower page notices the maker's steps later, so do not raise it far.
 - **Do not start a swap on an endpoint that is rate-limiting you.** During a swap the page must be able to read the chain and send a refund in time. If the connection drops while a swap is open, the page sounds an alarm and shows the time left; fix the connection (or enter a different RPC URL on the Settings page) before that time runs out.
 
 If the message is `the endpoint refused the request (HTTP 401)` or `(HTTP 403)`, the API key in your RPC URL is wrong or expired.
@@ -102,6 +102,27 @@ FAIL  Monero nodes
 
 **During a swap.** If the nodes stop agreeing while you are waiting for a lock to confirm, the page keeps waiting and, if they still do not agree a safe margin before the deadline, refunds by itself. Keep the tab open. Do not replace a node mid-swap unless one is clearly dead.
 
+## "The protocol is not open yet", and other limits
+
+The contracts carry **beta limits** set by the protocol's administrator (the project owner), separately for each asset: the largest single swap, and the largest total value that may be open in swaps at once. They exist to bound what can be lost while the software is new and unaudited. Neither you nor a maker can change them.
+
+| What you see | What it means | What to do |
+| --- | --- | --- |
+| "The protocol is not open yet" | The limits for that asset are set to zero, so no new swap can be opened. This is the state the contracts start in: closed until the administrator opens them. It is not an error, and nothing is wrong with your wallet, your settings or the offers. | Nothing. Wait until the project opens the asset. |
+| "Beta limits: at most ... per swap. ... of ... is open across all swaps right now, leaving room for ..." | Information: the largest swap allowed, and how much room is left in total. | Stay within them. The amount field tells you the largest size that fits. |
+| An amount is refused with "a limit of the protocol, not of this maker" | Your swap would be larger than the per-swap limit, or would take the total over its limit. Other people's swaps fill the total too, so the room can shrink while you are deciding. | Choose a smaller amount, or wait until open swaps finish. |
+| A maker's offer shows no capacity although the maker has funds | The same limits: the maker's daemon reduces its offers to what the protocol still allows. | Nothing; not the maker's fault. |
+
+Two things the limits can never do: they cannot stop, delay or change a swap that is **already open** (every swap can always be completed or refunded, whatever the limits are set to afterwards), and they cannot move funds.
+
+## The program hash does not match
+
+The Status page computes the hash of the program that is actually deployed and compares it with the build this copy of the page expects. If they differ it shows, in red, "it is NOT the build this page expects. The page and the chain disagree, so locking is disabled", and the page refuses to open new swaps.
+
+That is deliberate: either the program on-chain was replaced (it is still upgradable), or your copy of the page is for a different release, or your RPC is for another cluster. Do not work around it. Check your RPC, check which release you are running ([Verifying the download](verifying-the-download.md)), and look for an announcement of an upgrade. Swaps that are already open can still be completed or refunded.
+
+In this version nothing is deployed and no build is published, so the page says "There is no published build to compare with" instead. That is expected.
+
 ## Other messages
 
 | What you see | Cause | Fix |
@@ -116,7 +137,7 @@ FAIL  Monero nodes
 | `rate_limited` or `HTTP 429` from your own relay | The per-client limit was reached, usually because `[relay.rate_limit]` in your file is set to the relay's small public values. | Remove those two keys from `deploy/xmrswap.toml` to get the bundle's defaults, or raise them. |
 | `upstream_too_large` on a Monero call | A node response was larger than `monero_max_response_bytes`. | Raise `[relay] monero_max_response_bytes`. |
 | `FAIL Solana RPC connected, but the program is not there` | The RPC is for a different cluster, or the program id is wrong, or (in this version) nothing is deployed. | Check the RPC URL's cluster and the program id: [Verifying the download](verifying-the-download.md). |
-| A setting changed in `deploy/xmrswap.toml` has no effect in the page | You saved settings in the page before; the browser's copy wins. | Make the same change on the page's Settings page. See [Configuration reference](configuration.md#how-the-file-and-the-browser-settings-fit-together). |
+| A setting changed in `deploy/xmrswap.toml` has no effect in the page | You changed that same setting on the page's Settings page earlier; the browser keeps your value for the settings you changed there. | On the Settings page, the field is marked "Changed in this browser". Press "Use the site's value". See [Configuration reference](configuration.md#how-the-file-and-the-browser-settings-fit-together). |
 | The page is empty after moving to a new port or to `localhost` | Browser storage is separate for each address. | Open the old address, or load your recovery file at the new one. See [Backups and upgrades](backups-and-upgrades.md). |
 
 ## Running your own Monero node

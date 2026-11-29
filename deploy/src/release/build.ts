@@ -12,7 +12,7 @@
  * source gives a different file in every directory and for every user name.
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -24,9 +24,19 @@ export const COMMANDS = {
   web: 'pnpm --filter @xmrswap/web build',
   console: 'pnpm --filter @xmrswap/console build',
   program: 'cargo build-sbf -- --locked',
-  programDocker: '(cd solana/program && solana-verify build --library-name xmr_swap)',
+  programDocker: 'bash deploy/scripts/program-docker-build.sh (solana-verify build <tree of solana/program and crates/escrow-logic> --library-name xmr_swap)',
   solanaVerifyInstall: 'cargo install solana-verify --version 0.4.11 --locked',
 } as const;
+/**
+ * Where the program is compiled. Since the program depends on a crate outside its own directory
+ * (`crates/escrow-logic`, by path), cargo works the absolute path of that crate into the build,
+ * and the same source compiled in two different directories gives two different binaries (the
+ * code is laid out in another order). A local build is therefore only comparable when it is made
+ * at one agreed path. The canonical Docker build has the same property and the same answer: it
+ * always builds at `/build` inside the container.
+ */
+export const PROGRAM_BUILD_DIR = '/tmp/xmrswap-program-build';
+
 /** The flags added for the wasm build, with the two machine-specific paths named, not spelled out. */
 export const WASM_RUSTFLAGS = '--remap-path-prefix=<checkout>=/xmrswap --remap-path-prefix=<cargo home>=/cargo';
 
@@ -161,7 +171,23 @@ export function buildStage(dir: string, epoch: number, opts: StageOptions = {}):
   }
   if (targets.includes('console')) step('console', () => run('pnpm', ['--filter', '@xmrswap/console', 'build'], dir, env, path.join(logs, 'console.log'), COMMANDS.console));
   if (targets.includes('program'))
-    step('program', () => run('cargo', ['build-sbf', '--', '--locked', ...(opts.offline ? ['--offline'] : [])], path.join(dir, 'solana/program'), env, path.join(logs, 'program.log'), COMMANDS.program));
+    step(`program (compiled at ${PROGRAM_BUILD_DIR})`, () => {
+      // One build at a time: the directory is the lock.
+      try {
+        mkdirSync(PROGRAM_BUILD_DIR);
+      } catch {
+        throw new BuildError(`${PROGRAM_BUILD_DIR} exists: another program build is running, or one was interrupted. If none is running, remove the directory and try again.`);
+      }
+      try {
+        cpSync(path.join(dir, 'solana/program'), path.join(PROGRAM_BUILD_DIR, 'solana/program'), { recursive: true });
+        cpSync(path.join(dir, 'crates'), path.join(PROGRAM_BUILD_DIR, 'crates'), { recursive: true });
+        run('cargo', ['build-sbf', '--', '--locked', ...(opts.offline ? ['--offline'] : [])], path.join(PROGRAM_BUILD_DIR, 'solana/program'), env, path.join(logs, 'program.log'), COMMANDS.program);
+        mkdirSync(path.join(dir, 'solana/program/target/deploy'), { recursive: true });
+        cpSync(path.join(PROGRAM_BUILD_DIR, 'solana/program/target/deploy/xmr_swap.so'), path.join(dir, 'solana/program/target/deploy/xmr_swap.so'));
+      } finally {
+        rmSync(PROGRAM_BUILD_DIR, { recursive: true, force: true });
+      }
+    });
   const out = (rel: string, wanted: boolean): string | null => {
     if (!wanted) return null;
     const p = path.join(dir, rel);
