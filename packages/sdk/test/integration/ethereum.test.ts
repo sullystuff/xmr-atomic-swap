@@ -6,7 +6,7 @@ import { type DerivedKeys, type EthQuote, type JointAddress, init } from '@xmrsw
 import { type Address, COUNTER, DEPOSIT_STATE, type Hex, SWAP_FLAG, SWAP_STATE } from '@xmrswap/protocol';
 import type { PrivateKeyAccount } from 'viem/accounts';
 import { privateKeyToAccount } from 'viem/accounts';
-import { ContractError, type DecodedEthEvent, ETH_MAKER_GAS, ETH_SESSION_GAS, ETH_SESSION_GAS_MARGIN_PCT, ETH_SESSION_GAS_PER_CALL, ethSessionBudget } from '../../src/ethereum/client.js';
+import { ContractError, type DecodedEthEvent, ETH_GAS_ESTIMATE, ETH_MAKER_GAS, ETH_SEND_GAS_DEN, ETH_SEND_GAS_NUM, type EthGasFn, ethGasLimit, ETH_SESSION_GAS, ETH_SESSION_GAS_MARGIN_PCT, ETH_SESSION_GAS_PER_CALL, ethSessionBudget } from '../../src/ethereum/client.js';
 import { ethereumCall } from '../../src/flows/execute.js';
 import { buildNotice, checkCounterpartyShare, expectedOpen, jointSpendKey, newSwapNonce, openNotice, secretOpens, swapJointAddress, takerSwapKeys } from '../../src/flows/keys.js';
 import { makerStep } from '../../src/flows/maker.js';
@@ -594,6 +594,11 @@ describe('session budget', () => {
     console.info(`ethereum gas, dearest per call: ${[...all].map(([fn, used]) => `${fn} ${used}`).join(', ')}`);
     console.info(`ethereum gas, session-key calls: ${[...seen].map(([fn, used]) => `${fn} ${used}`).join(', ')}`);
     // XMRSWAP_GAS_OUT=<file>: also write them there (the figures quoted in DEVIATIONS.md come from such a run).
+    if (process.env.XMRSWAP_GAS_OUT) {
+      const est: Record<string, number> = {};
+      for (const g of w.gas) est[g.fn] = Math.max(est[g.fn] ?? 0, Number(g.estimate));
+      writeFileSync(`${process.env.XMRSWAP_GAS_OUT}.est`, JSON.stringify(est));
+    }
     if (process.env.XMRSWAP_GAS_OUT) writeFileSync(process.env.XMRSWAP_GAS_OUT, JSON.stringify({ dearest: Object.fromEntries([...all].map(([k, v]) => [k, Number(v)])), session: Object.fromEntries([...seen].map(([k, v]) => [k, Number(v)])) }, null, 2));
     // The scenarios above exercised each kind of session-key call.
     expect([...seen.keys()].sort()).toEqual(['cancelPending', 'claim', 'postNotice', 'refund', 'setReady']);
@@ -609,6 +614,16 @@ describe('session budget', () => {
       if (!(fn in ETH_MAKER_GAS)) continue;
       const figure = ETH_MAKER_GAS[fn as keyof typeof ETH_MAKER_GAS];
       expect(used <= (figure * (100n + ETH_SESSION_GAS_MARGIN_PCT)) / 100n, `${fn} used ${used}, figure ${figure}`).toBe(true);
+    }
+    // Every call sent in this file, in whatever state it met (ETH and USDC, the first swap of an asset, a fresh
+    // payout address, parked payouts): what `send` requested (estimate × 12/10) fits the limit of the call, and
+    // no estimate has drifted more than 5% above its recorded figure (the limit keeps 15%).
+    for (const g of w.gas) {
+      if (!(g.fn in ETH_GAS_ESTIMATE)) continue;
+      const fn = g.fn as EthGasFn;
+      expect(g.estimate > 0n && g.gasUsed <= g.estimate, `${fn}: used ${g.gasUsed}, estimate ${g.estimate}`).toBe(true);
+      expect((g.estimate * ETH_SEND_GAS_NUM) / ETH_SEND_GAS_DEN <= ethGasLimit(fn), `${fn}: estimate ${g.estimate}, limit ${ethGasLimit(fn)}`).toBe(true);
+      expect(g.estimate * 100n <= ETH_GAS_ESTIMATE[fn] * 105n, `${fn}: estimate ${g.estimate}, figure ${ETH_GAS_ESTIMATE[fn]}`).toBe(true);
     }
     // Any call at all by anyone fits one budgeted call slot except the opens, which the wallet pays.
     const dearest = w.gas.filter((g) => g.fn !== 'lock' && g.fn !== 'take').reduce((m, g) => (g.gasUsed > m ? g.gasUsed : m), 0n);

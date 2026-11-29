@@ -89,7 +89,7 @@ export interface EthWorld {
   newPool(n: number): Bytes;
   exec(s: SwapView, d: Decision | WatcherDecision, signers: { session?: PrivateKeyAccount; payout?: PrivateKeyAccount }, m?: CallMaterial): Promise<Hex>;
   /** Gas used by every call sent to the contract, by function name and sender. */
-  gas: { fn: string; from: string; gasUsed: bigint }[];
+  gas: { fn: string; from: string; gasUsed: bigint; estimate: bigint }[];
   balance(a: Address): Promise<bigint>;
   usdcBalance(a: Address): Promise<bigint>;
   usdcApprove(from: PrivateKeyAccount, amount: bigint): Promise<void>;
@@ -166,9 +166,16 @@ export async function startEthereum(): Promise<EthWorld> {
     // anvil reports `finalized` 64 blocks behind the head.
     finalize: async () => void (await rpc(url, 'anvil_mine', ['0x41', '0x1'])),
     async send(call, from, opts = {}) {
+      // The estimate `send` is about to get, on the same state: what its gas limit is derived from.
+      let estimate = 0n;
+      try {
+        estimate = BigInt(await rpc<string>(url, 'eth_estimateGas', [{ from: from.address, to: call.to, data: call.data, value: `0x${call.value.toString(16)}` }]));
+      } catch {
+        // A call that reverts is reported by `send` itself.
+      }
       const hash = await client.send(call, from, opts);
       const receipt = await client.waitMined(hash, { intervalMs: 20 });
-      if (call.to === contract) w.gas.push({ fn: decodeFunctionData({ abi: IXmrSwapAbi as unknown as Abi, data: call.data }).functionName, from: from.address.toLowerCase(), gasUsed: receipt.gasUsed });
+      if (call.to === contract) w.gas.push({ fn: decodeFunctionData({ abi: IXmrSwapAbi as unknown as Abi, data: call.data }).functionName, from: from.address.toLowerCase(), gasUsed: receipt.gasUsed, estimate });
       return hash;
     },
     async setCaps(token, maxSwap, maxOpen) {

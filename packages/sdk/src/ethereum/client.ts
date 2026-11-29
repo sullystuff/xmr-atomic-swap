@@ -329,8 +329,10 @@ export const ETH_SESSION_GAS_MARGIN_PCT = 25n;
 /** The dearest session-key call (`postNotice`, 218,400) plus the margin. */
 export const ETH_SESSION_GAS_PER_CALL = 273_000n;
 /**
- * Gas of the calls only a watcher or a third party sends (measured, whole transactions): a
- * watcher's fee balance is sized by `freeze`; `pushOwed` is what delivering a parked balance costs.
+ * Gas **used** by the calls only a watcher or a third party sends (measured, whole
+ * transactions): what a `freeze` and a delivery of a parked balance cost. The gas limit to sign
+ * them with is `ethGasLimit('freeze')` / `ethGasLimit('pushOwed')`: gas used plus a margin is
+ * not a safe limit (for `pushOwed` the estimate is 9% above gas used).
  */
 export const ETH_WATCHER_GAS = { freeze: 78_600n, pushOwed: 74_300n } as const;
 
@@ -338,8 +340,9 @@ export const ETH_WATCHER_GAS = { freeze: 78_600n, pushOwed: 74_300n } as const;
  * Gas of the calls a maker's operator, its owner or a third party sends, measured on anvil as
  * whole transactions, the dearest variant of each (USDC; first write of the slots touched).
  * The integration suite re-measures on every run and fails when a call exceeds its figure by
- * more than the margin or the figure is stale by more than a third. `ethMakerGasLimit(fn)` is
- * the figure plus the margin: a gas limit to sign with instead of an endpoint's estimate.
+ * more than the margin or the figure is stale by more than a third. These are what the calls
+ * **cost** (for fee budgets); the limit to sign with is `ethMakerGasLimit(fn)`, which is derived
+ * from the estimate.
  */
 export const ETH_MAKER_GAS = {
   approve: 93_500n,
@@ -364,8 +367,13 @@ export const ETH_MAKER_GAS = {
   cancelQuote: 55_300n,
   revokeApproval: 55_100n,
 } as const;
-/** `ETH_MAKER_GAS[fn]` plus `ETH_SESSION_GAS_MARGIN_PCT`: the gas limit for that call. */
-export const ethMakerGasLimit = (fn: keyof typeof ETH_MAKER_GAS): bigint => (ETH_MAKER_GAS[fn] * (100n + ETH_SESSION_GAS_MARGIN_PCT)) / 100n;
+/**
+ * The gas limit for a maker or registry call: `ethGasLimit(fn)`, derived from the measured
+ * estimate (not from `ETH_MAKER_GAS`, which is gas used and is what a call costs). It is the
+ * cap `send` applies by default, so passing it as `gasLimitCap` never refuses a call `send`
+ * would otherwise make.
+ */
+export const ethMakerGasLimit = (fn: keyof typeof ETH_MAKER_GAS): bigint => ethGasLimit(fn);
 
 /**
  * The session budget on Ethereum (SPEC 5.4): four calls at a capped gas price, each sized as
@@ -379,11 +387,72 @@ export function ethSessionBudget(maxFeePerGasWei: bigint, gasPerCall = ETH_SESSI
 }
 
 /**
- * The most gas `EthereumClient.send` will sign for, by function: about 1.5 × the dearest
- * measured variant (ETH_SESSION_GAS, ETH_WATCHER_GAS, the opens), so a correct estimate × 1.2
- * always fits and an endpoint that inflates its estimate cannot make the caller burn more.
+ * What `send` multiplies the endpoint's gas estimate by to get the gas limit it signs for: 12/10.
+ * Every limit and cap below is derived from a measured **estimate** times this factor, never
+ * from gas used: gas used is lower than the estimate wherever a call earns storage refunds or
+ * forwards gas under the 63/64 rule (token transfers, the library delegatecalls), so a cap sized
+ * by gas used can sit below what `send` itself asks for.
  */
-export const ETH_GAS_CAP: Readonly<Record<string, bigint>> = { lock: 950_000n, take: 850_000n, fund: 300_000n, postNotice: 330_000n, claim: 290_000n, refund: 240_000n, withhold: 220_000n, registerMaker: 220_000n, postMessage: 220_000n };
+export const ETH_SEND_GAS_NUM = 12n;
+export const ETH_SEND_GAS_DEN = 10n;
+/** Room left above estimate × 12/10 for an estimate that drifts, in percent. */
+export const ETH_GAS_LIMIT_MARGIN_PCT = 15n;
+
+/**
+ * `eth_estimateGas` of every call of the contract, measured on anvil in its dearest state
+ * (USDC and ETH, the first swap of an asset, a payout address that held nothing, a parked
+ * payout, a frozen swap), rounded up. The integration suite records the estimate of every call
+ * it sends and fails when one is above its figure by more than the margin can absorb, or a
+ * figure is stale by more than a third.
+ */
+export const ETH_GAS_ESTIMATE = {
+  lock: 646_600n,
+  take: 572_100n,
+  fund: 233_600n,
+  approve: 95_200n,
+  reject: 100_900n,
+  cancelPending: 79_800n,
+  expirePending: 79_000n,
+  refundUnnoticed: 91_300n,
+  postNotice: 224_000n,
+  setReady: 66_500n,
+  freeze: 79_800n,
+  abort: 54_900n,
+  claim: 199_900n,
+  refund: 170_400n,
+  withhold: 146_600n,
+  publishEvidence: 95_500n,
+  releaseDeposit: 86_600n,
+  splitDeposit: 89_600n,
+  pushOwed: 80_800n,
+  withdrawOwed: 81_700n,
+  registerMaker: 143_500n,
+  setOperator: 39_500n,
+  setPayout: 34_100n,
+  setSolanaLink: 61_200n,
+  setPaused: 37_600n,
+  bumpEpochs: 39_200n,
+  cancelQuote: 55_700n,
+  revokeApproval: 55_600n,
+} as const;
+export type EthGasFn = keyof typeof ETH_GAS_ESTIMATE;
+
+/**
+ * The gas limit to sign a call with, and the cap `send` applies to it:
+ * `estimate × 12/10 × 1.15`, rounded up to 1,000. By construction
+ * `ETH_GAS_ESTIMATE[fn] × 12/10 <= ethGasLimit(fn)`: what `send` requests for a call in its
+ * dearest measured state always fits, with 15% to spare.
+ */
+export function ethGasLimit(fn: EthGasFn): bigint {
+  const raw = (ETH_GAS_ESTIMATE[fn] * ETH_SEND_GAS_NUM * (100n + ETH_GAS_LIMIT_MARGIN_PCT)) / (ETH_SEND_GAS_DEN * 100n);
+  return ((raw + 999n) / 1000n) * 1000n;
+}
+
+/**
+ * The most gas `EthereumClient.send` will sign for, by function: `ethGasLimit(fn)` for every
+ * measured call (`postMessage`, never measured, has a fixed figure).
+ */
+export const ETH_GAS_CAP: Readonly<Record<string, bigint>> = Object.freeze({ ...Object.fromEntries((Object.keys(ETH_GAS_ESTIMATE) as EthGasFn[]).map((fn) => [fn, ethGasLimit(fn)])), postMessage: 220_000n });
 /** The cap for every other call, to the contract or elsewhere (a token `approve`, a plain transfer). */
 export const ETH_GAS_CAP_DEFAULT = 150_000n;
 /** The fee per gas above which `send` refuses to sign unless the caller sets its own bound: 300 gwei. */
@@ -505,8 +574,9 @@ export class EthereumClient {
    * Nothing the endpoint says decides what is signed beyond these bounds:
    *  - **chain id**: the pinned one (`chainId` option or `verifyChainId`), never the endpoint's.
    *    No pin: `ChainIdNotPinned`. An endpoint that reports another id: `WrongChain`.
-   *  - **gas limit**: the node's estimate × 1.2, refused (`GasLimitTooHigh`) above
-   *    `opts.gasLimitCap`, else the client's `gasLimitCap`, else `ethGasCap(call)`.
+   *  - **gas limit**: the node's estimate × 12/10, refused (`GasLimitTooHigh`, before anything is
+   *    signed) above `opts.gasLimitCap`, else the client's `gasLimitCap`, else `ethGasCap(call)`.
+   *    For a `secret` call a cap below `ethGasCap(call)` is raised to it.
    *  - **fee per gas**: twice the base fee plus the tip, refused (`FeeTooHigh`) above
    *    `opts.maxFeePerGas`, else the client's `maxFeePerGas` (default 300 gwei).
    * So one transaction can cost at most `gas cap × fee cap` plus its value, whatever the endpoint
@@ -524,9 +594,14 @@ export class EthereumClient {
     } catch (e) {
       throw new ContractError(contractErrorName(revertData(e)) ?? 'CallFailed', (e as Error).message);
     }
-    const gas = (estimate * 12n) / 10n;
-    const gasCap = opts.gasLimitCap ?? this.gasLimitCap ?? ethGasCap(call, this.contract.address);
-    if (gas > gasCap) throw new SdkError('GasLimitTooHigh', `the endpoint estimates ${estimate} gas; ${gas} is over the cap of ${gasCap} for this call`);
+    const gas = (estimate * ETH_SEND_GAS_NUM) / ETH_SEND_GAS_DEN;
+    const own = ethGasCap(call, this.contract.address);
+    let gasCap = opts.gasLimitCap ?? this.gasLimitCap ?? own;
+    // A secret-bearing call refused by a cap is the worst outcome there is: a caller's cap below the
+    // SDK's own measured limit for the call never refuses it (the SDK's limit still bounds the burn).
+    if (opts.secret && gasCap < own) gasCap = own;
+    // Nothing has been signed or broadcast at this point; the only party that has seen the calldata is the endpoint that simulated it.
+    if (gas > gasCap) throw new SdkError('GasLimitTooHigh', `the endpoint estimates ${estimate} gas; the limit to sign for would be ${gas}, over the cap of ${gasCap} for this call`);
     const [reported, nonce, head] = await Promise.all([
       this.transport.request({ method: 'eth_chainId' }) as Promise<string>,
       this.transport.request({ method: 'eth_getTransactionCount', params: [signer.address, 'pending'] }) as Promise<string>,

@@ -7,7 +7,7 @@ import { type DerivedKeys, type EthQuote, type JointAddress, init } from '@xmrsw
 import { type Address, COUNTER, DEPOSIT_STATE, SWAP_FLAG, SWAP_STATE } from '@xmrswap/protocol';
 import { encodeFunctionData, parseAbi } from 'viem';
 import { type PrivateKeyAccount, privateKeyToAccount } from 'viem/accounts';
-import { ContractError, ETH_SESSION_GAS, ETH_SESSION_GAS_MARGIN_PCT, ETH_MAKER_GAS, ETH_SESSION_GAS_PER_CALL, ETH_WATCHER_GAS, ethMakerGasLimit, ethSessionBudget } from '../../src/ethereum/client.js';
+import { ContractError, ETH_GAS_ESTIMATE, ETH_SEND_GAS_DEN, ETH_SEND_GAS_NUM, type EthGasFn, ethGasLimit, ETH_SESSION_GAS, ETH_SESSION_GAS_MARGIN_PCT, ETH_MAKER_GAS, ETH_SESSION_GAS_PER_CALL, ETH_WATCHER_GAS, ethMakerGasLimit, ethSessionBudget } from '../../src/ethereum/client.js';
 import { ethereumCall } from '../../src/flows/execute.js';
 import { buildNotice, jointSpendKey, newSwapNonce, openNotice, swapJointAddress, takerSwapKeys } from '../../src/flows/keys.js';
 import { makerStep } from '../../src/flows/maker.js';
@@ -729,6 +729,18 @@ describe('maker and registry calls (measured for ETH_MAKER_GAS)', () => {
         expect((await w.swap(o.plan.swapId))!).toMatchObject({ state: SWAP_STATE.DONE, depositState: DEPOSIT_STATE.RETURNED });
       }
     }
+    // the maker aborts after its notice (its lock failed); the taker refunds
+    {
+      const { q, sig } = await usdcA();
+      const o = await lockA(q, sig, X);
+      const a = await makerApproves(o.s);
+      let s = await notice(a.s, a.share, new Uint8Array(32).fill(0xd6));
+      const ab = makerStep({ swap: s, now: await w.now(), lockTx: 'prepared', lockFailed: true });
+      expect(ab).toMatchObject({ do: 'call', call: { name: 'abort' } });
+      await w.exec(s, ab, {});
+      s = (await w.swap(o.plan.swapId))!;
+      await w.exec(s, takerStep({ swap: s, now: await w.now() }), { session: o.session }, { secret: o.plan.keys.spend });
+    }
     // claim without ready, paid in USDC to the maker's payout address
     {
       const { q, sig } = await usdcA();
@@ -809,6 +821,11 @@ describe('gas (Amendment 1)', () => {
     const dearest = new Map<string, bigint>();
     for (const g of w.gas) dearest.set(g.fn, g.gasUsed > (dearest.get(g.fn) ?? 0n) ? g.gasUsed : (dearest.get(g.fn) ?? 0n));
     console.info(`ethereum gas after Amendment 1, dearest per call: ${[...dearest].map(([fn, used]) => `${fn} ${used}`).join(', ')}`);
+    if (process.env.XMRSWAP_GAS_OUT) {
+      const est: Record<string, number> = {};
+      for (const g of w.gas) est[g.fn] = Math.max(est[g.fn] ?? 0, Number(g.estimate));
+      writeFileSync(`${process.env.XMRSWAP_GAS_OUT}.a1.est`, JSON.stringify(est));
+    }
     if (process.env.XMRSWAP_GAS_OUT) writeFileSync(`${process.env.XMRSWAP_GAS_OUT}.a1`, JSON.stringify(Object.fromEntries([...dearest].map(([k, v]) => [k, Number(v)])), null, 2));
     for (const fn of ['lock', 'take', 'fund', 'freeze', 'pushOwed', 'claim', 'refund', 'setReady', 'postNotice']) expect(dearest.has(fn), fn).toBe(true);
     // Every call a session key or a watcher sends fits the per-call figure the budget is sized by.
@@ -820,6 +837,26 @@ describe('gas (Amendment 1)', () => {
       const figure = ETH_SESSION_GAS[g.fn as keyof typeof ETH_SESSION_GAS];
       expect(g.gasUsed <= (figure * (100n + ETH_SESSION_GAS_MARGIN_PCT)) / 100n, `${g.fn} used ${g.gasUsed}, figure ${figure}`).toBe(true);
     }
+    // Every call sent in this file, in whatever state it met (ETH and USDC, the first swap of an asset, a fresh
+    // payout address, parked payouts): what `send` requested (estimate × 12/10) fits the limit of the call, and
+    // no estimate has drifted more than 5% above its recorded figure (the limit keeps 15%).
+    for (const g of w.gas) {
+      if (!(g.fn in ETH_GAS_ESTIMATE)) continue;
+      const fn = g.fn as EthGasFn;
+      expect(g.estimate > 0n && g.gasUsed <= g.estimate, `${fn}: used ${g.gasUsed}, estimate ${g.estimate}`).toBe(true);
+      expect((g.estimate * ETH_SEND_GAS_NUM) / ETH_SEND_GAS_DEN <= ethGasLimit(fn), `${fn}: estimate ${g.estimate}, limit ${ethGasLimit(fn)}`).toBe(true);
+      expect(g.estimate * 100n <= ETH_GAS_ESTIMATE[fn] * 105n, `${fn}: estimate ${g.estimate}, figure ${ETH_GAS_ESTIMATE[fn]}`).toBe(true);
+    }
+    // This file sends every measured call: none is missing from the table, and no figure is stale by more than a third.
+    const dearestEstimate = new Map<string, bigint>();
+    for (const g of w.gas) dearestEstimate.set(g.fn, g.estimate > (dearestEstimate.get(g.fn) ?? 0n) ? g.estimate : (dearestEstimate.get(g.fn) ?? 0n));
+    for (const fn of Object.keys(ETH_GAS_ESTIMATE) as EthGasFn[]) {
+      expect(dearestEstimate.has(fn), `${fn} was not exercised`).toBe(true);
+      expect(dearestEstimate.get(fn)! * 3n >= ETH_GAS_ESTIMATE[fn] * 2n, `${fn}: estimate ${dearestEstimate.get(fn)}, figure ${ETH_GAS_ESTIMATE[fn]}`).toBe(true);
+    }
+    for (const fn of dearestEstimate.keys()) expect(fn in ETH_GAS_ESTIMATE, `${fn} has no recorded estimate`).toBe(true);
+    // The session budget's per-call figure covers what `send` requests for every session-key call.
+    for (const g of w.gas.filter((x) => !session.has(x.from))) expect((g.estimate * ETH_SEND_GAS_NUM) / ETH_SEND_GAS_DEN <= ETH_SESSION_GAS_PER_CALL, `${g.fn}: estimate ${g.estimate}`).toBe(true);
     // The maker's and the registry's calls: each within its figure plus the margin, and no figure stale by more than a third.
     const makerFns = Object.keys(ETH_MAKER_GAS) as (keyof typeof ETH_MAKER_GAS)[];
     for (const fn of makerFns) {
@@ -828,7 +865,7 @@ describe('gas (Amendment 1)', () => {
       const figure = ETH_MAKER_GAS[fn];
       expect(used! <= (figure * (100n + ETH_SESSION_GAS_MARGIN_PCT)) / 100n, `${fn} used ${used}, figure ${figure}`).toBe(true);
       expect(used! * 3n >= figure * 2n, `${fn} used ${used}, figure ${figure}`).toBe(true);
-      expect(ethMakerGasLimit(fn)).toBe((figure * (100n + ETH_SESSION_GAS_MARGIN_PCT)) / 100n);
+      expect(ethMakerGasLimit(fn)).toBe(ethGasLimit(fn));
     }
     for (const fn of ['freeze', 'pushOwed'] as const) {
       const used = dearest.get(fn)!;

@@ -9,7 +9,7 @@ import { ethSwapId, init, twinCommitments } from '@xmrswap/core-wasm';
 import { type Address, ETH_ERROR_NAMES, ETH_SWAP_EVENT_NAMES, type Hex, IXmrSwapAbi } from '@xmrswap/protocol';
 import { type Abi, decodeFunctionData, parseTransaction, recoverTransactionAddress, toFunctionSelector } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
-import { ContractError, ETH_DEFAULT_MAX_FEE_PER_GAS, ETH_GAS_CAP, ETH_GAS_CAP_DEFAULT, ETH_MAKER_GAS, ETH_SESSION_GAS, ETH_WATCHER_GAS, ethGasCap, ethMakerGasLimit, ETH_SESSION_GAS_MARGIN_PCT, ETH_SESSION_GAS_PER_CALL, EthereumClient, XmrSwapContract, contractErrorName, ethSessionBudget, secretToUint } from '../src/ethereum/client.js';
+import { ContractError, ETH_DEFAULT_MAX_FEE_PER_GAS, ETH_GAS_CAP, ETH_GAS_CAP_DEFAULT, ETH_GAS_ESTIMATE, ETH_MAKER_GAS, ETH_SEND_GAS_DEN, ETH_SEND_GAS_NUM, type EthGasFn, ethGasLimit, ETH_SESSION_GAS, ETH_WATCHER_GAS, ethGasCap, ethMakerGasLimit, ETH_SESSION_GAS_MARGIN_PCT, ETH_SESSION_GAS_PER_CALL, EthereumClient, XmrSwapContract, contractErrorName, ethSessionBudget, secretToUint } from '../src/ethereum/client.js';
 import type { EthSwapStruct } from '../src/machine/view.js';
 import { quoteFromMessage, quoteMessage } from '../src/signing/eip712.js';
 import { priceEthQuote } from '../src/registry/pricing.js';
@@ -203,6 +203,7 @@ describe('EthereumClient over a fake transport', () => {
     fake.views.setReady = () => undefined;
     fake.views.lock = () => `0x${'00'.repeat(32)}`;
     const call = new XmrSwapContract(CONTRACT).setReady(swapId);
+    fake.gasEstimate = 64_000n;
     const signedTxs = () => fake.sentRaw.map((raw) => parseTransaction(raw));
 
     // No pin: nothing is signed, whatever the endpoint says its chain is.
@@ -228,28 +229,57 @@ describe('EthereumClient over a fake transport', () => {
     expect(fake.sentRaw.length).toBe(1);
 
     // The endpoint inflates its gas estimate to burn the key's balance: refused above the cap of the call.
-    expect(ethGasCap(call, CONTRACT)).toBe(ETH_GAS_CAP_DEFAULT);
+    const cap = ethGasCap(call, CONTRACT);
+    expect(cap).toBe(ethGasLimit('setReady'));
     fake.gasEstimate = 30_000_000n;
     await expect(client.send(call, account)).rejects.toMatchObject({ code: 'GasLimitTooHigh' });
-    fake.gasEstimate = ETH_GAS_CAP_DEFAULT; // × 1.2 is over the cap
+    fake.gasEstimate = cap; // × 1.2 is over the cap
     await expect(client.send(call, account)).rejects.toMatchObject({ code: 'GasLimitTooHigh' });
-    fake.gasEstimate = (ETH_GAS_CAP_DEFAULT * 10n) / 12n;
+    fake.gasEstimate = (cap * 10n) / 12n;
     await client.send(call, account);
-    expect(signedTxs()[1]!.gas! <= ETH_GAS_CAP_DEFAULT).toBe(true);
+    expect(signedTxs()[1]!.gas! <= cap).toBe(true);
     // A caller's own bound, per call or per client, replaces the default.
     await expect(client.send(call, account, { gasLimitCap: 50_000n })).rejects.toMatchObject({ code: 'GasLimitTooHigh' });
+    // The refusal names the estimate, the limit it would have signed for and the cap.
+    await expect(client.send(call, account, { gasLimitCap: 50_000n })).rejects.toThrow(new RegExp(`estimates ${fake.gasEstimate} gas; the limit to sign for would be ${(fake.gasEstimate * 12n) / 10n}, over the cap of 50000`));
     await expect(new EthereumClient({ transport: fake, contract: CONTRACT, chainId: 31337, gasLimitCap: 60_000n }).send(call, account)).rejects.toMatchObject({ code: 'GasLimitTooHigh' });
-    // The measured figures fit their caps with the 1.2 factor; the opens have their own.
-    for (const [fn, used] of Object.entries({ ...ETH_SESSION_GAS, ...ETH_WATCHER_GAS })) expect((used * 12n) / 10n <= (ETH_GAS_CAP[fn] ?? ETH_GAS_CAP_DEFAULT), fn).toBe(true);
-    expect((621_445n * 12n) / 10n <= ETH_GAS_CAP.lock! && (549_071n * 12n) / 10n <= ETH_GAS_CAP.take! && (198_309n * 12n) / 10n <= ETH_GAS_CAP.fund!).toBe(true);
-    // Every maker and registry figure, with the 1.2 factor `send` applies, fits the cap of its call.
-    for (const [fn, used] of Object.entries(ETH_MAKER_GAS)) expect((used * 12n) / 10n <= (ETH_GAS_CAP[fn] ?? ETH_GAS_CAP_DEFAULT), fn).toBe(true);
-    expect(ethMakerGasLimit('fund')).toBe((ETH_MAKER_GAS.fund * 125n) / 100n);
+    // The rule: every cap and limit is the measured ESTIMATE × 12/10 (what send asks for) × 1.15, never gas used + a margin.
+    for (const fn of Object.keys(ETH_GAS_ESTIMATE) as EthGasFn[]) {
+      const requested = (ETH_GAS_ESTIMATE[fn] * ETH_SEND_GAS_NUM) / ETH_SEND_GAS_DEN;
+      expect(requested <= ethGasLimit(fn), fn).toBe(true);
+      expect(ethGasLimit(fn) * 100n >= requested * 115n, fn).toBe(true);
+      expect(ETH_GAS_CAP[fn], fn).toBe(ethGasLimit(fn));
+    }
+    // Gas used is never above the estimate it was measured with, for every constant that records gas used.
+    for (const [fn, used] of Object.entries({ ...ETH_SESSION_GAS, ...ETH_WATCHER_GAS, ...ETH_MAKER_GAS })) expect(used <= ETH_GAS_ESTIMATE[fn as EthGasFn] + 100n, fn).toBe(true);
+    for (const fn of Object.keys(ETH_MAKER_GAS) as (keyof typeof ETH_MAKER_GAS)[]) expect(ethMakerGasLimit(fn)).toBe(ethGasLimit(fn));
+    // The session budget's per-call figure covers what send requests for the dearest session-key call.
+    for (const fn of Object.keys(ETH_SESSION_GAS) as EthGasFn[]) expect((ETH_GAS_ESTIMATE[fn] * 12n) / 10n <= ETH_SESSION_GAS_PER_CALL, fn).toBe(true);
+    expect([ethGasLimit('claim'), ethGasLimit('fund'), ethGasLimit('refund')]).toEqual([276_000n, 323_000n, 236_000n]);
     // A call to another address (a token approve) has the default cap.
     expect(ethGasCap({ to: addr(), data: call.data, value: 0n }, CONTRACT)).toBe(ETH_GAS_CAP_DEFAULT);
 
+    // G2 of the daemon: a maker claim that anvil estimates at 199,883 is sent with the maker limit as its cap.
+    fake.views.claim = () => undefined;
+    const claim = new XmrSwapContract(CONTRACT).claim(swapId, unhex(vector('twin').cases[1].input.s));
+    fake.gasEstimate = 199_883n;
+    const before = fake.sentRaw.length;
+    await client.send(claim, account, { secret: true, gasLimitCap: ethMakerGasLimit('claim') });
+    expect(parseTransaction(fake.sentRaw[before]!).gas).toBe(239_859n);
+    // A secret-bearing call is never refused by a caller's cap below the SDK's own limit for it...
+    await client.send(claim, account, { secret: true, gasLimitCap: 234_875n });
+    await new EthereumClient({ transport: fake, contract: CONTRACT, chainId: 31337, gasLimitCap: 100_000n }).send(claim, account, { secret: true });
+    expect(fake.sentRaw.length).toBe(before + 3);
+    // ...the SDK's limit still bounds it, and the refusal comes before anything is signed or broadcast.
+    fake.gasEstimate = 300_000n;
+    const requests = fake.requests.length;
+    await expect(client.send(claim, account, { secret: true })).rejects.toThrow(/estimates 300000 gas; the limit to sign for would be 360000, over the cap of 276000/);
+    expect(fake.sentRaw.length).toBe(before + 3);
+    expect(fake.requests.slice(requests).map((q) => q.method)).toEqual(['eth_call', 'eth_estimateGas']);
+    fake.sentRaw.length = before;
+
     // The endpoint reports an absurd base fee: refused above the default bound of 300 gwei, with no option set.
-    fake.gasEstimate = 100_000n;
+    fake.gasEstimate = 64_000n;
     fake.baseFeePerGas = 10n ** 15n;
     await expect(client.send(call, account)).rejects.toMatchObject({ code: 'FeeTooHigh' });
     fake.baseFeePerGas = (ETH_DEFAULT_MAX_FEE_PER_GAS - 1_000_000_000n) / 2n;
@@ -263,7 +293,7 @@ describe('EthereumClient over a fake transport', () => {
     expect(fake.sentRaw.length).toBe(3);
     for (const tx of signedTxs()) {
       expect(tx.chainId).toBe(31337);
-      expect(tx.gas! * tx.maxFeePerGas! <= ETH_GAS_CAP_DEFAULT * ETH_DEFAULT_MAX_FEE_PER_GAS).toBe(true);
+      expect(tx.gas! * tx.maxFeePerGas! <= cap * ETH_DEFAULT_MAX_FEE_PER_GAS).toBe(true);
     }
     // eth_getBalance of the fake (S3).
     fake.balances.set(account.address.toLowerCase(), 5n);
@@ -443,6 +473,7 @@ describe('EthereumClient over a fake transport', () => {
     expect(priv.sentRaw.length).toBe(1);
     expect(fake.sentRaw.length).toBe(2);
     fake.views.setReady = () => undefined;
+    fake.gasEstimate = 64_000n;
     await withRelay.send(contract.setReady(swapId), account);
     expect(priv.sentRaw.length).toBe(1);
     expect(fake.sentRaw.length).toBe(3);
