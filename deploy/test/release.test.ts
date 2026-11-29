@@ -304,7 +304,8 @@ describe('the record tracked in this repository', () => {
     expect(manifest.note).toContain('Not a release');
     expect(manifest.onchain).toEqual({ deployed: false });
     expect(manifest.program_id).toBe(PROGRAM_ID);
-    expect(manifest.build.lockfile).toBe('frozen');
+    // A snapshot may be built from a commit whose lock file is behind; a release may not (checked above), and the record says which it was.
+    expect(['frozen', 'updated']).toContain(manifest.build.lockfile);
     expect(manifest.web.double_build).toBe('identical');
     expect(manifest.console.double_build).toBe('identical');
     const local = manifest.program_builds.find((b) => b.method === 'local-sbf')!;

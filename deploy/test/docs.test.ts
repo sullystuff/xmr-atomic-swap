@@ -289,7 +289,8 @@ describe('docs/self-hosting', () => {
       const text = readFileSync(file, 'utf8');
       expect(text, file).not.toContain(home);
       expect(text, file).not.toMatch(/\/home\/[a-z]/);
-      expect(text, file).not.toMatch(/\/tmp\//);
+      // The one fixed directory the program is compiled in is a convention of the tools, not a path of this machine.
+      expect(text.replaceAll('/tmp/xmrswap-program-build', ''), file).not.toMatch(/\/tmp\//);
       if (user.length > 3) expect(text.toLowerCase(), file).not.toContain(user.toLowerCase());
       // No RPC URL with a key, no key-looking value, no real host names besides the documentation domain.
       expect(text, file).not.toMatch(/api[-_]?key=[A-Za-z0-9]/i);

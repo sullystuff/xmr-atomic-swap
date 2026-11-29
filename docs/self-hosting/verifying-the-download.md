@@ -34,12 +34,12 @@ For the snapshot in this repository:
 
 | | Value |
 | --- | --- |
-| Program, Docker build | `edae8238d4429ed6b0bbdce34ad761062f2cb5acd80affa8feaa130ba45e13ad` |
-| Program, local build | `5ef2576ca8fcb4d4131d416ee21e1227b949b852467f6d9716ad13accc3e074e` |
-| Taker UI tree hash | `db2ab83ad6f806497374788c6e9cfbafb0cfda55996e309485ce5bb1bc4c69a3` |
-| Console tree hash | `c97baf4c2a8fa4c288e34a2a4d84a841b6d9ed504dbfeec514cfb1a0bcde9f03` |
+| Program, Docker build | `a4b9f8afc6a0fc41df468fbccd84665928145cdc0c8fe2f1f4eb3c383113fa73` |
+| Program, local build | `7d3aa075d7dd7d63d411de7365a573367cfbd277190db86a1b192af5fd2d36ac` |
+| Taker UI tree hash | `c06526ea4eb48b83c5178ac6c25dd15402d540b704e8a379330172fa1ce44716` |
+| Console tree hash | `81cf1dfa1638dfee45338a0ba1de952fe041963cf0ac814c18e7e8157cfc99ca` |
 
-These will change with the next change to the program or the front ends.
+These replaced the values of the first snapshot when the program gained its beta limits, payout address and pause, and they will change again with the next change to the program or the front ends. The snapshot's `build.lockfile` is `updated`: the dependency lock file of that commit was behind its package files, so some JavaScript dependencies were resolved at build time and are not pinned by the commit. That is tolerated for a snapshot and refused for a release.
 
 ## Checking files you downloaded
 
@@ -53,12 +53,12 @@ Output for the snapshot's own release directory:
 
 ```text
 Record   dev-snapshot (DEVELOPMENT SNAPSHOT, not a release)
-commit   e3c18fa65d69d635f1c490636c2f4ba4a60a1885 (2026-11-27T18:01:38Z)
-program  expected executable hash 5ef2576ca8fcb4d4131d416ee21e1227b949b852467f6d9716ad13accc3e074e (from the LOCAL build of the recorder's machine, not the Docker build)
+commit   630333715b239fa9d57d8b9f666b04debd507fd0 (2026-11-29T22:24:46Z)
+program  expected executable hash 7d3aa075d7dd7d63d411de7365a573367cfbd277190db86a1b192af5fd2d36ac (from the LOCAL build of the recorder's machine, not the Docker build)
 
-MATCH        web      tree hash db2ab83ad6f806497374788c6e9cfbafb0cfda55996e309485ce5bb1bc4c69a3, 6 files, IPFS bafybeihgmq4wczciqlclwbvxdrl2wxjionrbssjymc5yibd4dki4j2upyq
-MATCH        console  tree hash c97baf4c2a8fa4c288e34a2a4d84a841b6d9ed504dbfeec514cfb1a0bcde9f03, 3 files, IPFS bafybeihkfavpshczzosk6vpx2v24ram3c5teukn32r4jfpn2aoqpse6gem
-MATCH        program  executable hash 5ef2576ca8fcb4d4131d416ee21e1227b949b852467f6d9716ad13accc3e074e (the record's local-sbf build)
+MATCH        web      tree hash c06526ea4eb48b83c5178ac6c25dd15402d540b704e8a379330172fa1ce44716, 6 files, IPFS bafybeibpgu5dgq6u4ehho75uzjcci6ihuupl2q7axo6j7bn3cp2gr2ejhy
+MATCH        console  tree hash 81cf1dfa1638dfee45338a0ba1de952fe041963cf0ac814c18e7e8157cfc99ca, 3 files, IPFS bafybeihc4ggab5cnhypguvrjr26j4opwym27fxbqktjqsa5ugjei3myfuy
+MATCH        program  executable hash 7d3aa075d7dd7d63d411de7365a573367cfbd277190db86a1b192af5fd2d36ac (the record's local-sbf build)
 NOT CHECKED  on-chain this record names no deployment: there is no on-chain program to verify yet
                       Once a program is deployed, compare it with: run verify <record> --onchain (RPC URL in SOLANA_RPC_URL).
 
@@ -76,7 +76,7 @@ pnpm --filter @xmrswap/deploy run verify releases/dev-snapshot --prebuilt web=de
 ```
 
 ```text
-MATCH        web      tree hash db2ab83ad6f806497374788c6e9cfbafb0cfda55996e309485ce5bb1bc4c69a3, 6 files, IPFS bafybeihgmq4wczciqlclwbvxdrl2wxjionrbssjymc5yibd4dki4j2upyq
+MATCH        web      tree hash c06526ea4eb48b83c5178ac6c25dd15402d540b704e8a379330172fa1ce44716, 6 files, IPFS bafybeibpgu5dgq6u4ehho75uzjcci6ihuupl2q7axo6j7bn3cp2gr2ejhy
 ```
 
 You can check a tree hash with standard tools and nothing from this repository. Inside the directory of the front end:
@@ -86,7 +86,7 @@ cd deploy/release/web && find . -type f -printf '%P\n' | LC_ALL=C sort | xargs -
 ```
 
 ```text
-db2ab83ad6f806497374788c6e9cfbafb0cfda55996e309485ce5bb1bc4c69a3  -
+c06526ea4eb48b83c5178ac6c25dd15402d540b704e8a379330172fa1ce44716  -
 ```
 
 And the program's hash with the Solana tool itself:
@@ -96,7 +96,7 @@ solana-verify get-executable-hash deploy/release/program/xmr_swap.so
 ```
 
 ```text
-5ef2576ca8fcb4d4131d416ee21e1227b949b852467f6d9716ad13accc3e074e
+7d3aa075d7dd7d63d411de7365a573367cfbd277190db86a1b192af5fd2d36ac
 ```
 
 A release directory also carries a plain `SHA256SUMS` over all its files. `node deploy/scripts/verify.mjs <directory>` checks it with no dependencies installed, and `sha256sum -c SHA256SUMS` inside the directory does the same with coreutils:
@@ -107,7 +107,7 @@ node deploy/scripts/verify.mjs deploy/release
 
 ```text
 OK: 13 files match SHA256SUMS
-sha256 of the list itself: 527db83e2aca696f8420aec8177a102d67676fdd755c8d22c54b8c2c4ae07ed8
+sha256 of the list itself: 0d8779a9948e95ef68575ea6a4bd53e090ba65f1cfa6734b8bfd748a9a5cc293
 ```
 
 To run the bundle from a verified release directory, point it at the `web` folder:
@@ -132,24 +132,25 @@ pnpm --filter @xmrswap/deploy run verify releases/dev-snapshot --offline
 
 ```text
 Record   dev-snapshot (DEVELOPMENT SNAPSHOT, not a release)
-commit   e3c18fa65d69d635f1c490636c2f4ba4a60a1885 (2026-11-27T18:01:38Z)
-program  expected executable hash edae8238d4429ed6b0bbdce34ad761062f2cb5acd80affa8feaa130ba45e13ad (from the Docker build)
+commit   630333715b239fa9d57d8b9f666b04debd507fd0 (2026-11-29T22:24:46Z)
+program  expected executable hash a4b9f8afc6a0fc41df468fbccd84665928145cdc0c8fe2f1f4eb3c383113fa73 (from the Docker build)
 
-Building web, console, program from commit e3c18fa65d69d635f1c490636c2f4ba4a60a1885.
+Building web, console, program from commit 630333715b239fa9d57d8b9f666b04debd507fd0.
 build:
-  install (3 s)
-  wasm core (31 s)
+  NOTE: pnpm-lock.yaml is behind the package.json files of this commit; installing without --frozen-lockfile.
+  install (9 s)
+  wasm core (32 s)
   web UI (1 s)
   console (1 s)
-  program (27 s)
+  program (compiled at /tmp/xmrswap-program-build) (28 s)
 
-MATCH        web      tree hash db2ab83ad6f806497374788c6e9cfbafb0cfda55996e309485ce5bb1bc4c69a3, 6 files, IPFS bafybeihgmq4wczciqlclwbvxdrl2wxjionrbssjymc5yibd4dki4j2upyq
-MATCH        console  tree hash c97baf4c2a8fa4c288e34a2a4d84a841b6d9ed504dbfeec514cfb1a0bcde9f03, 3 files, IPFS bafybeihkfavpshczzosk6vpx2v24ram3c5teukn32r4jfpn2aoqpse6gem
-MATCH        program  executable hash 5ef2576ca8fcb4d4131d416ee21e1227b949b852467f6d9716ad13accc3e074e (local-sbf)
+MATCH        web      tree hash c06526ea4eb48b83c5178ac6c25dd15402d540b704e8a379330172fa1ce44716, 6 files, IPFS bafybeibpgu5dgq6u4ehho75uzjcci6ihuupl2q7axo6j7bn3cp2gr2ejhy
+MATCH        console  tree hash 81cf1dfa1638dfee45338a0ba1de952fe041963cf0ac814c18e7e8157cfc99ca, 3 files, IPFS bafybeihc4ggab5cnhypguvrjr26j4opwym27fxbqktjqsa5ugjei3myfuy
+MATCH        program  executable hash 7d3aa075d7dd7d63d411de7365a573367cfbd277190db86a1b192af5fd2d36ac (local-sbf)
 NOT CHECKED  on-chain this record names no deployment: there is no on-chain program to verify yet
                       Once a program is deployed, compare it with: run verify <record> --onchain (RPC URL in SOLANA_RPC_URL).
 
-3 matched, 1 not compared, against a rebuild from commit e3c18fa65d69.
+3 matched, 1 not compared, against a rebuild from commit 630333715b23.
 A match does not show that the source is safe: the software is unaudited.
 ```
 
@@ -162,38 +163,40 @@ What was tested on the machine where this was written, and what was not:
 | Artefact | Tested | Result |
 | --- | --- | --- |
 | Console | Built twice from clean in two different directories | Identical |
-| Taker UI | The same, with the cargo home at a different path for the second build | Identical, **given the path remapping described below** |
-| Program, local build | Built twice from clean in two different directories | Identical |
-| Program, Docker build | Built twice from clean in two different directories | Identical |
+| Taker UI | The same, with the cargo home at a different path for the second build; and once more inside a Debian container on the same machine | Identical, **given the path remapping described below** |
+| Program, local build | Built twice from clean **at one fixed path** | Identical. **In two different directories it is not identical**; see below |
+| Program, Docker build | Built twice from clean in two different directories on the host | Identical |
 | Any of them on a second machine, another operating system or another CPU type | **Not tested** | Unknown |
 
 The taker UI contains the cryptographic core compiled from Rust to WebAssembly. Built the ordinary way, that file contains the absolute paths of the checkout and of your cargo directory, so **the ordinary build gives a different taker UI in every directory and for every user name**. The release and verify commands add compiler flags that replace those two paths with fixed names (the record's `wasm_rustflags`); with them the result was the same in different directories. A UI built with plain `pnpm --filter @xmrswap/web build` will therefore **not** match a record, and that alone is not a sign of tampering. Build it through `run verify` or `run release` to compare.
 
-If your local program build differs although your tools match the record's: a cargo directory that is reached through a symbolic link is one known cause (the compiler then writes the link's path into the program).
+The program has the opposite problem and a cruder fix. It depends on a second crate of this repository by its path (`crates/escrow-logic`), and the Rust build tool works that crate's absolute path into the build. The same source compiled in two different directories therefore gives two different programs: not different strings in the file, but the same code laid out in a different order. No compiler flag removes this. So the release and verify commands always compile the program in one fixed directory, `/tmp/xmrswap-program-build`, which they create and remove; two builds there are identical. A local build made anywhere else, including a plain `cargo build-sbf` in your checkout, will **not** match the record's local hash. The Docker build does not have the problem, because inside the container the source is always at the same path.
+
+If your local program build still differs although it was made by `run verify` and your tools match the record's: a cargo directory that is reached through a symbolic link is one known cause (the compiler then writes the link's path into the program).
 
 ## The program: local build and Docker build
 
 There are two ways to build the program and they are recorded separately.
 
-| Method | Command | Use |
+| Method | How it is built | Use |
 | --- | --- | --- |
-| `local-sbf` | `cargo build-sbf -- --locked` in `solana/program` | Quick. The result depends on the Solana tools installed on your machine, so it only matches someone else's build if they have the same versions. |
-| `solana-verify-docker` | `solana-verify build --library-name xmr_swap` in `solana/program` | **The canonical build.** It compiles inside a Docker image that `solana-verify` pins by digest, so the tools are the same for everyone. A release's `program_executable_hash` must come from this build. |
+| `local-sbf` | `cargo build-sbf -- --locked`, run by `run release` and `run verify` in the fixed directory `/tmp/xmrswap-program-build` | Quick. The result depends on the Solana tools installed on your machine, so it only matches someone else's build if they have the same versions. |
+| `solana-verify-docker` | `solana-verify build`, run by `deploy/scripts/program-docker-build.sh` | **The canonical build.** It compiles inside a Docker image that `solana-verify` pins by digest, so the tools and the paths are the same for everyone. A release's `program_executable_hash` must come from this build. |
 
 For the snapshot the two hashes differ, as expected: the Docker image contains `cargo-build-sbf` 2.3.0 with platform-tools v1.48, and the local build on the recording machine used `cargo-build-sbf` 3.0.9 with platform-tools v1.51. A different compiler gives different machine code from the same source. Neither is wrong; they are simply not comparable.
 
 To repeat the Docker build you need Docker (rootless Docker works; it was run that way here), git, and `solana-verify` 0.4 or later. Version 0.2 cannot read this program's lock file. The pinned version is installed with `cargo install solana-verify --version 0.4.11 --locked`. Then:
 
 ```sh
-bash deploy/scripts/program-docker-build.sh e3c18fa65d69d635f1c490636c2f4ba4a60a1885
+bash deploy/scripts/program-docker-build.sh 630333715b239fa9d57d8b9f666b04debd507fd0
 ```
 
-The script exports that commit's `solana/program` into two temporary directories, builds each in Docker, and requires the two results to be equal. The first run downloads the build image (about 3 GB) and the program's dependencies. Output:
+The script exports that commit's `solana/program` and `crates/escrow-logic` into two temporary directories, builds each in Docker, and requires the two results to be equal. It does not run `solana-verify build` on the checkout directly, because that cannot work for this repository as it is laid out: `solana-verify` wants a lock file that names the Solana version at the top of the tree it is given, and the program's lock file is in `solana/program`, while the crate it depends on is outside that directory. The script therefore gives `solana-verify` a tree that holds both directories as they are in the repository, with a copy of the program's lock file at the top. No source file is changed. The first run downloads the build image (about 3 GB) and the program's dependencies. Output:
 
 ```text
-Building solana/program of commit e3c18fa65d69d635f1c490636c2f4ba4a60a1885 in Docker with solana-verify 0.4.11, twice.
-build 1: executable hash edae8238d4429ed6b0bbdce34ad761062f2cb5acd80affa8feaa130ba45e13ad
-build 2: executable hash edae8238d4429ed6b0bbdce34ad761062f2cb5acd80affa8feaa130ba45e13ad
+Building solana/program of commit 630333715b239fa9d57d8b9f666b04debd507fd0 in Docker with solana-verify 0.4.11, twice.
+build 1: executable hash a4b9f8afc6a0fc41df468fbccd84665928145cdc0c8fe2f1f4eb3c383113fa73
+build 2: executable hash a4b9f8afc6a0fc41df468fbccd84665928145cdc0c8fe2f1f4eb3c383113fa73
 The two Docker builds are identical.
 image: solanafoundation/solana-verifiable-build@sha256:1e6f3097794495fa968c9e07d4da6adcdabf28efc6ddb0314c2e9e72b57a7a34
 ```
@@ -228,14 +231,14 @@ You do not need this repository for the on-chain half. The Solana tool reads the
 solana-verify get-program-hash -u '<your Solana RPC URL>' <program id>
 ```
 
-Compare its output with the Docker build's hash in the record, and with your own Docker build of the record's commit. After a deployment the project can also be checked in one step by `solana-verify verify-from-repo`, which builds a given commit of a public repository in Docker and compares it with the chain; that command needs a deployed program and has not been run.
+Compare its output with the Docker build's hash in the record, and with your own Docker build of the record's commit. `solana-verify` also has a one-step `verify-from-repo`, which builds a commit of a public repository in Docker and compares it with the chain. **As the repository is laid out today that command cannot build this program**, for the reason given above (the program depends on a crate outside the directory it would mount). Until that is changed, the check is the two steps on this page: the Docker build script, then `get-program-hash`.
 
 ## What a mismatch means
 
 | What you see | Likely cause | What to do |
 | --- | --- | --- |
 | `MISMATCH web` or `console`, with `changed`, `missing` or `extra` files listed | The files are not the recorded build. For a download: it was altered or is a different version. For your own build: you built a different commit, or built the UI the ordinary way without the path remapping. | Do not use a download that mismatches. For your own build, rebuild with `run verify`. |
-| `MISMATCH program` on a local rebuild | Your Solana tools differ from the record's `tools`, or the cargo directory is behind a symbolic link. | Compare tool versions. Use the Docker build, which does not depend on your tools. |
+| `MISMATCH program` on a local rebuild | Your Solana tools differ from the record's `tools`, or the program was not compiled in the fixed directory (a build made outside `run verify`), or the cargo directory is behind a symbolic link. | Compare tool versions. Use the Docker build, which does not depend on your tools. |
 | The Docker build gives a different hash than the record | This should not happen: the image is pinned. Either the commit differs, or the record is wrong, or the build is not as deterministic as believed. | Check the commit. If it is right, treat the record as unverified and report it. |
 | `NOT COMPARED program` | You supplied a build made with a method the record does not hold. | Build with a recorded method. Never compare across methods. |
 | `MISMATCH on-chain` | The deployed program is not a build in the record: it was upgraded after the record was made, or it was built from other source. | **Do not swap.** The program on-chain is not the reviewed source. |
@@ -249,8 +252,8 @@ A mismatch never proves an attack, and a match never proves safety. A mismatch m
 When the bundle starts it hashes the UI directory it is about to serve and looks in `releases/` for a record with that tree hash. The start command prints the result:
 
 ```text
-Build:        recorded build dev-snapshot (development-snapshot), commit e3c18fa65d69
-              UI tree hash db2ab83ad6f806497374788c6e9cfbafb0cfda55996e309485ce5bb1bc4c69a3
+Build:        recorded build dev-snapshot (development-snapshot), commit 630333715b23
+              UI tree hash c06526ea4eb48b83c5178ac6c25dd15402d540b704e8a379330172fa1ce44716
 ```
 
 The status command has a line for it (`ok    Served UI is the recorded build dev-snapshot`, or `warn  Served UI is not a recorded build`), and the same information is served at `http://127.0.0.1:8780/release.json` for the page to show.
@@ -305,31 +308,34 @@ pnpm --filter @xmrswap/deploy run release --offline --record
 Output (about two minutes):
 
 ```text
-Building web, console, program from commit e3c18fa65d69d635f1c490636c2f4ba4a60a1885, twice, in two directories.
+Building web, console, program from commit 630333715b239fa9d57d8b9f666b04debd507fd0, twice, in two directories.
 build 1:
-  install (3 s)
-  wasm core (30 s)
+  NOTE: pnpm-lock.yaml is behind the package.json files of this commit; installing without --frozen-lockfile.
+  install (8 s)
+  wasm core (32 s)
   web UI (1 s)
   console (1 s)
-  program (27 s)
-build 2 (different directory; the wasm core also with the cargo home at a different path):
-  install (3 s)
-  wasm core (30 s)
+  program (compiled at /tmp/xmrswap-program-build) (30 s)
+build 2 (front ends in a different directory, the wasm core also with the cargo home at a different path; the program again from clean at its fixed path):
+  NOTE: pnpm-lock.yaml is behind the package.json files of this commit; installing without --frozen-lockfile.
+  install (8 s)
+  wasm core (32 s)
   web UI (1 s)
   console (1 s)
-  program (27 s)
+  program (compiled at /tmp/xmrswap-program-build) (30 s)
 The two builds are identical.
 
 release directory  <repository>/deploy/release
 version            dev-snapshot (development-snapshot)
-commit             e3c18fa65d69d635f1c490636c2f4ba4a60a1885
-program            executable hash 5ef2576ca8fcb4d4131d416ee21e1227b949b852467f6d9716ad13accc3e074e (local-sbf)
+commit             630333715b239fa9d57d8b9f666b04debd507fd0
+program            executable hash 7d3aa075d7dd7d63d411de7365a573367cfbd277190db86a1b192af5fd2d36ac (local-sbf)
                    solana-verify get-executable-hash prints the same value
-web                tree hash db2ab83ad6f806497374788c6e9cfbafb0cfda55996e309485ce5bb1bc4c69a3
-                   IPFS bafybeihgmq4wczciqlclwbvxdrl2wxjionrbssjymc5yibd4dki4j2upyq
-console            tree hash c97baf4c2a8fa4c288e34a2a4d84a841b6d9ed504dbfeec514cfb1a0bcde9f03
-                   IPFS bafybeihkfavpshczzosk6vpx2v24ram3c5teukn32r4jfpn2aoqpse6gem
+web                tree hash c06526ea4eb48b83c5178ac6c25dd15402d540b704e8a379330172fa1ce44716
+                   IPFS bafybeibpgu5dgq6u4ehho75uzjcci6ihuupl2q7axo6j7bn3cp2gr2ejhy
+console            tree hash 81cf1dfa1638dfee45338a0ba1de952fe041963cf0ac814c18e7e8157cfc99ca
+                   IPFS bafybeihc4ggab5cnhypguvrjr26j4opwym27fxbqktjqsa5ugjei3myfuy
 double build       identical in two directories
+lockfile           BEHIND the commit: some dependencies were resolved at build time and are not pinned by the commit
 recorded           releases/dev-snapshot/ (release.json, web.SHA256SUMS, console.SHA256SUMS)
 
 The program hash is this machine's local build. The hash a release must carry comes from the Docker build: see deploy/scripts/program-docker-build.sh.
@@ -345,9 +351,9 @@ bash deploy/scripts/program-docker-build.sh --record releases/dev-snapshot
 Its last lines:
 
 ```text
-recorded solana-verify-docker build in <repository>/releases/dev-snapshot/release.json: executable hash edae8238d4429ed6b0bbdce34ad761062f2cb5acd80affa8feaa130ba45e13ad
-program_executable_hash is now edae8238d4429ed6b0bbdce34ad761062f2cb5acd80affa8feaa130ba45e13ad (source: docker)
-local-sbf build: 5ef2576ca8fcb4d4131d416ee21e1227b949b852467f6d9716ad13accc3e074e (different, as expected for a different toolchain; never compare across methods)
+recorded solana-verify-docker build in <repository>/releases/dev-snapshot/release.json: executable hash a4b9f8afc6a0fc41df468fbccd84665928145cdc0c8fe2f1f4eb3c383113fa73
+program_executable_hash is now a4b9f8afc6a0fc41df468fbccd84665928145cdc0c8fe2f1f4eb3c383113fa73 (source: docker)
+local-sbf build: 7d3aa075d7dd7d63d411de7365a573367cfbd277190db86a1b192af5fd2d36ac (different, as expected for a different toolchain; never compare across methods)
 Nothing was deployed. To compare a deployed program later: solana-verify get-program-hash -u <your RPC URL> <program id>
 ```
 

@@ -162,7 +162,7 @@ systemctl --user enable --now xmrswap-selfhost.service
   docker compose -f deploy/compose.yaml build
   ```
 
-  The first build compiles the Rust core and takes several minutes. The build uses the files in your checkout as they are, so it fails if the checkout does not compile.
+  The first build compiles the Rust core and takes several minutes. The build uses the files in your checkout as they are, so it fails if the checkout does not compile. The images hold no watcher and open no port for one.
 - The web container was started once **without** a published port and checked from inside: it served the page, the relay answered, and the UI it had built had the same tree hash as the recorded snapshot (see [Verifying the download](verifying-the-download.md)).
 - The Tor container was built but never started, because it would connect to the real Tor network.
 - The full `up` below, with the port published on localhost and the Tor client running, was **not** run.

@@ -3,17 +3,17 @@
   "version": "dev-snapshot",
   "status": "development-snapshot",
   "note": "Development snapshot. Not a release: the program and both front ends are still changing, nothing is deployed, and no third party has verified this build.",
-  "commit": "e3c18fa65d69d635f1c490636c2f4ba4a60a1885",
-  "commit_time": "2026-11-27T18:01:38Z",
+  "commit": "630333715b239fa9d57d8b9f666b04debd507fd0",
+  "commit_time": "2026-11-29T22:24:46Z",
   "program_id": "5SDDBJfrRbEehBjzKwZKRLdRNyqHi6sNynGwmmUW947u",
   "contract": null,
   "chain_id": null,
-  "program_executable_hash": "edae8238d4429ed6b0bbdce34ad761062f2cb5acd80affa8feaa130ba45e13ad",
+  "program_executable_hash": "a4b9f8afc6a0fc41df468fbccd84665928145cdc0c8fe2f1f4eb3c383113fa73",
   "program_hash_source": "docker",
-  "web_tree_hash": "db2ab83ad6f806497374788c6e9cfbafb0cfda55996e309485ce5bb1bc4c69a3",
-  "console_tree_hash": "c97baf4c2a8fa4c288e34a2a4d84a841b6d9ed504dbfeec514cfb1a0bcde9f03",
-  "web_cid": "bafybeihgmq4wczciqlclwbvxdrl2wxjionrbssjymc5yibd4dki4j2upyq",
-  "console_cid": "bafybeihkfavpshczzosk6vpx2v24ram3c5teukn32r4jfpn2aoqpse6gem",
+  "web_tree_hash": "c06526ea4eb48b83c5178ac6c25dd15402d540b704e8a379330172fa1ce44716",
+  "console_tree_hash": "81cf1dfa1638dfee45338a0ba1de952fe041963cf0ac814c18e7e8157cfc99ca",
+  "web_cid": "bafybeibpgu5dgq6u4ehho75uzjcci6ihuupl2q7axo6j7bn3cp2gr2ejhy",
+  "console_cid": "bafybeihc4ggab5cnhypguvrjr26j4opwym27fxbqktjqsa5ugjei3myfuy",
   "cid_params": "unixfs; cidv1; sha2-256; raw-leaves; chunker=size-262144; layout=balanced-174; wrap-with-directory",
   "onchain": {
     "deployed": false
@@ -32,23 +32,23 @@
   "build": {
     "host": "linux-x64",
     "wasm_rustflags": "--remap-path-prefix=<checkout>=/xmrswap --remap-path-prefix=<cargo home>=/cargo",
-    "lockfile": "frozen"
+    "lockfile": "updated"
   },
   "program_builds": [
     {
       "method": "local-sbf",
-      "size": 813528,
-      "sha256": "a2a9c6f92e77840060c0d1d341ac2a09ebee8c5ab598452975175ae9e3b8a1a3",
-      "executable_hash": "5ef2576ca8fcb4d4131d416ee21e1227b949b852467f6d9716ad13accc3e074e",
+      "size": 871480,
+      "sha256": "7c502eed14f09542d2fc614ed17ed2e70616ebf18cc6693d94952e04363ab3df",
+      "executable_hash": "7d3aa075d7dd7d63d411de7365a573367cfbd277190db86a1b192af5fd2d36ac",
       "command": "cargo build-sbf -- --locked",
       "double_build": "identical"
     },
     {
       "method": "solana-verify-docker",
-      "size": 810296,
-      "sha256": "d359dbcd17c0ebd1bd6a69207875fab7d8e5ed54b5b18fd37aca9b45b63c0f2e",
-      "executable_hash": "edae8238d4429ed6b0bbdce34ad761062f2cb5acd80affa8feaa130ba45e13ad",
-      "command": "(cd solana/program && solana-verify build --library-name xmr_swap)",
+      "size": 868208,
+      "sha256": "75d112417ecc99c633fb139674aa61524644e257fc1930efa86df13a77a75bba",
+      "executable_hash": "a4b9f8afc6a0fc41df468fbccd84665928145cdc0c8fe2f1f4eb3c383113fa73",
+      "command": "bash deploy/scripts/program-docker-build.sh (solana-verify build <tree of solana/program and crates/escrow-logic> --library-name xmr_swap)",
       "double_build": "identical",
       "image": "solanafoundation/solana-verifiable-build@sha256:1e6f3097794495fa968c9e07d4da6adcdabf28efc6ddb0314c2e9e72b57a7a34",
       "tool": "0.4.11"
@@ -56,13 +56,13 @@
   ],
   "web": {
     "files": 6,
-    "bytes": 2987889,
+    "bytes": 3103583,
     "command": "pnpm --filter @xmrswap/core-wasm build && pnpm --filter @xmrswap/web build",
     "double_build": "identical"
   },
   "console": {
     "files": 3,
-    "bytes": 495472,
+    "bytes": 536412,
     "command": "pnpm --filter @xmrswap/console build",
     "double_build": "identical"
   }
