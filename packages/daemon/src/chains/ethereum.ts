@@ -11,17 +11,22 @@ import { type OnSigned, Refused, type SwapChain, type TxStatus } from './types.j
 const ERC20 = parseAbi(['function approve(address spender, uint256 amount) returns (bool)', 'function allowance(address owner, address spender) view returns (uint256)', 'function balanceOf(address) view returns (uint256)', 'function transfer(address to, uint256 amount) returns (bool)']);
 
 /**
- * The most gas the operator signs for, per call: the SDK's measured figure for the maker and registry calls plus its
- * 25% margin (`ethMakerGasLimit`; the SDK's integration suite fails when a measurement drifts), and the SDK's own cap
- * for every other call (`ethGasCap`). No figure is set by hand here.
+ * The most gas the operator signs for, per call. Both figures are the SDK's; none is set by hand here: the larger of
+ * `ethMakerGasLimit(fn)` (the measured gas USED by a maker or registry call plus 25%) and `ethGasCap(call)`.
+ *
+ * The measured limit alone is not usable as the cap: `EthereumClient.send` signs for the endpoint's ESTIMATE × 1.2, and
+ * an estimate runs above the gas used (anvil estimates 199,883 for a maker `claim` measured at 187,900: × 1.2 is
+ * 239,859, over the 234,875 of `ethMakerGasLimit('claim')`, and the claim would never be sent).
  */
 export function gasCapFor(call: EthCall, contract: Address): bigint {
-  if (call.to.toLowerCase() !== contract.toLowerCase()) return ethGasCap(call, contract);
+  const base = ethGasCap(call, contract);
+  if (call.to.toLowerCase() !== contract.toLowerCase()) return base;
   try {
     const fn = decodeFunctionData({ abi: IXmrSwapAbi as unknown as Abi, data: call.data }).functionName;
-    return fn in ETH_MAKER_GAS ? ethMakerGasLimit(fn as keyof typeof ETH_MAKER_GAS) : ethGasCap(call, contract);
+    const measured = fn in ETH_MAKER_GAS ? ethMakerGasLimit(fn as keyof typeof ETH_MAKER_GAS) : 0n;
+    return measured > base ? measured : base;
   } catch {
-    return ethGasCap(call, contract);
+    return base;
   }
 }
 

@@ -140,15 +140,19 @@ describe('signing bounds (SDK X3, X4)', () => {
     const { XmrSwapContract } = await import('@xmrswap/sdk');
     const c = new XmrSwapContract(contract);
     const id = new Uint8Array(32).fill(1);
-    // The SDK's measured figure plus 25% for every maker call it measured; nothing is set by hand in the daemon.
-    expect(gasCapFor(c.setReady(id), contract)).toBe(ethMakerGasLimit('setReady'));
-    expect(gasCapFor(c.freeze(id), contract)).toBe(98_250n);
-    expect(gasCapFor(c.pushOwed(ETH_NATIVE as `0x${string}`, contract), contract)).toBe(ethMakerGasLimit('pushOwed'));
-    expect(gasCapFor(c.bumpEpochs(true, true), contract)).toBe(48_250n);
-    expect(ethMakerGasLimit('approve')).toBe(116_875n);
-    expect(ethMakerGasLimit('fund')).toBe(278_625n);
-    // A call the SDK did not list as a maker call keeps the SDK's own cap.
-    expect(ETH_GAS_CAP['postNotice']).toBe(330_000n);
+    // The larger of the SDK's two figures (measured gas + 25%, and its cap for the call); nothing is set by hand in the daemon.
+    const cap = (call: Parameters<typeof gasCapFor>[0], fn: Parameters<typeof ethMakerGasLimit>[0]) => {
+      const want = ethMakerGasLimit(fn) > (ETH_GAS_CAP[fn] ?? ETH_GAS_CAP_DEFAULT) ? ethMakerGasLimit(fn) : (ETH_GAS_CAP[fn] ?? ETH_GAS_CAP_DEFAULT);
+      expect(gasCapFor(call, contract), fn).toBe(want);
+      return want;
+    };
+    expect(cap(c.setReady(id), 'setReady')).toBe(150_000n);
+    expect(cap(c.freeze(id), 'freeze')).toBe(150_000n);
+    expect(cap(c.pushOwed(ETH_NATIVE as `0x${string}`, contract), 'pushOwed')).toBe(150_000n);
+    expect(cap(c.bumpEpochs(true, true), 'bumpEpochs')).toBe(150_000n);
+    // A maker claim: the endpoint's estimate × 1.2 (239,859 on anvil) must fit; the measured limit alone (234,875) would not.
+    expect(ethMakerGasLimit('claim')).toBe(234_875n);
+    expect(ETH_GAS_CAP['claim']).toBe(290_000n);
     // A call to another contract (the USDC allowance) keeps the SDK's default.
     expect(gasCapFor({ to: `0x${'aa'.repeat(20)}`, data: '0x095ea7b3', value: 0n }, contract)).toBe(ETH_GAS_CAP_DEFAULT);
   });
