@@ -313,6 +313,10 @@ describe('per-client limits behind the UI server', () => {
 describe('settings the bundle hands on', () => {
   it('the example file loads to exactly the defaults', () => {
     const toml = readFileSync(new URL('../xmrswap.example.toml', import.meta.url), 'utf8');
-    expect(loadSettings({ toml })).toEqual(loadSettings());
+    // The file also lists the optional watcher's settings; they are not the bundle's and change nothing it starts.
+    const loaded = loadSettings({ toml });
+    expect({ ...loaded, watcherTable: {} }).toEqual(loadSettings());
+    expect(Object.keys(loaded.watcherTable)).not.toContain('solana');
+    expect(Object.keys(loaded.watcherTable)).not.toContain('ethereum');
   });
 });

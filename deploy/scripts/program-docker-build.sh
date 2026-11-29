@@ -49,6 +49,13 @@ fi
 commit="$(git -C "$repo" rev-parse --verify "${commit:-HEAD}^{commit}")"
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/xmrswap-program-docker-XXXXXX")"
+# solana-verify leaves its build container running when it stops on an error. Remove any container
+# that still has one of this run's directories mounted, whatever way the script ends.
+cleanup() {
+  local c
+  for c in $(docker ps -aq --filter "volume=$work/one" --filter "volume=$work/second-build/in-a-deeper-directory" 2>/dev/null); do docker rm -f "$c" >/dev/null 2>&1 || true; done
+}
+trap cleanup EXIT
 # solana-verify reads the Solana CLI's configuration from the home directory. It is given an empty one.
 mkdir -p "$work/home"
 # The program depends on crates/escrow-logic by a path outside its own directory, so the tree
