@@ -21,7 +21,7 @@ const swapRef = new Uint8Array(32).fill(0x41);
 const swap = new PublicKey(swapRef);
 const maker = new PublicKey(new Uint8Array(32).fill(0x42));
 const SOL_PINS: SolanaPins = { programId: PROGRAM_ID, maxComputeUnits: 200_000, maxPriorityFeeMicroLamports: 1_000n };
-const ETH_PINS: EthereumPins = { contract: CONTRACT, chainId: 31337, maxGas: 100_000n, maxFeePerGas: 100_000_000_000n };
+const ETH_PINS: EthereumPins = { contract: CONTRACT, chainId: 31337, maxGas: 111_000n, maxFeePerGas: 100_000_000_000n };
 
 describe('the only Solana signature: a freeze', () => {
   const keys = testKeys();
@@ -113,12 +113,12 @@ const DISCRIMINATOR = (name: string): Uint8Array => INSTRUCTION_NAMES[name]!.dis
 describe('the only Ethereum signature: freeze(swapId)', () => {
   const keys = testKeys();
   const contract = new XmrSwapContract(CONTRACT);
-  const base = (): EthFreezeTx => ({ chainId: 31337, nonce: 3, to: CONTRACT, data: contract.freeze(swapRef).data, value: 0n, gas: 98_250n, maxFeePerGas: 21_000_000_000n, maxPriorityFeePerGas: 1_000_000_000n });
+  const base = (): EthFreezeTx => ({ chainId: 31337, nonce: 3, to: CONTRACT, data: contract.freeze(swapRef).data, value: 0n, gas: 111_000n, maxFeePerGas: 21_000_000_000n, maxPriorityFeePerGas: 1_000_000_000n });
 
   it('signs freeze(swapId) for the pinned contract and chain; the signer is the watcher address', async () => {
     const raw = await keys.signEthereumFreeze(base(), swapRef, ETH_PINS);
     const parsed = parseTransaction(raw);
-    expect(parsed).toMatchObject({ chainId: 31337, to: CONTRACT, nonce: 3, gas: 98_250n, type: 'eip1559' });
+    expect(parsed).toMatchObject({ chainId: 31337, to: CONTRACT, nonce: 3, gas: 111_000n, type: 'eip1559' });
     expect(parsed.value ?? 0n).toBe(0n);
     expect(decodeFunctionData({ abi: IXmrSwapAbi as unknown as Abi, data: parsed.data! }).functionName).toBe('freeze');
     expect((await recoverTransactionAddress({ serializedTransaction: raw as never })).toLowerCase()).toBe(keys.ethereum);
@@ -147,7 +147,7 @@ describe('the only Ethereum signature: freeze(swapId)', () => {
       ['another contract', { to: '0x00000000000000000000000000000000000000ff' }],
       ['another chain', { chainId: 1 }],
       ['one wei of value', { value: 1n }],
-      ['gas past the bound', { gas: 100_001n }],
+      ['gas past the bound', { gas: 111_001n }],
       ['fee past the bound', { maxFeePerGas: 100_000_000_001n }],
       ['tip above the fee', { maxPriorityFeePerGas: 22_000_000_000n }],
       ['a negative nonce', { nonce: -1 }],

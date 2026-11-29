@@ -11,12 +11,12 @@
  * Building and broadcasting stay two steps (the SDK's one-call `send` is not used): the signed
  * bytes are journaled between them, which is what makes a restart send the same transaction
  * instead of a second one. On Solana the unsigned transaction comes from the SDK's bounded
- * `prepare`; on Ethereum it is assembled here with a fixed gas limit and, when a pending one
+ * `prepare`; on Ethereum it is assembled here with a fixed gas limit (`ethGasLimit('freeze')`) and, when a pending one
  * must be outbid, the same nonce.
  */
 import { PublicKey } from '@solana/web3.js';
 import { type ChainName, base58Encode } from '@xmrswap/protocol';
-import { type Bytes, ETH_WATCHER_GAS, type EthTransport, EthereumClient, ProgramError, SdkError, SolanaClient, type SolanaTransport, type SwapView, hex, watchDeployment } from '@xmrswap/sdk';
+import { type Bytes, type EthTransport, EthereumClient, ProgramError, SdkError, SolanaClient, type SolanaTransport, type SwapView, ethGasLimit, hex, watchDeployment } from '@xmrswap/sdk';
 import { keccak256 } from 'viem';
 import type { EthereumSettings, SolanaSettings } from './config.js';
 import type { EthFreezeTx, EthereumPins, SolanaPins, WatcherKeys } from './keys.js';
@@ -154,8 +154,13 @@ export class SolanaChain implements ChainPort {
   }
 }
 
-/** The gas limit of a freeze: the SDK's measured figure plus a quarter. Never taken from the endpoint. */
-export const ETH_FREEZE_GAS_LIMIT = (ETH_WATCHER_GAS.freeze * 125n) / 100n;
+/**
+ * The gas limit of a freeze, and the bound the signing guard holds it to: the SDK's
+ * `ethGasLimit('freeze')` (the measured estimate × the send factor 1.2 × 1.15 = 111,000). The
+ * watcher requests exactly this figure, never the endpoint's estimate, so its own request can
+ * never exceed its own bound. It also sizes the fee a watch reserves and the runway in health.
+ */
+export const ETH_FREEZE_GAS_LIMIT = ethGasLimit('freeze');
 
 export class EthereumChain implements ChainPort {
   readonly chain = 'ethereum' as const;

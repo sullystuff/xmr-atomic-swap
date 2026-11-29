@@ -162,7 +162,7 @@ describe('Ethereum: the real contract on anvil', () => {
     expect(await freezes()).toBe(before + 1);
     // One freeze was paid for, within the bound the service reserves per watch.
     const paid = balance - (await w.balance(svc.keys.ethereum));
-    expect(paid > 0n && paid <= 98_250n * 100_000_000_000n).toBe(true);
+    expect(paid > 0n && paid <= 111_000n * 100_000_000_000n).toBe(true);
     const sent = w.gas.filter((g) => g.from === svc.keys.ethereum);
     expect(sent).toEqual([]); // the world's own sender never used the watcher key: the service sent it itself
     await w.advanceTo(dl.tCo!);

@@ -46,7 +46,7 @@ describe('starting the service', () => {
     expect(first.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
     expect(await (await fetch(`${first.url}/watch/v1/info`)).json()).toEqual({ solana: first.keys.solana, ethereum: first.keys.ethereum, max_swaps: 200, monero_nodes: 2, chains: ['solana', 'ethereum'] });
     const health = (await (await fetch(`${first.url}/watch/v1/health`)).json()) as { chains: Record<string, { reachable: boolean; fee_balance: string; runway_freezes: number }>; monero: unknown };
-    expect(health.chains['ethereum']).toMatchObject({ reachable: true, fee_balance: '1000000000000000000', runway_freezes: 101 });
+    expect(health.chains['ethereum']).toMatchObject({ reachable: true, fee_balance: '1000000000000000000', runway_freezes: 90 });
     expect(health.chains['solana']).toMatchObject({ reachable: true, fee_balance: '0', runway_freezes: 0, accepting: false });
     expect(health.monero).toEqual({ nodes: 2, reachable: 2, agreeing: true });
     expect(lines.join('\n')).toContain('generated a new watcher keystore');

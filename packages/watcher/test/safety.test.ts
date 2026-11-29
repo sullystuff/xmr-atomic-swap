@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ComputeBudgetProgram, Transaction } from '@solana/web3.js';
 import { PROGRAM_ID, SWAP_FLAG, SWAP_STATE, base58Encode } from '@xmrswap/protocol';
-import { hex0x } from '@xmrswap/sdk';
+import { ETH_GAS_ESTIMATE, ethGasLimit, hex0x } from '@xmrswap/sdk';
 import { parseTransaction } from 'viem';
 import { describe, expect, it } from 'vitest';
 import { ETH_FREEZE_GAS_LIMIT } from '../src/chains.js';
@@ -201,6 +201,32 @@ describe('a wrong or lying endpoint', () => {
     await passes(svc, 3, w, 200_000);
     expect(w.rawBroadcasts.every((r) => parseTransaction(hex0x(r)).maxFeePerGas! <= 100_000_000_000n)).toBe(true);
     for (const t of w.signedOrSimulated()) expect(t.calls).toEqual(['freeze']);
+  });
+
+  it('on Ethereum: the gas the watcher requests for a freeze is within its own bound, so its own cap can never refuse a freeze', async () => {
+    // The bound is the SDK's limit for `freeze` (estimate × 1.2 × 1.15); the request is that same constant.
+    expect(ETH_FREEZE_GAS_LIMIT).toBe(ethGasLimit('freeze'));
+    expect(ETH_FREEZE_GAS_LIMIT).toBe(111_000n);
+    // It covers what a sender asks for on the measured estimate (× the send factor), with room to spare.
+    expect((ETH_GAS_ESTIMATE.freeze * 12n) / 10n <= ETH_FREEZE_GAS_LIMIT).toBe(true);
+    const w = await makeWorld('ethereum');
+    const store = w.store();
+    const svc = w.service({ store });
+    const s = await watch(w, svc, { notice: 'no-such-tx' });
+    w.setTime(w.times.tCut);
+    // Whatever the endpoint estimates (low, exact, absurd), the request is the constant and the guard signs it.
+    for (const estimate of [1n, ETH_GAS_ESTIMATE.freeze, 30_000_000n]) w.net.gasEstimate = estimate;
+    await passes(svc, 3, w);
+    expect(w.rawBroadcasts.length).toBe(1);
+    const requested = parseTransaction(hex0x(w.rawBroadcasts[0]!)).gas!;
+    expect(requested <= ETH_FREEZE_GAS_LIMIT).toBe(true);
+    expect(requested).toBe(ETH_FREEZE_GAS_LIMIT);
+    expect(store.getWatch('ethereum', hex(s.ref))!.last_error).toBe(null);
+    expect(svc.status(hex(s.ref))).toMatchObject({ status: 'frozen' });
+    // The reserve per watch and the runway in health are sized by the same figure.
+    expect(w.port.freezeReserve()).toBe(ETH_FREEZE_GAS_LIMIT * 100_000_000_000n);
+    expect(((await svc.health()) as { chains: { ethereum: { freeze_reserve: string } } }).chains.ethereum.freeze_reserve).toBe((111_000n * 100_000_000_000n).toString());
+    store.close();
   });
 
   it.each(['solana', 'ethereum'] as const)('on %s: an endpoint that says a simulation fails, or stops answering, costs nothing and is recorded', async (chain) => {
