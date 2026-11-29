@@ -6,7 +6,7 @@
  * Solana: a transaction pays 5,000 lamports plus the priority fee on its compute-unit LIMIT,
  * which the SDK sets to the simulated use × 1.2. Ethereum: gas × the gas price, from the SDK's measured figures.
  */
-import { ETH_MAKER_GAS, ETH_SESSION_GAS, SOLANA_OPEN_CU_LIMIT, SOLANA_OPEN_CU_LIMIT_USDC_APPROVAL } from '@xmrswap/sdk';
+import { SOLANA_OPEN_CU_LIMIT, SOLANA_OPEN_CU_LIMIT_USDC_APPROVAL, ethGasLimit } from '@xmrswap/sdk';
 import type { RawConfig } from '../config/schema.js';
 
 type Pair = { sol: number; usdc: number };
@@ -40,8 +40,8 @@ export function solanaCallFee(raw: RawConfig, call: string, usdc: boolean): bigi
 
 /** The operator's calls of an ordinary swap: sell-XMR (A) and buy-XMR (B), happy path; `window` adds the approval. */
 const SOL_CALLS = { A: ['post_notice', 'claim', 'close_swap'], A_window: ['approve', 'post_notice', 'claim', 'close_swap'], B: ['fund', 'set_ready', 'close_swap'] } as const;
-/** Ethereum gas of an ordinary swap's operator calls: the SDK's measured figures (`ETH_MAKER_GAS`; `postNotice` is measured with the session-key calls). */
-const ETH_SWAP_GAS = { A: ETH_MAKER_GAS.approve + ETH_SESSION_GAS.postNotice + ETH_MAKER_GAS.claim, B: ETH_MAKER_GAS.fund + ETH_MAKER_GAS.setReady } as const;
+/** Ethereum gas of an ordinary swap's operator calls: the SDK's limits (`ethGasLimit`, what the operator signs for at most), so the cost and the runway err high. */
+const ETH_SWAP_GAS = { A: ethGasLimit('approve') + ethGasLimit('postNotice') + ethGasLimit('claim'), B: ethGasLimit('fund') + ethGasLimit('setReady') } as const;
 
 export interface SwapCosts {
   solana: Record<'sol' | 'usdc_sol', { sell_xmr: { compute_units: number; lamports: string }; sell_xmr_window: { compute_units: number; lamports: string }; buy_xmr: { compute_units: number; lamports: string } }>;
@@ -57,7 +57,7 @@ export function swapCosts(raw: RawConfig): SwapCosts {
   const wei = (gas: bigint): string | null => (gwei === null ? null : (gas * BigInt(Math.round(gwei * 1e9))).toString());
   return {
     solana: { sol: market(false), usdc_sol: market(true) },
-    ethereum: { sell_xmr_gas: ETH_SWAP_GAS.A.toString(), buy_xmr_gas: ETH_SWAP_GAS.B.toString(), freeze_gas: ETH_MAKER_GAS.freeze.toString(), push_owed_gas: ETH_MAKER_GAS.pushOwed.toString(), max_fee_gwei: gwei, sell_xmr_wei: wei(ETH_SWAP_GAS.A), buy_xmr_wei: wei(ETH_SWAP_GAS.B) },
+    ethereum: { sell_xmr_gas: ETH_SWAP_GAS.A.toString(), buy_xmr_gas: ETH_SWAP_GAS.B.toString(), freeze_gas: ethGasLimit('freeze').toString(), push_owed_gas: ethGasLimit('pushOwed').toString(), max_fee_gwei: gwei, sell_xmr_wei: wei(ETH_SWAP_GAS.A), buy_xmr_wei: wei(ETH_SWAP_GAS.B) },
     taker_open_compute_units: TAKER_OPEN_CU,
   };
 }

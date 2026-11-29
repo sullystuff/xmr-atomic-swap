@@ -3,32 +3,15 @@
  * read is at the configured finality tag (`finalized` by default), and a transaction counts as
  * confirmed only once its block is at or below that tag.
  */
-import { type Address, type Hex, ETH_NATIVE, IXmrSwapAbi } from '@xmrswap/protocol';
-import { type CallMaterial, ContractError, type EthCall, type EthMaker, type EthSigner, type EthereumClient, type FlowCall, SdkError, type SwapView, ETH_MAKER_GAS, ethGasCap, ethMakerGasLimit, ethereumCall, hex0x } from '@xmrswap/sdk';
-import { type Abi, decodeFunctionData, encodeFunctionData, keccak256, parseAbi } from 'viem';
+import { type Address, type Hex, ETH_NATIVE } from '@xmrswap/protocol';
+import { type CallMaterial, ContractError, type EthCall, type EthMaker, type EthSigner, type EthereumClient, type FlowCall, SdkError, type SwapView, ethGasCap, ethereumCall, hex0x } from '@xmrswap/sdk';
+import { encodeFunctionData, keccak256, parseAbi } from 'viem';
 import { type OnSigned, Refused, type SwapChain, type TxStatus } from './types.js';
 
 const ERC20 = parseAbi(['function approve(address spender, uint256 amount) returns (bool)', 'function allowance(address owner, address spender) view returns (uint256)', 'function balanceOf(address) view returns (uint256)', 'function transfer(address to, uint256 amount) returns (bool)']);
 
-/**
- * The most gas the operator signs for, per call. Both figures are the SDK's; none is set by hand here: the larger of
- * `ethMakerGasLimit(fn)` (the measured gas USED by a maker or registry call plus 25%) and `ethGasCap(call)`.
- *
- * The measured limit alone is not usable as the cap: `EthereumClient.send` signs for the endpoint's ESTIMATE × 1.2, and
- * an estimate runs above the gas used (anvil estimates 199,883 for a maker `claim` measured at 187,900: × 1.2 is
- * 239,859, over the 234,875 of `ethMakerGasLimit('claim')`, and the claim would never be sent).
- */
-export function gasCapFor(call: EthCall, contract: Address): bigint {
-  const base = ethGasCap(call, contract);
-  if (call.to.toLowerCase() !== contract.toLowerCase()) return base;
-  try {
-    const fn = decodeFunctionData({ abi: IXmrSwapAbi as unknown as Abi, data: call.data }).functionName;
-    const measured = fn in ETH_MAKER_GAS ? ethMakerGasLimit(fn as keyof typeof ETH_MAKER_GAS) : 0n;
-    return measured > base ? measured : base;
-  } catch {
-    return base;
-  }
-}
+/** The most gas the operator signs for, per call: the SDK's limit for that call (`ethGasLimit`: the measured estimate × send's 1.2 × 1.15), used directly. */
+export const gasCapFor = (call: EthCall, contract: Address): bigint => ethGasCap(call, contract);
 
 export interface EthereumChainOptions {
   client: EthereumClient;

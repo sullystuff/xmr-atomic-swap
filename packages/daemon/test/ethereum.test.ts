@@ -181,6 +181,8 @@ describe('key pool generation stays off the hot path', () => {
 describe('the Ethereum operator nonce', () => {
   it('two sends at once never sign the same nonce', async () => {
     const { d, eth } = await boot();
+    // The fake endpoint estimates one figure for every call; `bumpEpochs` is a small one (the SDK measured 39,000) and is capped as such.
+    eth.gasEstimate = 39_000n;
     // A node that answers the nonce slowly and counts what it was sent: unserialised, both sends would read nonce 0.
     const real = eth.request.bind(eth);
     eth.request = async (a) => {
