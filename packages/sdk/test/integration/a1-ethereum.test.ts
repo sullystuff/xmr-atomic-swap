@@ -856,7 +856,8 @@ describe('gas (Amendment 1)', () => {
     }
     for (const fn of dearestEstimate.keys()) expect(fn in ETH_GAS_ESTIMATE, `${fn} has no recorded estimate`).toBe(true);
     // The session budget's per-call figure covers what `send` requests for every session-key call.
-    for (const g of w.gas.filter((x) => !session.has(x.from))) expect((g.estimate * ETH_SEND_GAS_NUM) / ETH_SEND_GAS_DEN <= ETH_SESSION_GAS_PER_CALL, `${g.fn}: estimate ${g.estimate}`).toBe(true);
+    // (A sender outside the world's named accounts is a session key, or the fresh wallet of the wallet-key scenario, whose open is the wallet's own.)
+    for (const g of w.gas.filter((x) => !session.has(x.from) && x.fn in ETH_SESSION_GAS)) expect((g.estimate * ETH_SEND_GAS_NUM) / ETH_SEND_GAS_DEN <= ETH_SESSION_GAS_PER_CALL, `${g.fn}: estimate ${g.estimate}`).toBe(true);
     // The maker's and the registry's calls: each within its figure plus the margin, and no figure stale by more than a third.
     const makerFns = Object.keys(ETH_MAKER_GAS) as (keyof typeof ETH_MAKER_GAS)[];
     for (const fn of makerFns) {
