@@ -9,6 +9,7 @@
  * There are no accounts and no tokens: a request is believed for what it contains (a notice key
  * sealed to this watcher for one chain and swap) and for what the chain says about that swap.
  * No route lists watches. Bodies are size-capped and never logged; limits are per client IP.
+ * Cross-origin access is off unless `allowed_origins` lists the page origins to serve.
  */
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -26,6 +27,8 @@ export interface AppSettings {
   requestsPerMinute: number;
   registrationsPerMinute: number;
   maxBodyBytes: number;
+  /** Exact web origins allowed to call the API cross-origin. Absent or empty: no CORS header is ever sent. */
+  allowedOrigins?: string[];
 }
 
 function clientIp(req: Request, trustProxy: boolean): string {
@@ -49,7 +52,38 @@ export function createApp(watcher: Watcher, settings: AppSettings, logger: Logge
     res.status(429).json({ error: 'rate_limited' });
   };
 
+  // ---------------------------------------------------------------- cross-origin access
+  // Off unless origins are listed. Only an origin on the list is ever echoed (never `*`, never an
+  // arbitrary one), only on the three routes a locker's page calls, and without credentials.
+  // This lets a browser read the answers; it authenticates nobody: who may register a watch is
+  // decided by the request itself (the locker's seal), exactly as without it.
+  const origins = new Set(settings.allowedOrigins ?? []);
+  const corsMethods = (path: string): string | null => (path === ROUTES.info ? 'GET' : path === ROUTES.swaps ? 'POST' : /^\/watch\/v1\/swaps\/[0-9a-f]{64}$/.test(path) ? 'GET' : null);
+  const corsOrigin = (req: Request): string | null => {
+    const origin = req.headers.origin;
+    return origins.size > 0 && typeof origin === 'string' && origins.has(origin) && corsMethods(req.path) !== null ? origin : null;
+  };
+  if (origins.size > 0)
+    app.use((req: Request, res: Response, next: NextFunction) => {
+      if (corsMethods(req.path) !== null) res.setHeader('Vary', 'Origin');
+      const origin = corsOrigin(req);
+      // Set before the limits, so the page can read a 429 or a 413 too.
+      if (origin) res.setHeader('Access-Control-Allow-Origin', origin);
+      next();
+    });
+
   app.use(limited(all));
+  // A preflight from a listed origin, after the per-IP limit and under the same size cap as any request.
+  if (origins.size > 0)
+    app.use((req: Request, res: Response, next: NextFunction) => {
+      const origin = corsOrigin(req);
+      if (req.method !== 'OPTIONS' || !origin || typeof req.headers['access-control-request-method'] !== 'string') return next();
+      if (Number(req.headers['content-length'] ?? 0) > settings.maxBodyBytes) return void res.status(413).json({ error: 'too_large' });
+      res.setHeader('Access-Control-Allow-Methods', corsMethods(req.path)!);
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+      res.setHeader('Access-Control-Max-Age', '600');
+      res.status(204).end();
+    });
   app.use((_req, res, next) => {
     res.setHeader('Cache-Control', 'no-store');
     next();

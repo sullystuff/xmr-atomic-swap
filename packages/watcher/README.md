@@ -88,9 +88,23 @@ Every setting is documented in [`watcher.example.toml`](./watcher.example.toml).
 | `[monero] nodes`, `own_node` | Two or more independent nodes, or one of your own. Broken nodes cause wrong freezes. |
 | `[solana] program_id`, `[ethereum] contract`, `chain_id` | Pinned by you from the release. The service signs only for these. |
 | `per_swap_limit_*`, `per_day_limit_*`, `max_fee_per_gas_gwei` | The most it will ever spend. A freeze that would exceed a limit is not sent, and the watch records why it missed. |
+| `allowed_origins` | Which web pages may call the watcher from a browser (see below). Empty by default. |
 | `max_swaps`, `[rate_limit]` | Capacity and abuse limits. |
 | `request_max_age_secs`, `request_clock_skew_secs` | How fresh a watch request must be. The skew has to cover how far the finalized clock runs behind real time (about 15 minutes on Ethereum). |
 | `retention_days` | How long finished watches stay in the database. |
+
+### Serving a web UI from another origin
+
+A browser only lets a page read answers from another origin if that origin allows it (CORS). By default the watcher sends no CORS headers, so only a page on the watcher's own origin (for example a site that forwards `/watch/` to it) and non-browser clients such as the maker daemon can use it. To let a taker's page on another origin use your watcher, list that page's origin:
+
+```toml
+allowed_origins = ["https://swap.example.org"]
+```
+
+- A hosted watcher must list every site origin it serves, exactly as the browser sends it (`scheme://host[:port]`, no path, no trailing slash). Wildcards are refused, and an origin that is not listed gets no CORS header at all.
+- It covers `GET /watch/v1/info`, `POST /watch/v1/swaps` and `GET /watch/v1/swaps/<ref>`, including their preflights. `/watch/v1/health` is not exposed to other origins. No credentials are involved.
+- CORS is not authentication. Listing an origin lets its pages read the answers; it does not let anyone register a swap they are not the locker of, and a non-browser client never needed it. The per-IP limits and the size cap apply to preflights as to every request.
+- It does not change where the service listens. `bind` stays on loopback, behind your TLS proxy or onion service, unless you set `allow_non_loopback` on purpose.
 
 Back up the data directory (the keystore is the identity lockers named; the database holds the open watches). Losing either while swaps are open leaves those swaps unwatched.
 

@@ -44,6 +44,8 @@ export interface WatcherConfig {
   bindPort: number;
   allowNonLoopback: boolean;
   trustProxyHops: number;
+  /** Web origins allowed to call the API from a browser page served elsewhere. Exact origins only; empty = same-origin only. */
+  allowedOrigins: string[];
   dataDir: string;
   /** NAME of the environment variable holding the keystore passphrase. */
   passphraseEnv: string;
@@ -93,7 +95,7 @@ export const DEFAULTS = {
 
 export class ConfigError extends Error {}
 
-const TOP_KEYS = ['bind', 'allow_non_loopback', 'trust_proxy_hops', 'data_dir', 'passphrase_env', 'network', 'poll_secs', 'max_swaps', 'retention_days', 'stop_confirmations', 'debug_log', 'margins', 'monero', 'rate_limit', 'solana', 'ethereum'];
+const TOP_KEYS = ['bind', 'allow_non_loopback', 'trust_proxy_hops', 'allowed_origins', 'data_dir', 'passphrase_env', 'network', 'poll_secs', 'max_swaps', 'retention_days', 'stop_confirmations', 'debug_log', 'margins', 'monero', 'rate_limit', 'solana', 'ethereum'];
 const TABLE_KEYS: Record<string, string[]> = {
   margins: ['min_lead_secs', 'attempt_timeout_secs', 'request_max_age_secs', 'request_clock_skew_secs'],
   monero: ['nodes', 'own_node'],
@@ -161,6 +163,19 @@ export function normaliseMoneroNode(value: string): string {
   if (url.username || url.password) throw new ConfigError('monero.nodes: credentials in a node URL are not supported');
   if ((url.pathname !== '/' && url.pathname !== '') || url.search || url.hash) throw new ConfigError(`monero.nodes: "${value}" must not have a path or query`);
   return url.origin;
+}
+
+/** A web origin exactly as a browser sends it: `scheme://host[:port]`, nothing more. No wildcard: every origin served is listed. */
+function checkOrigin(value: string): string {
+  if (value === '*' || value.includes('*')) throw new ConfigError('allowed_origins: wildcards are not accepted; list each origin exactly');
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new ConfigError(`allowed_origins: "${value}" is not an origin`);
+  }
+  if ((url.protocol !== 'https:' && url.protocol !== 'http:') || url.origin !== value) throw new ConfigError(`allowed_origins: "${value}" must be a bare http(s) origin such as "https://swap.example.org"`);
+  return value;
 }
 
 export function isLoopback(host: string): boolean {
@@ -281,6 +296,7 @@ export function loadConfig(opts: LoadOptions = {}): WatcherConfig {
     bindPort: bind.port,
     allowNonLoopback,
     trustProxyHops: int(pick('WATCHER_TRUST_PROXY_HOPS', file['trust_proxy_hops']) ?? 0, 'trust_proxy_hops', 0, 16),
+    allowedOrigins: [...new Set(strList(pick('WATCHER_ALLOWED_ORIGINS', file['allowed_origins']) ?? [], 'allowed_origins').map(checkOrigin))],
     dataDir: path.resolve(opts.baseDir ?? '.', str(pick('WATCHER_DATA_DIR', file['data_dir']) ?? DEFAULTS.dataDir, 'data_dir')),
     passphraseEnv,
     network: oneOf(pick('WATCHER_NETWORK', file['network']) ?? DEFAULTS.network, 'network', ['mainnet', 'stagenet', 'testnet', 'regtest'] as const),

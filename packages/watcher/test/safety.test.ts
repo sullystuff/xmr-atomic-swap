@@ -253,6 +253,7 @@ describe('the SDK\'s own send path is bounded too (SDK X3), and is still not the
     const fake = new FakeEthereum(CONTRACT);
     fake.views['freeze'] = () => undefined;
     fake.chainId = 1n;
+    fake.gasEstimate = 60_000n; // an honest figure for a freeze, under the SDK's cap for it
     const signer = privateKeyToAccount(`0x${'07'.repeat(32)}`);
     const call = new EthereumClient({ transport: fake, contract: CONTRACT }).contract.freeze(new Uint8Array(32).fill(4));
     await expect(new EthereumClient({ transport: fake, contract: CONTRACT }).send(call, signer)).rejects.toMatchObject({ code: 'ChainIdNotPinned' });

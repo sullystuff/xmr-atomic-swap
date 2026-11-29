@@ -18,6 +18,16 @@ allow_non_loopback = false
 # limits. 0 = use the TCP peer address.                              env: WATCHER_TRUST_PROXY_HOPS
 trust_proxy_hops = 0
 
+# Web origins allowed to call this watcher from a browser page served elsewhere (CORS). Default:
+# none, so only same-origin pages and non-browser clients can read its answers. A hosted watcher
+# must list every site origin it serves, exactly as the browser sends it (scheme://host[:port]);
+# wildcards are refused. This only lets those pages read the answers of /watch/v1/info,
+# POST /watch/v1/swaps and GET /watch/v1/swaps/<ref>. It authenticates nobody: who may register
+# a swap is still decided by the request itself. It does not change `bind`: the service stays on
+# loopback behind your proxy unless you change that on purpose.
+#                                              env: WATCHER_ALLOWED_ORIGINS (comma-separated)
+allowed_origins = []
+
 # Directory holding the keystore (watcher-keystore.json) and the database (watcher.sqlite).
 # A relative path is relative to this file. Back it up; keep it private.     env: WATCHER_DATA_DIR
 data_dir = "./watcher-data"

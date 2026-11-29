@@ -31,7 +31,7 @@ describe('configuration', () => {
     const filled = example.replace('"<program id>"', `"${PROGRAM}"`).replace('"<contract address>"', '"0x00000000000000000000000000000000000C0de1"');
     const c = loadConfig({ toml: filled, env: ENV, baseDir: '/etc/watcher' });
     expect(c).toMatchObject({
-      bindHost: '127.0.0.1', bindPort: 8790, allowNonLoopback: false, trustProxyHops: 0, dataDir: '/etc/watcher/watcher-data', passphraseEnv: 'WATCHER_PASSPHRASE', network: 'mainnet',
+      bindHost: '127.0.0.1', bindPort: 8790, allowNonLoopback: false, trustProxyHops: 0, allowedOrigins: [], dataDir: '/etc/watcher/watcher-data', passphraseEnv: 'WATCHER_PASSPHRASE', network: 'mainnet',
       pollSecs: DEFAULTS.pollSecs, maxSwaps: DEFAULTS.maxSwaps, retentionDays: DEFAULTS.retentionDays, stopConfirmations: DEFAULTS.stopConfirmations,
       minLeadSecs: DEFAULTS.minLeadSecs, attemptTimeoutSecs: DEFAULTS.attemptTimeoutSecs, requestMaxAgeSecs: 3_600, requestClockSkewSecs: 1_800, requestsPerMinute: 60, registrationsPerMinute: 10, maxBodyBytes: 1024, debugLog: false, ownNode: false,
       moneroNodes: ['http://127.0.0.1:18081', 'https://node.example.org:18089'],
@@ -76,6 +76,15 @@ describe('configuration', () => {
     const bad = err(minimal, { SOLANA_RPC_URL: 'ftp://user:SECRET@rpc.example' });
     expect(bad).toBe('SOLANA_RPC_URL: expected an http or https URL');
     expect(err(minimal.replace('[solana]', '[solana]\nrpc_url_env = "MY_RPC"'), { MY_RPC: 'http://127.0.0.1:8899' })).toBe('accepted');
+  });
+
+  it('allowed_origins: none by default, exact origins only, no wildcard', () => {
+    expect(loadConfig({ toml: minimal, env: ENV }).allowedOrigins).toEqual([]);
+    expect(loadConfig({ toml: `allowed_origins = ["https://swap.example.org", "http://localhost:5173", "https://swap.example.org"]\n${minimal}`, env: ENV }).allowedOrigins).toEqual(['https://swap.example.org', 'http://localhost:5173']);
+    expect(loadConfig({ toml: minimal, env: { ...ENV, WATCHER_ALLOWED_ORIGINS: 'https://a.example, https://b.example:8443' } }).allowedOrigins).toEqual(['https://a.example', 'https://b.example:8443']);
+    for (const bad of ['*', 'https://*.example.org', 'https://swap.example.org/', 'https://swap.example.org/app', 'swap.example.org', 'null', 'ftp://swap.example.org', 'https://user@swap.example.org']) expect(err(`allowed_origins = ["${bad}"]\n${minimal}`), bad).toMatch(/^allowed_origins: /);
+    // Listing origins does not loosen the bind rule.
+    expect(err(`bind = "0.0.0.0:8790"\nallowed_origins = ["https://swap.example.org"]\n${minimal}`)).toMatch(/is not a loopback address/);
   });
 
   it('enforces the Monero node policy: two or more nodes, or one declared own', () => {
