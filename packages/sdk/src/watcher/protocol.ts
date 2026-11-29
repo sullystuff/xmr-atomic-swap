@@ -19,16 +19,12 @@
  * The acknowledgement is signed with the same Ed25519 key over `watchAckBytes`; the UI may say
  * "safe to close" only after `verifyWatchAck` (SPEC 11.6, warning item 8).
  *
- * The core exports no function that takes `K("notice")` itself (it derives the key inside
- * `noticeSeal` / `noticeOpen`), so the key derivation and the keyed open are written here with
- * the same primitives (X25519, HKDF-SHA256, XChaCha20-Poly1305) and tested against
- * `notice.json` and against the core's own seal (DEVIATIONS.md, W1).
+ * `K("notice")`, the keyed open and the seal are the core's (`noticeKey`, `noticeOpenWithKey`,
+ * `watchRequestSeal`, `watchRequestOpen`; vectors `notice.json`, `watch_request.json`). This
+ * module adds the wire types, the checks around them and the HTTP client.
  */
-import { xchacha20poly1305 } from '@noble/ciphers/chacha.js';
-import { ed25519, x25519 } from '@noble/curves/ed25519.js';
-import { hkdf } from '@noble/hashes/hkdf.js';
-import { sha256 } from '@noble/hashes/sha2.js';
-import { CHAIN_TAG, isLowOrderX25519, noticeCommitment, x25519Public } from '@xmrswap/core-wasm';
+import { ed25519 } from '@noble/curves/ed25519.js';
+import { CHAIN_TAG, CoreError, SEALED_NOTICE_KEY_LEN as CORE_SEALED_LEN, WATCH_FORMAT as CORE_WATCH_FORMAT, noticeKey as coreNoticeKey, noticeOpenWithKey, watchRequestOpen, watchRequestSeal } from '@xmrswap/core-wasm';
 import { type ChainName, NOTICE_CIPHERTEXT_LEN, SWAP_FLAG, base58Decode } from '@xmrswap/protocol';
 import { type SwapView, hasFlag } from '../machine/view.js';
 import type { HttpFetch } from '../messages/transports.js';
@@ -40,7 +36,7 @@ const ds = (tag: string): Bytes => te.encode(`xmrswap/v1/${tag}\0`);
 
 export const WATCH_ROUTES = { info: '/watch/v1/info', swaps: '/watch/v1/swaps', swap: (swapRefHex: string): string => `/watch/v1/swaps/${swapRefHex}` } as const;
 /** `eph_pub[32] ‖ nonce[24] ‖ XChaCha20-Poly1305(key[32])[48]`. */
-export const SEALED_NOTICE_KEY_LEN = 104;
+export const SEALED_NOTICE_KEY_LEN = CORE_SEALED_LEN;
 
 // ------------------------------------------------------------------ K("notice")
 
@@ -51,13 +47,12 @@ export const SEALED_NOTICE_KEY_LEN = 104;
  */
 export function noticeKeyFor(a: { side: 'taker' | 'maker'; ownEncSecret: Bytes; peerEncPub: Bytes }): Bytes {
   if (a.ownEncSecret.length !== 32 || a.peerEncPub.length !== 32) throw new SdkError('BadKey', 'an X25519 key is 32 bytes');
-  if (isLowOrderX25519(a.peerEncPub)) throw new SdkError('LowOrderEncryptionKey', 'the counterparty encryption key is a low-order point');
-  const own = x25519Public(a.ownEncSecret);
-  const dh = x25519.getSharedSecret(a.ownEncSecret, a.peerEncPub);
-  const [takerPub, makerPub] = a.side === 'taker' ? [own, a.peerEncPub] : [a.peerEncPub, own];
-  const key = hkdf(sha256, dh, ds('ecdh'), concat(te.encode('notice\0'), takerPub, makerPub), 32);
-  dh.fill(0);
-  return key;
+  try {
+    return coreNoticeKey(a.ownEncSecret, a.peerEncPub, a.side);
+  } catch (e) {
+    if (e instanceof CoreError && e.code === 'LowOrderEncryptionKey') throw new SdkError('LowOrderEncryptionKey', 'the counterparty encryption key is a low-order point');
+    throw e;
+  }
 }
 
 /** The notice key of a swap for its **locker** (A: the taker, with the swap's one-time `enc` secret; B: the maker, with the secret of the key version recorded in the swap). */
@@ -77,22 +72,19 @@ export function noticeKey(s: Pick<SwapView, 'direction' | 'takerEncKey' | 'maker
 export function openNoticeWithKey(s: Pick<SwapView, 'swapRef' | 'flags' | 'noticeCt' | 'noticeCommitment'>, key: Bytes): { txid: Bytes; view: Bytes } | null {
   if (key.length !== 32) throw new SdkError('BadKey', 'a notice key is 32 bytes');
   if (!hasFlag(s as SwapView, SWAP_FLAG.NOTICE) || s.noticeCt.length !== NOTICE_CIPHERTEXT_LEN) return null;
-  let pt: Bytes;
   try {
-    pt = xchacha20poly1305(key, s.noticeCt.subarray(0, 24), s.swapRef).decrypt(s.noticeCt.subarray(24));
-  } catch {
-    return null;
+    // The core throws NoticeDecrypt, NoticeCommitmentMismatch or BadLength; every one of them is "no lock".
+    return noticeOpenWithKey({ key, swapRef: s.swapRef, ciphertext: s.noticeCt, commitment: s.noticeCommitment });
+  } catch (e) {
+    if (e instanceof CoreError) return null;
+    throw e;
   }
-  if (pt.length !== 64) return null;
-  const txid = pt.slice(0, 32);
-  const view = pt.slice(32);
-  return bytesEqual(noticeCommitment(s.swapRef, txid, view), s.noticeCommitment) ? { txid, view } : null;
 }
 
 // ------------------------------------------------------------------ sealing the key to the watcher
 
 /** The wire format of a watch request. Format 1 (an unauthenticated seal) is no longer accepted. */
-export const WATCH_FORMAT = 2;
+export const WATCH_FORMAT = CORE_WATCH_FORMAT;
 /** How far `issued_at` may lie behind the swap's lock time or ahead of the verifier's clock, seconds. */
 export const WATCH_CLOCK_SKEW_SECS = 600;
 /** How old a request may be when the watcher receives it, seconds. */
@@ -117,31 +109,13 @@ function watcherEd(watcherSolanaKey: string | Bytes): Bytes {
   if (ed.length !== 32) throw new SdkError('BadKey', 'the watcher key is a 32-byte Ed25519 key');
   return ed;
 }
-function watcherX25519(ed: Bytes): Bytes {
-  let mont: Bytes;
-  try {
-    mont = ed25519.utils.toMontgomery(ed);
-  } catch {
-    throw new SdkError('BadKey', 'the watcher key is not a valid Ed25519 point');
-  }
-  if (isLowOrderX25519(mont)) throw new SdkError('LowOrderEncryptionKey', 'the watcher key is a low-order point');
-  return mont;
-}
-/** What a request is bound to, as the associated data of the seal: nothing here can be changed without the open failing. */
-function watchAad(a: { chain: ChainName; deployment: string; swapRef: Bytes; watcherEd: Bytes; issuedAt: bigint }): Bytes {
+/** The shape checks of what a request is bound to, with the SDK's own error codes; the bytes are the core's. */
+function checkBinding(a: { deployment: string; swapRef: Bytes; issuedAt: bigint }): void {
   const dep = te.encode(a.deployment);
   if (dep.length === 0 || dep.length > 255) throw new SdkError('bad_request', 'the deployment is 1 to 255 bytes');
   if (a.swapRef.length !== 32) throw new SdkError('BadLength', 'a swap_ref is 32 bytes');
   if (a.issuedAt < 0n || a.issuedAt >= 1n << 63n) throw new SdkError('bad_request', 'issued_at is out of range');
-  return concat(ds('watch-req'), Uint8Array.of(WATCH_FORMAT), chainByte(a.chain), Uint8Array.of(dep.length), dep, a.swapRef, a.watcherEd, bigToLe(a.issuedAt, 8));
 }
-/**
- * `k = HKDF-SHA256(X25519(eph, W) ‖ X25519(locker_enc, W), DS("watch/2"), eph_pub ‖ W ‖ locker_enc_pub, 32)`.
- * The second term is what authenticates the sender: only the holder of the locker's encryption
- * secret (and the watcher itself) can compute it, and the watcher reads `locker_enc_pub` from
- * the swap on chain.
- */
-const sealKey = (dhEph: Bytes, dhStatic: Bytes, ephPub: Bytes, watcherPub: Bytes, lockerPub: Bytes): Bytes => hkdf(sha256, concat(dhEph, dhStatic), ds('watch/2'), concat(ephPub, watcherPub, lockerPub), 32);
 
 /** The locker's encryption key as the swap stores it: the taker's one-time key in direction A, the maker's in direction B. */
 export const lockerEncKey = (s: Pick<SwapView, 'direction' | 'takerEncKey' | 'makerEncKey'>): Bytes => (s.direction === 0 ? s.takerEncKey : s.makerEncKey);
@@ -162,46 +136,44 @@ export interface SealNoticeKeyArgs {
 }
 
 /**
- * Seal a notice key to a watcher, authenticated as the swap's locker (format 2):
- * `eph_pub ‖ nonce ‖ XChaCha20-Poly1305(k, nonce, aad, notice_key)`, 104 bytes, with `k` as in
- * `sealKey` and `aad = DS("watch-req") ‖ 2 ‖ chain_tag ‖ len ‖ deployment ‖ swap_ref ‖ watcher key ‖ issued_at`.
+ * Seal a notice key to a watcher, authenticated as the swap's locker (format 2). The bytes are
+ * the core's `watchRequestSeal` (vectors: `watch_request.json`):
+ * `eph_pub ‖ nonce ‖ XChaCha20-Poly1305(k, nonce, aad, notice_key)`, 104 bytes, with
+ * `k = HKDF-SHA256(X25519(eph, W) ‖ X25519(locker_enc, W), DS("watch/2"), eph_pub ‖ W ‖ locker_enc_pub)`
+ * and `aad = DS("watch-req") ‖ 2 ‖ chain_tag ‖ len ‖ deployment ‖ swap_ref ‖ watcher key ‖ issued_at`.
  */
 export function sealNoticeKey(a: SealNoticeKeyArgs): Bytes {
   if (a.noticeKey.length !== 32) throw new SdkError('BadKey', 'a notice key is 32 bytes');
   if (!a.lockerEncSecret || a.lockerEncSecret.length !== 32) throw new SdkError('BadKey', 'the locker encryption secret (32 bytes) is needed to authenticate a watch request');
-  const ed = watcherEd(a.watcherSolanaKey);
-  const w = watcherX25519(ed);
-  const eph = a.ephemeralSecret ?? crypto.getRandomValues(new Uint8Array(32));
-  const nonce = a.nonce ?? crypto.getRandomValues(new Uint8Array(24));
-  const ephPub = x25519.getPublicKey(eph);
-  const key = sealKey(x25519.getSharedSecret(eph, w), x25519.getSharedSecret(a.lockerEncSecret, w), ephPub, w, x25519Public(a.lockerEncSecret));
-  const ct = xchacha20poly1305(key, nonce, watchAad({ chain: a.chain, deployment: a.deployment, swapRef: a.swapRef, watcherEd: ed, issuedAt: BigInt(a.issuedAt) })).encrypt(a.noticeKey);
-  key.fill(0);
-  return concat(ephPub, nonce, ct);
+  const watcher = watcherEd(a.watcherSolanaKey);
+  const issuedAt = BigInt(a.issuedAt);
+  checkBinding({ deployment: a.deployment, swapRef: a.swapRef, issuedAt });
+  try {
+    return watchRequestSeal({ noticeKey: a.noticeKey, lockerEncSecret: a.lockerEncSecret, watcher, chainTag: CHAIN_TAG[a.chain], deployment: a.deployment, swapRef: a.swapRef, issuedAt, ...(a.ephemeralSecret ? { ephemeralSecret: a.ephemeralSecret } : {}), ...(a.nonce ? { nonce: a.nonce } : {}) });
+  } catch (e) {
+    // The core calls a watcher key it cannot seal to (not a point, or of low order) `WatchKeyInvalid`; to the sender it is a bad key.
+    if (e instanceof CoreError && e.code === 'WatchKeyInvalid') throw new SdkError('BadKey', 'the watcher key is not a usable Ed25519 key');
+    throw e;
+  }
 }
 
 /**
  * The watcher's side: open a sealed notice key with the 32-byte seed of its Solana key and the
- * locker's encryption key **read from the swap on chain**. Throws `WatchKeyInvalid` for anything
- * not sealed by that locker to this watcher for this chain, deployment, swap and time.
+ * locker's encryption key **read from the swap on chain** (the core's `watchRequestOpen`).
+ * Throws `WatchKeyInvalid` for anything not sealed by that locker to this watcher for this
+ * chain, deployment, swap and time.
  */
 export function openSealedNoticeKey(a: { sealed: Bytes; watcherSeed: Bytes; lockerEncPub: Bytes; chain: ChainName; deployment: string; swapRef: Bytes; issuedAt: bigint | number }): Bytes {
   if (a.sealed.length !== SEALED_NOTICE_KEY_LEN) throw new SdkError('WatchKeyInvalid', `a sealed notice key is ${SEALED_NOTICE_KEY_LEN} bytes`);
   if (a.watcherSeed.length !== 32 || a.swapRef.length !== 32) throw new SdkError('BadLength', 'the seed and the swap_ref are 32 bytes');
-  if (!a.lockerEncPub || a.lockerEncPub.length !== 32 || isLowOrderX25519(a.lockerEncPub)) throw new SdkError('WatchKeyInvalid', 'the swap records no usable locker encryption key');
-  const ephPub = a.sealed.subarray(0, 32);
-  if (isLowOrderX25519(ephPub)) throw new SdkError('WatchKeyInvalid', 'the ephemeral key is a low-order point');
-  const secret = ed25519.utils.toMontgomerySecret(a.watcherSeed);
-  const w = x25519.getPublicKey(secret);
-  const key = sealKey(x25519.getSharedSecret(secret, ephPub), x25519.getSharedSecret(secret, a.lockerEncPub), ephPub, w, a.lockerEncPub);
+  if (!a.lockerEncPub || a.lockerEncPub.length !== 32) throw new SdkError('WatchKeyInvalid', 'the swap records no usable locker encryption key');
+  const issuedAt = BigInt(a.issuedAt);
+  checkBinding({ deployment: a.deployment, swapRef: a.swapRef, issuedAt });
   try {
-    return xchacha20poly1305(key, a.sealed.subarray(32, 56), watchAad({ chain: a.chain, deployment: a.deployment, swapRef: a.swapRef, watcherEd: ed25519.getPublicKey(a.watcherSeed), issuedAt: BigInt(a.issuedAt) })).decrypt(a.sealed.subarray(56));
+    return watchRequestOpen({ sealed: a.sealed, watcherSeed: a.watcherSeed, lockerEncPub: a.lockerEncPub, chainTag: CHAIN_TAG[a.chain], deployment: a.deployment, swapRef: a.swapRef, issuedAt });
   } catch (e) {
-    if (e instanceof SdkError) throw e;
-    throw new SdkError('WatchKeyInvalid', 'the notice key was not sealed by this swap\'s locker to this watcher for this swap');
-  } finally {
-    key.fill(0);
-    secret.fill(0);
+    if (e instanceof CoreError) throw new SdkError('WatchKeyInvalid', 'the notice key was not sealed by this swap\'s locker to this watcher for this swap');
+    throw e;
   }
 }
 

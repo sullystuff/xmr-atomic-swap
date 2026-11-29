@@ -21,6 +21,7 @@ import {
   WATCH_CLOCK_SKEW_SECS,
   WATCH_MAX_AGE_SECS,
   openNoticeWithKey,
+  openSealedNoticeKey,
   openWatchRequest,
   parseWatchInfo,
   parseWatchRequest,
@@ -470,5 +471,66 @@ describe('watcherFacts: view-only verification under the node policy', () => {
     expect(dec).toMatchObject({ do: 'call', call: { name: 'freeze' } });
     // The same swap seen by a watcher it does not name: nothing to do, whatever it was told.
     expect(watcherStep({ swap: s, now: s.tNotice + 1n, watcher: otherKey, ...f })).toEqual({ do: 'stop', why: 'not-named' });
+  });
+});
+
+describe('watch_request.json: the core\'s vectors through the SDK\'s names and conventions', () => {
+  const wv = vector('watch_request');
+  const chainOf = (tag: number) => (tag === 1 ? 'solana' : 'ethereum') as 'solana' | 'ethereum';
+
+  it('runs every case: notice key, keyed open, seal, open, and every rejection', () => {
+    expect(wv.cases.length).toBe(27);
+    expect([wv.sealed_len, wv.wire_format]).toEqual([SEALED_NOTICE_KEY_LEN, 2]);
+    const seen: Record<string, number> = {};
+    for (const c of wv.cases) {
+      const i = c.input;
+      seen[i.op] = (seen[i.op] ?? 0) + 1;
+      if (i.op === 'notice_key') {
+        const f = () => noticeKeyFor({ side: i.side, ownEncSecret: unhex(i.own_secret), peerEncPub: unhex(i.peer_pub) });
+        if (c.valid) expect(hex(f()), c.name).toBe(c.output.notice_key);
+        else expect(codeOf(f), c.name).toBe(c.error);
+      } else if (i.op === 'notice_open_with_key') {
+        // The SDK's convention: every failure of the keyed open is `null`, "no lock".
+        const got = openNoticeWithKey({ swapRef: unhex(i.swap_ref), flags: SWAP_FLAG.NOTICE, noticeCt: unhex(i.ciphertext), noticeCommitment: unhex(i.commitment) }, unhex(i.notice_key));
+        if (c.valid) expect(got && [hex(got.txid), hex(got.view)], c.name).toEqual([c.output.txid, c.output.view]);
+        else expect(got, c.name).toBe(null);
+      } else if (i.op === 'seal') {
+        const args = { noticeKey: unhex(i.notice_key), lockerEncSecret: unhex(i.locker_enc_secret), watcherSolanaKey: unhex(i.watcher), chain: chainOf(i.chain_tag), deployment: i.deployment, swapRef: unhex(i.swap_ref), issuedAt: BigInt(i.issued_at), ephemeralSecret: unhex(i.ephemeral_secret), nonce: unhex(i.nonce) };
+        expect(hex(sealNoticeKey(args)), c.name).toBe(c.output.sealed);
+        expect(watchRequest({ ...args, watcherSolanaKey: base58Encode(unhex(i.watcher)) }), c.name).toEqual(c.output.body);
+      } else {
+        const chain = chainOf(i.chain_tag);
+        const open = () => openSealedNoticeKey({ sealed: unhex(i.sealed), watcherSeed: unhex(i.watcher_seed), lockerEncPub: unhex(i.locker_enc_pub), chain, deployment: i.deployment, swapRef: unhex(i.swap_ref), issuedAt: BigInt(i.issued_at) });
+        // The service's call: the body against the swap it read (the locker's key on either side of the record).
+        const lockerPub = unhex(i.locker_enc_pub);
+        const swap = baseView({ chain, direction: 0, swapRef: unhex(i.swap_ref), takerEncKey: lockerPub, tLock: BigInt(i.issued_at) - 100n });
+        const verify = () => verifyWatchRequest(i.body, { watcherSeed: unhex(i.watcher_seed), swap, deployment: i.deployment, now: BigInt(i.issued_at) + 5n });
+        if (c.valid) {
+          expect(hex(open()), c.name).toBe(c.output.notice_key);
+          expect(hex(verify().noticeKey), c.name).toBe(c.output.notice_key);
+        } else if (c.error === 'WatchFormatUnsupported') {
+          expect(codeOf(verify), c.name).toBe('WatchFormatUnsupported');
+          expect(codeOf(() => parseWatchRequest(i.body)), c.name).toBe('WatchFormatUnsupported');
+        } else {
+          expect(codeOf(open), c.name).toBe('WatchKeyInvalid');
+          // Through the service's call nothing is accepted either, whichever check refuses it first.
+          expect(['WatchKeyInvalid', 'WatchSwapMismatch', 'WatchWrongDeployment', 'WatchRequestStale', 'bad_request']).toContain(codeOf(verify));
+        }
+      }
+    }
+    expect(seen).toEqual({ notice_key: 4, notice_open_with_key: 6, seal: 2, open: 15 });
+  });
+
+  it('keeps the SDK\'s own error names where the core\'s differ', () => {
+    const c = wv.cases.find((x: any) => x.name === 'seal-solana-direction-a').input;
+    const args = { noticeKey: unhex(c.notice_key), lockerEncSecret: unhex(c.locker_enc_secret), watcherSolanaKey: unhex(c.watcher), chain: 'solana' as const, deployment: c.deployment, swapRef: unhex(c.swap_ref), issuedAt: BigInt(c.issued_at) };
+    // A watcher key that is not usable is the sender's bad key (the core says WatchKeyInvalid).
+    const notAPoint = new Uint8Array(32).fill(0xff);
+    notAPoint[0] = 0xfe; // y = p - 1 + ... : not a canonical point encoding the core accepts
+    for (const bad of [new Uint8Array(31), notAPoint]) expect(codeOf(() => sealNoticeKey({ ...args, watcherSolanaKey: bad }))).toBe('BadKey');
+    expect(codeOf(() => sealNoticeKey({ ...args, deployment: '' }))).toBe('bad_request');
+    expect(codeOf(() => sealNoticeKey({ ...args, swapRef: new Uint8Array(31) }))).toBe('BadLength');
+    expect(codeOf(() => sealNoticeKey({ ...args, issuedAt: -1 }))).toBe('bad_request');
+    expect(codeOf(() => noticeKeyFor({ side: 'taker', ownEncSecret: new Uint8Array(31), peerEncPub: new Uint8Array(32) }))).toBe('BadKey');
   });
 });
