@@ -59,6 +59,11 @@ export interface OfferCfg {
   depth?: number;
   /** How long a published offer stays valid without a refresh (chain seconds; the daemon's default is 60 on Solana). */
   offer_valid_seconds?: number;
+  /** `W_z` in hours: 0 (the default) = this offer accepts no watcher. */
+  freeze_window_hours?: number;
+  /** The market's price source (default: coingecko) and its own cross-check. */
+  source?: string;
+  cross_check?: string;
 }
 export interface MakerOpts {
   /** 1-based; decides keys, ports and directory. */
@@ -78,6 +83,10 @@ export interface MakerOpts {
   autoMaxXmr?: number;
   /** `[approvals].advance`: takers this maker approves in advance when they ask. */
   advance?: { taker: string; max_xmr: number; days: number }[];
+  /** `[watcher]`: the maker's own watcher service for its buy-XMR swaps. */
+  watcher?: { url: string; solanaKey: string; ethereumKey?: string; retrySeconds?: number };
+  /** Replaces the whole `[pricing]` part of the file (default: the loopback CoinGecko stand-in). */
+  pricingToml?: string;
 }
 
 const DEFAULT_MARKETS: NonNullable<MakerOpts['markets']> = {
@@ -147,6 +156,9 @@ export class Maker {
       if (c.withhold_policy) lines.push(`withhold_policy = "${c.withhold_policy}"`);
       if (c.without_ready) lines.push(`without_ready = "${c.without_ready}"`);
       if (c.offer_valid_seconds) lines.push(`offer_valid_seconds = ${c.offer_valid_seconds}`);
+      if (c.freeze_window_hours) lines.push(`freeze_window_hours = ${c.freeze_window_hours}`);
+      if (c.source) lines.push(`source = "${c.source}"`);
+      if (c.cross_check) lines.push(`cross_check = "${c.cross_check}"`);
       return `${lines.join('\n')}\n`;
     };
     const eth = this.eth && o.ethereum !== false;
@@ -189,12 +201,16 @@ hostname_file = "${path.join(this.dir, 'hostname')}"
 eth_pool_size = 8
 update_interval_seconds = 4
 
-[pricing]
+${
+  o.pricingToml ??
+  `[pricing]
 refresh_seconds = 5
 max_age_seconds = 120
 
 [pricing.sources.coingecko]
 base_url = "${o.priceUrl}"
+`
+}${o.watcher ? `\n[watcher]\nurl = "${o.watcher.url}"\nsolana_key = "${o.watcher.solanaKey}"\n${o.watcher.ethereumKey ? `ethereum_key = "${o.watcher.ethereumKey}"\n` : ''}retry_seconds = ${o.watcher.retrySeconds ?? 2}\n` : ''}
 ${o.autoMaxXmr !== undefined || o.advance ? `\n[approvals]\n${o.autoMaxXmr !== undefined ? `auto_max_xmr = ${o.autoMaxXmr}\n` : ''}${o.advance ? `advance = [${o.advance.map((a) => `{ taker = "${a.taker}", max_xmr = ${a.max_xmr}, days = ${a.days} }`).join(', ')}]\n` : ''}` : ''}
 ${(['sol', 'usdc_sol', 'eth', 'usdc_eth'] as const).filter((m) => eth || !m.includes('eth')).flatMap((m) => (['sell_xmr', 'buy_xmr'] as const).map((d) => offer(m, d))).join('\n')}
 ${o.extraToml ?? ''}`;

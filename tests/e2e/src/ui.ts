@@ -21,6 +21,8 @@ export interface UiServer {
   url: string;
   /** What `config.json` returns; edits apply to the next page load. */
   config: Record<string, unknown>;
+  /** Where `/watch/v1/...` is forwarded to, as the self-hosting bundle does for the user's own watcher (`[ui] watcher_upstream`); empty = nowhere. */
+  watcherUpstream: string;
   close(): Promise<void>;
 }
 
@@ -28,12 +30,27 @@ export interface UiServer {
 export async function serveWeb(port: number, config: Record<string, unknown>): Promise<UiServer> {
   const dist = path.join(repoRoot, 'apps/web/dist');
   if (!existsSync(path.join(dist, 'index.html'))) throw new Error('apps/web/dist is missing; run `pnpm --filter @xmrswap/web build`');
-  const ui: UiServer = { url: `http://127.0.0.1:${port}`, config, close: async () => undefined };
+  const ui: UiServer = { url: `http://127.0.0.1:${port}`, config, watcherUpstream: '', close: async () => undefined };
   const server = http.createServer(async (req, res) => {
     const p = path.normalize(decodeURIComponent(new URL(req.url ?? '/', 'http://x').pathname)).replace(/^\/+/, '') || 'index.html';
     if (p === 'config.json') {
       res.writeHead(200, { 'content-type': MIME['.json']!, 'cache-control': 'no-store' });
       return void res.end(JSON.stringify(ui.config));
+    }
+    // A page cannot call a watcher on another origin (the service sends no CORS headers): it reaches the user's own
+    // watcher through the UI server, path and small JSON body only, exactly as deploy/src/server.ts forwards it.
+    if (p.startsWith('watch/')) {
+      if (!ui.watcherUpstream) return void res.writeHead(404, { 'content-type': MIME['.json']! }).end('{"error":"no_watcher_configured"}');
+      if (!/^watch\/v1\/(info|health|swaps|swaps\/[0-9A-Za-z]{1,128})$/.test(p) || (req.method !== 'GET' && req.method !== 'POST')) return void res.writeHead(404).end();
+      const chunks: Buffer[] = [];
+      for await (const c of req) chunks.push(c as Buffer);
+      try {
+        const up = await fetch(`${ui.watcherUpstream}/${p}`, { method: req.method, ...(req.method === 'POST' ? { body: Buffer.concat(chunks), headers: { 'content-type': 'application/json' } } : {}), redirect: 'error', signal: AbortSignal.timeout(30_000) });
+        res.writeHead(up.status, { 'content-type': MIME['.json']!, 'cache-control': 'no-store' });
+        return void res.end(Buffer.from(await up.arrayBuffer()));
+      } catch {
+        return void res.writeHead(502, { 'content-type': MIME['.json']! }).end('{"error":"watcher_unreachable"}');
+      }
     }
     const file = path.join(dist, p);
     if (!file.startsWith(dist)) return void res.writeHead(403).end();

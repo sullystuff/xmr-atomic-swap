@@ -10,15 +10,24 @@ import { NODE_A, NODE_B, type NodeProxy, REGTEST_MAX_FEE, WALLET_RPC_MAKER, Wall
 import { type Proc, stopAll } from './procs.js';
 import { type FakeTor, type RelayProc, makeRelay, startFakeTor, testOnion } from './relay.js';
 import { type UiServer, closeBrowser, serveWeb } from './ui.js';
+import { WatcherService } from './watcher.js';
 import { fill, freePort, hexOf, stateRoot, waitFor } from './util.js';
 
 /** The taker's own Monero wallet lives in its own wallet-rpc so it stays open while the makers' wallets are in use. */
 export const WALLET_RPC_TAKER_PORT = 48093;
 const EXTRA_MAKER_WALLET_PORTS = [48094, 48095];
 
+export type MakerSpec = Partial<Omit<MakerOpts, 'n' | 'walletRpcUrl' | 'moneroNodes' | 'priceUrl' | 'onion'>>;
 export interface WorldOpts {
-  makers?: Partial<Omit<MakerOpts, 'n' | 'walletRpcUrl' | 'moneroNodes' | 'priceUrl' | 'onion'>>[];
+  /** One entry per daemon; a function gets what was started before the daemons (the watcher service). */
+  makers?: (MakerSpec | ((ctx: { watcher: WatcherService | null; sol: SolWorld; priceUrl: string }) => MakerSpec | Promise<MakerSpec>))[];
   ethereum?: boolean;
+  /** 'unset' leaves both chains as a fresh deployment is: caps switched on and every cap zero (nothing can open). Default: wide caps. */
+  caps?: 'wide' | 'unset';
+  /** false: do not wait for live offers (a world in which nothing can be offered yet). */
+  waitOffers?: boolean;
+  /** Start the real watcher service (packages/watcher) before the daemons and forward the UI's `/watch/` to it. */
+  watcher?: boolean;
   /** Coinbase outputs mined to each maker's inventory wallet. */
   inventoryBlocks?: number;
   /** UI connection mode; `self-hosted` (through the relay) unless a scenario says otherwise. */
@@ -40,6 +49,9 @@ export interface World {
   /** Ethereum as the page reads it and as the daemons read it: finality can be held back for either. */
   uiEth: EthProxy | null;
   makerEth: EthProxy | null;
+  /** The real watcher service (packages/watcher) and the proxy in front of its second Monero node; null unless the world asked for one. */
+  watcher: WatcherService | null;
+  watcherNodeB: NodeProxy | null;
   /** The taker's own Monero wallet: pays in direction B, receives sweeps, and collects the block rewards. */
   takerWallet: Wallet;
   takerXmr: string;
@@ -79,8 +91,8 @@ export async function startWorld(o: WorldOpts = {}): Promise<World> {
   // Decoy selection fails on a short chain: at least 720 blocks before any sweep.
   if (height < 730) await mine(730 - height, takerXmr);
 
-  const sol = await startSolana();
-  const eth = o.ethereum === false ? null : await startEthereum();
+  const sol = await startSolana({ caps: o.caps ?? 'wide' });
+  const eth = o.ethereum === false ? null : await startEthereum({ caps: o.caps ?? 'wide' });
   const uiEth = eth ? await startEthProxy(eth.url) : null;
   const makerEth = eth ? await startEthProxy(eth.url) : null;
   const prices = await startPriceServer();
@@ -90,8 +102,18 @@ export async function startWorld(o: WorldOpts = {}): Promise<World> {
   const uiPort = await freePort();
   const uiOrigin = `http://127.0.0.1:${uiPort}`;
 
+  // The real watcher service, when the file wants one: its own process, its own two Monero endpoints
+  // (node A, and node B behind a proxy of its own, so that what it sees can differ from what the page sees).
+  const watcherNodeB = o.watcher ? await startNodeProxy(NODE_B) : null;
+  const watcher = o.watcher ? new WatcherService(sol, eth, [NODE_A, watcherNodeB!.url]) : null;
+  if (watcher) {
+    await watcher.prepare();
+    await watcher.start();
+  }
+
   const makers: Maker[] = [];
-  const specs = o.makers ?? [{}];
+  const specs: MakerSpec[] = [];
+  for (const m of o.makers ?? [{}]) specs.push(typeof m === 'function' ? await m({ watcher, sol, priceUrl: prices.url }) : m);
   for (const [i, spec] of specs.entries()) {
     const n = i + 1;
     let walletRpcUrl = WALLET_RPC_MAKER;
@@ -110,7 +132,7 @@ export async function startWorld(o: WorldOpts = {}): Promise<World> {
     await m.register();
   }
   // A world is ready when every maker has a live offer on-chain (its inventory is synced and its first refresh has landed).
-  for (const m of makers)
+  for (const m of o.waitOffers === false ? [] : makers)
     await waitFor(`maker ${m.o.n}'s first live offer`, async () => {
       const now = await sol.now();
       for (const asset of [0, 1]) for (const direction of [0, 1]) {
@@ -124,12 +146,15 @@ export async function startWorld(o: WorldOpts = {}): Promise<World> {
   const ui = await serveWeb(uiPort, {
     solanaRpc: sol.url, ...(eth ? { ethereumRpc: uiEth!.url, ethereumChainId: 31337, contract: eth.contract } : {}), moneroNodes: [NODE_A, uiNodeB.url], moneroNetwork: 'regtest',
     programId: sol.client.programId, relayUrl: relay.url, mode: o.uiMode ?? 'self-hosted', pollMs: 700, sweepMaxFee: REGTEST_MAX_FEE.toString(), walletKeySite: 'xmrswap.example',
+    // The user's own watcher is reached through the UI server (`/watch/`), so its address is the page's.
+    ...(watcher ? { watcherUrl: uiOrigin } : {}),
   });
+  if (watcher) ui.watcherUpstream = watcher.url;
 
   const secrets = new Map<string, string>();
   const takerSeed = fill(44);
   const w: World = {
-    sol, eth, makers, maker: makers[0]!, prices, tor, relay, ui, uiNodeB, makerNodeB, uiEth, makerEth, takerWallet, takerXmr, takerSeed, secrets,
+    sol, eth, makers, maker: makers[0]!, prices, tor, relay, ui, uiNodeB, makerNodeB, uiEth, makerEth, watcher, watcherNodeB, takerWallet, takerXmr, takerSeed, secrets,
     async advance(secs) {
       await sol.warp(secs);
       if (eth) await eth.advance(secs);
@@ -158,6 +183,8 @@ export async function startWorld(o: WorldOpts = {}): Promise<World> {
       await prices.close().catch(() => undefined);
       await uiNodeB.close().catch(() => undefined);
       await makerNodeB.close().catch(() => undefined);
+      await watcher?.stop().catch(() => undefined);
+      await watcherNodeB?.close().catch(() => undefined);
       await uiEth?.close().catch(() => undefined);
       await makerEth?.close().catch(() => undefined);
       await sol.stop().catch(() => undefined);

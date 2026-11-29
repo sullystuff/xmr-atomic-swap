@@ -1,6 +1,6 @@
 // What the scenario files share: one world per file, the taker's steps in the browser, and the
 // taker's steps through the SDK for scenarios that need second-exact control.
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, readFileSync } from 'node:fs';
 import { expect } from 'vitest';
 import { COUNTER, type Market, SWAP_STATE } from '@xmrswap/protocol';
 import { type SwapView, deadlinesOf } from '@xmrswap/sdk';
@@ -111,11 +111,12 @@ export async function openOffer(tab: TakerTab, w: World, market: Market, directi
 }
 
 /** From the offers page to a locked buy-XMR swap: every gate on the way. */
-export async function uiLockBuy(tab: TakerTab, w: World, o: { market: Market; xmr: string; destination?: string; makerPda?: string; beforeConfirm?: (page: Page) => Promise<void> }): Promise<{ ref: string; recoveryFile: string }> {
+export async function uiLockBuy(tab: TakerTab, w: World, o: { market: Market; xmr: string; destination?: string; makerPda?: string; /** After the amount and address are filled, before the backup gate and the lock button (for choices on the review page). */ beforeLock?: (page: Page) => Promise<void>; beforeConfirm?: (page: Page) => Promise<void> }): Promise<{ ref: string; recoveryFile: string }> {
   const { page } = tab;
   await openOffer(tab, w, o.market, 'buy', o.makerPda);
   await page.getByLabel('XMR to buy').fill(o.xmr);
   await page.getByLabel('Your XMR address').fill(o.destination ?? w.takerXmr);
+  if (o.beforeLock) await o.beforeLock(page);
   const lock = page.getByTestId('lock-button');
   const recoveryFile = await ensureBackup(page);
   await expect.poll(() => lock.isDisabled(), { timeout: 30_000 }).toBe(false);
@@ -181,13 +182,25 @@ export function scenario(w: () => World, body: () => Promise<void>): () => Promi
 }
 
 /** From the offers page to a posted take deposit (sell XMR). */
-export async function uiTakeSell(tab: TakerTab, w: World, o: { market: Market; xmr: string; refundAddress?: string }): Promise<{ ref: string; recoveryFile: string }> {
+export async function uiTakeSell(tab: TakerTab, w: World, o: { market: Market; xmr: string; refundAddress?: string; /** After the fields are filled, before the backup gate (the payout field, for example). */ beforeLock?: (page: Page) => Promise<void> }): Promise<{ ref: string; recoveryFile: string }> {
   const { page } = tab;
   await openOffer(tab, w, o.market, 'sell');
   await page.getByLabel('XMR to sell').fill(o.xmr);
   await page.getByLabel('Your XMR refund address').fill(o.refundAddress ?? w.takerXmr);
-  const recoveryFile = await ensureBackup(page);
+  if (o.beforeLock) await o.beforeLock(page);
+  let recoveryFile = await ensureBackup(page);
   const lock = page.getByTestId('lock-button');
+  // A payout address named for this swap is written into the recovery file: a file saved before that is out of date,
+  // and the take stays disabled until the updated one is downloaded and confirmed.
+  const updated = page.getByRole('button', { name: 'Download updated recovery file' });
+  for (let i = 0; i < 15 && (await updated.count()) === 0 && (await lock.isDisabled()); i++) await page.waitForTimeout(200);
+  if (await updated.count()) {
+    expect(await lock.isDisabled()).toBe(true);
+    const [download] = await Promise.all([page.waitForEvent('download'), updated.click()]);
+    recoveryFile = readFileSync(await download.path(), 'utf8');
+    await page.getByRole('checkbox', { name: /I saved the recovery file/ }).click();
+    await page.locator('[data-testid="backup"][data-state="saved"]').waitFor();
+  }
   await expect.poll(() => lock.isDisabled(), { timeout: 30_000 }).toBe(false);
   await lock.click();
   const confirm = page.getByTestId('confirm-lock');
@@ -232,4 +245,33 @@ export async function payAddressOnPage(page: Page, label: string, timeoutMs = 24
   const secs = Math.round((Date.now() - t0) / 1000);
   if (secs > 60 && process.env['E2E_KNOWN_FAILURES_REPORT']) appendFileSync(`${process.env['E2E_KNOWN_FAILURES_REPORT']}.observations`, `O3 ${label}: the pay address appeared ${secs} s after the maker's funding was mined\n`);
   return address;
+}
+
+/** Open a page of a maker's console (served by the daemon itself) in a tab, signing in with the API token on first use. */
+export async function consolePage(tab: TakerTab, m: Maker, route: string): Promise<Page> {
+  const { page } = tab;
+  await page.goto(`${m.apiUrl}/#/${route}`);
+  const token = page.getByLabel('Access token');
+  const nav = page.getByRole('navigation').first();
+  await token.or(nav).first().waitFor();
+  if (await token.count()) {
+    await token.fill(m.token);
+    await token.press('Enter');
+  }
+  await nav.waitFor();
+  return page;
+}
+
+/** The protocol's caps of a market's asset as the chain has them now. */
+export async function capsOf(w: World, market: Market): Promise<{ on: boolean; maxSwap: bigint; maxOpen: bigint; openValue: bigint }> {
+  if (market === 'sol' || market === 'usdc_sol') return w.sol.client.getCaps(market === 'sol' ? 0 : 1);
+  return w.eth!.client.capsOf(market === 'eth' ? '0x0000000000000000000000000000000000000000' : w.eth!.usdc, 'latest');
+}
+
+/** A new browser profile that has nothing but the recovery file: load it on the Activity page. */
+export async function resumeFromFile(tab: TakerTab, w: World, recoveryFile: string): Promise<void> {
+  const { page } = tab;
+  await page.goto(`${w.ui.url}/#/activity`);
+  await page.getByRole('button', { name: 'I already have one' }).click();
+  await page.locator('input[type=file]').setInputFiles({ name: 'xmrswap-recovery.json', mimeType: 'application/json', buffer: Buffer.from(recoveryFile) });
 }
