@@ -4,10 +4,9 @@
  * runway and the daily-cost figure the console reads are built from these.
  *
  * Solana: a transaction pays 5,000 lamports plus the priority fee on its compute-unit LIMIT,
- * which the SDK sets to the simulated use × 1.2. Ethereum: gas × the gas price; every figure is
- * an upper bound (the dearest measured variant).
+ * which the SDK sets to the simulated use × 1.2. Ethereum: gas × the gas price, from the SDK's measured figures.
  */
-import { ETH_SESSION_GAS, ETH_SESSION_GAS_PER_CALL, ETH_WATCHER_GAS, SOLANA_OPEN_CU_LIMIT, SOLANA_OPEN_CU_LIMIT_USDC_APPROVAL } from '@xmrswap/sdk';
+import { ETH_MAKER_GAS, ETH_SESSION_GAS, SOLANA_OPEN_CU_LIMIT, SOLANA_OPEN_CU_LIMIT_USDC_APPROVAL } from '@xmrswap/sdk';
 import type { RawConfig } from '../config/schema.js';
 
 type Pair = { sol: number; usdc: number };
@@ -41,18 +40,8 @@ export function solanaCallFee(raw: RawConfig, call: string, usdc: boolean): bigi
 
 /** The operator's calls of an ordinary swap: sell-XMR (A) and buy-XMR (B), happy path; `window` adds the approval. */
 const SOL_CALLS = { A: ['post_notice', 'claim', 'close_swap'], A_window: ['approve', 'post_notice', 'claim', 'close_swap'], B: ['fund', 'set_ready', 'close_swap'] } as const;
-/** Ethereum gas: measured where the SDK measured it, else the dearest measured call plus 25%. */
-export const ETH_MAKER_GAS = {
-  approve: ETH_SESSION_GAS_PER_CALL,
-  postNotice: ETH_SESSION_GAS.postNotice,
-  claim: ETH_SESSION_GAS.claim,
-  fund: 198_400n,
-  setReady: ETH_SESSION_GAS.setReady,
-  refund: ETH_SESSION_GAS.refund,
-  freeze: ETH_WATCHER_GAS.freeze,
-  pushOwed: ETH_WATCHER_GAS.pushOwed,
-} as const;
-const ETH_SWAP_GAS = { A: ETH_MAKER_GAS.approve + ETH_MAKER_GAS.postNotice + ETH_MAKER_GAS.claim, B: ETH_MAKER_GAS.fund + ETH_MAKER_GAS.setReady } as const;
+/** Ethereum gas of an ordinary swap's operator calls: the SDK's measured figures (`ETH_MAKER_GAS`; `postNotice` is measured with the session-key calls). */
+const ETH_SWAP_GAS = { A: ETH_MAKER_GAS.approve + ETH_SESSION_GAS.postNotice + ETH_MAKER_GAS.claim, B: ETH_MAKER_GAS.fund + ETH_MAKER_GAS.setReady } as const;
 
 export interface SwapCosts {
   solana: Record<'sol' | 'usdc_sol', { sell_xmr: { compute_units: number; lamports: string }; sell_xmr_window: { compute_units: number; lamports: string }; buy_xmr: { compute_units: number; lamports: string } }>;

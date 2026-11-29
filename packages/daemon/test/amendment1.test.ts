@@ -656,9 +656,9 @@ describe('fee figures after Amendment 1', () => {
     expect(c.solana.usdc_sol.buy_xmr.compute_units).toBe(70_000);
     expect(SOLANA_CU['fund']).toEqual({ sol: 27_000, usdc: 31_000 });
     expect(solanaCallFee(r.config!.raw, 'fund', true)).toBe(5_000n + BigInt(Math.ceil(31_000 * 1.2 * 0.001)));
-    expect(c.ethereum).toMatchObject({ buy_xmr_gas: String(198_400 + 65_600), freeze_gas: '78600', push_owed_gas: '74300', max_fee_gwei: null, sell_xmr_wei: null });
+    expect(c.ethereum).toMatchObject({ sell_xmr_gas: String(93_500 + 218_400 + 187_900), buy_xmr_gas: String(222_900 + 65_600), freeze_gas: '78600', push_owed_gas: '74300', max_fee_gwei: null, sell_xmr_wei: null });
     const capped = swapCosts(loadConfig(`${BASE_TOML.replace('__OWNER__', seedSigner(new Uint8Array(32).fill(2)).publicKey)}\n[ethereum]\nmax_fee_gwei = 20\n`).config!.raw);
-    expect(capped.ethereum.buy_xmr_wei).toBe(String(264_000n * 20_000_000_000n));
+    expect(capped.ethereum.buy_xmr_wei).toBe(String(288_500n * 20_000_000_000n));
   });
 
   it('a swap\'s Solana fees are recorded with the priority fee on the call\'s compute units, and the runway counts swaps as well as offer updates', async () => {

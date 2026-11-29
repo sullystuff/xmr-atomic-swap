@@ -4,8 +4,8 @@ import { writeFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { init } from '@xmrswap/core-wasm';
 import { ETH_NATIVE, SWAP_STATE } from '@xmrswap/protocol';
-import { ETH_GAS_CAP, ETH_GAS_CAP_DEFAULT, SOLANA_MAX_PRIORITY_FEE as SDK_MAX_PRIORITY_FEE, ata, seedSigner } from '@xmrswap/sdk';
-import { OPERATOR_GAS_CAP, gasCapFor } from '../src/chains/ethereum.js';
+import { ETH_GAS_CAP, ETH_GAS_CAP_DEFAULT, ethMakerGasLimit, SOLANA_MAX_PRIORITY_FEE as SDK_MAX_PRIORITY_FEE, ata, seedSigner } from '@xmrswap/sdk';
+import { gasCapFor } from '../src/chains/ethereum.js';
 import { SOLANA_MAX_PRIORITY_FEE, loadConfig } from '../src/config/load.js';
 import { Daemon } from '../src/daemon.js';
 import { parkedOf, swapSummary } from '../src/swaps/views.js';
@@ -135,19 +135,20 @@ describe('signing bounds (SDK X3, X4)', () => {
     d.store.close();
   });
 
-  it('every Ethereum call the operator sends has a gas cap that fits it; the SDK caps are never lowered', async () => {
+  it('every Ethereum maker call is capped at the measured gas of the SDK plus 25%; other calls keep the cap of the SDK', async () => {
     const contract = `0x${'c0'.repeat(20)}` as const;
     const { XmrSwapContract } = await import('@xmrswap/sdk');
     const c = new XmrSwapContract(contract);
     const id = new Uint8Array(32).fill(1);
-    expect(gasCapFor(c.setReady(id), contract)).toBe(150_000n);
-    expect(gasCapFor(c.freeze(id), contract)).toBe(150_000n);
-    expect(gasCapFor(c.pushOwed(ETH_NATIVE as `0x${string}`, contract), contract)).toBe(150_000n);
-    expect(gasCapFor(c.bumpEpochs(true, true), contract)).toBe(150_000n);
-    // `approve` is the maker's dearest unmeasured call: its own bound, above the 150,000 default.
-    expect(OPERATOR_GAS_CAP['approve']).toBe(300_000n);
-    expect(ETH_GAS_CAP['fund']).toBe(300_000n);
-    for (const [name, cap] of Object.entries(OPERATOR_GAS_CAP)) expect(cap >= (ETH_GAS_CAP[name] ?? ETH_GAS_CAP_DEFAULT), name).toBe(true);
+    // The SDK's measured figure plus 25% for every maker call it measured; nothing is set by hand in the daemon.
+    expect(gasCapFor(c.setReady(id), contract)).toBe(ethMakerGasLimit('setReady'));
+    expect(gasCapFor(c.freeze(id), contract)).toBe(98_250n);
+    expect(gasCapFor(c.pushOwed(ETH_NATIVE as `0x${string}`, contract), contract)).toBe(ethMakerGasLimit('pushOwed'));
+    expect(gasCapFor(c.bumpEpochs(true, true), contract)).toBe(48_250n);
+    expect(ethMakerGasLimit('approve')).toBe(116_875n);
+    expect(ethMakerGasLimit('fund')).toBe(278_625n);
+    // A call the SDK did not list as a maker call keeps the SDK's own cap.
+    expect(ETH_GAS_CAP['postNotice']).toBe(330_000n);
     // A call to another contract (the USDC allowance) keeps the SDK's default.
     expect(gasCapFor({ to: `0x${'aa'.repeat(20)}`, data: '0x095ea7b3', value: 0n }, contract)).toBe(ETH_GAS_CAP_DEFAULT);
   });

@@ -43,6 +43,8 @@ beforeAll(async () => {
 async function boot(): Promise<{ w: World; d: Daemon; eth: FakeEthereum; swaps: Map<string, { latest: EthSwapStruct; final: EthSwapStruct | null }> }> {
   const w = await makeWorld(ETH_TOML);
   const eth = new FakeEthereum(CONTRACT);
+    // The fake endpoint estimates one figure for every call; the operator's caps are per call (measured gas + 25%), so the estimate is set below the smallest of them.
+    eth.gasEstimate = 30_000n;
   const swaps = new Map<string, { latest: EthSwapStruct; final: EthSwapStruct | null }>();
   const none = { state: 0 } as EthSwapStruct;
   eth.views['getMaker'] = () => ({ operator: w.keystore.ethereum.address, payout: '0x00000000000000000000000000000000000000bb', quoteEpoch: 3, approvalEpoch: 2, paused: false, registeredAt: 5n, solanaOwner: zero32, solanaOwnerNext: zero32, solanaOwnerNextAt: 0n, openPending: 0, responseSecsSum: 0n, counters: new Array(40).fill(0) });
@@ -116,6 +118,8 @@ describe('key pool generation stays off the hot path', () => {
   it('a large pool is generated in the background, one proof per turn: swap passes and timers stay prompt, and a restart resumes it', async () => {
     const w = await makeWorld(ETH_TOML.replace('eth_pool_size = 4', 'eth_pool_size = 32'));
     const eth = new FakeEthereum(CONTRACT);
+    // The fake endpoint estimates one figure for every call; the operator's caps are per call (measured gas + 25%), so the estimate is set below the smallest of them.
+    eth.gasEstimate = 30_000n;
     eth.views['getMaker'] = () => ({ operator: w.keystore.ethereum.address, payout: '0x00000000000000000000000000000000000000bb', quoteEpoch: 3, approvalEpoch: 2, paused: false, registeredAt: 5n, solanaOwner: zero32, solanaOwnerNext: zero32, solanaOwnerNextAt: 0n, openPending: 0, responseSecsSum: 0n, counters: new Array(40).fill(0) });
     eth.views['usdc'] = () => USDC;
     // The contract as the anvil harness deploys it: caps switched off.
