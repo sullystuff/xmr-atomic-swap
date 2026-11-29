@@ -1,6 +1,6 @@
 /** Dashboard, Swaps, Approvals, Deposits and Inbox. */
 import { useEffect, useId, useMemo, useState } from 'react';
-import type { FreezesResponse } from '../api/extensions.js';
+import type { FreezesResponse, ParkedEntry } from '../api/extensions.js';
 import { MARKETS, SWAP_STATE_NAMES, type ChainName, type Market, type SwapStateName } from '@xmrswap/protocol';
 import type { AdvanceApprovalRecord, Alert, DepositView, InboxItem, SwapDeadlines, SwapSummary, SwapsQuery } from '@xmrswap/protocol/daemon-api';
 import { ApiFailure, describeError } from '../api/client.js';
@@ -357,6 +357,11 @@ export function SwapsPage() {
                             {s.mode !== undefined ? ` · ${MODE_NAME[s.mode] ?? `mode ${s.mode}`}` : ''}
                           </div>
                           {s.extras.watcher ? <div className="muted">names a watcher</div> : null}
+                          {s.parked && s.parked.length > 0 ? (
+                            <div data-testid="list-parked">
+                              <Badge tone="warn">Payout parked</Badge>
+                            </div>
+                          ) : null}
                         </td>
                         <td className="num">{fmtUnits(s.xmr, 12, 4)}</td>
                         <td className="num">
@@ -646,7 +651,7 @@ export function SwapDetailPage({ swapRef }: { swapRef: string }) {
                 </div>
               </div>
 
-              <ParkedPayout swapRef={s.ref} chain={s.chain} />
+              <ParkedPayout swapRef={s.ref} chain={s.chain} market={s.market} parked={s.parked} onChanged={swap.reload} />
 
               <Card title="Messages" note="Encrypted messages from this taker about this swap.">
                 {s.messages.length === 0 ? <Empty title="No messages about this swap" /> : <MessageThread items={s.messages} swap={s} onChanged={reload} />}
@@ -664,74 +669,134 @@ export function SwapDetailPage({ swapRef }: { swapRef: string }) {
  * rejects ETH) is parked for its owner. Withdrawing it is an owner-key transaction: the daemon
  * builds it, the owner signs it, the daemon relays it.
  */
-function ParkedPayout({ swapRef, chain }: { swapRef: string; chain: ChainName }) {
+const PARKED_FOR: Record<ParkedEntry['for'], string> = { maker: 'You (the maker)', taker: 'The taker', payout: 'The taker’s payout address', treasury: 'The protocol treasury' };
+
+function ParkedPayout({ swapRef, chain, market, parked, onChanged }: { swapRef: string; chain: ChainName; market: Market; parked: ParkedEntry[] | undefined; onChanged: () => void }) {
   const client = useClient();
   const [open, setOpen] = useState(false);
+  const [signer, setSigner] = useState<{ account?: string | undefined; role?: string | undefined } | null>(null);
   const [delivering, setDelivering] = useState(false);
   const [result, setResult] = useState<{ tone: 'ok' | 'bad' | 'info'; title: string; body: React.ReactNode } | null>(null);
+  // A daemon that does not report `parked` cannot say what is there: both actions are then offered and answer in place.
+  const legacy = parked === undefined;
+  const entries = parked ?? [];
+  const canWithdraw = legacy || entries.some((e) => e.action === 'withdraw');
+  const canDeliver = legacy || entries.some((e) => e.action === 'deliver');
+  // Shown only when something is parked (or while the outcome of an action is still on screen).
+  if (!legacy && entries.length === 0 && result === null && !open) return null;
   return (
     <Card title="Parked payout" note="When a payout cannot be delivered at settlement it is parked in the contract instead of failing the swap.">
-      <div className="row">
-        <Button
-          disabled={open}
-          onClick={() => {
-            setResult(null);
-            setOpen(true);
-          }}
-        >
-          Withdraw parked payout
-        </Button>
-        <span className="muted">Asks the daemon for the withdrawal transaction, which you sign with the owner’s wallet. The daemon never holds that key.</span>
-      </div>
-      <div className="row" style={{ marginTop: 8 }}>
-        <ConfirmButton
-          label="Deliver parked payout"
-          busy={delivering}
-          disabled={open}
-          onConfirm={() => {
-            setResult(null);
-            setDelivering(true);
-            client.deliverOwed(swapRef).then(
-              (r) => {
-                setDelivering(false);
-                setResult({ tone: 'ok', title: 'Delivered.', body: `The daemon sent ${r.txs.length === 1 ? 'one transaction' : `${r.txs.length} transactions`} with its operator key: ${r.txs.map((t) => `${t.id.slice(0, 10)}… (${t.status})`).join(', ')}. The payout went to the address it was parked for.` });
-              },
-              (e: unknown) => {
-                setDelivering(false);
-                const code = e instanceof ApiFailure ? e.code : '';
-                if (code === 'nothing_owed') setResult({ tone: 'info', title: 'Nothing is parked for this swap.', body: 'Every payout of this swap was delivered, or it has already been withdrawn.' });
-                else if (code === 'delivery_refused') setResult({ tone: 'bad', title: 'Not delivered: this one needs the owner key.', body: `${describeError(e)} Use “Withdraw parked payout” above and sign with the owner’s wallet.` });
-                else if (code === 'dry_run') setResult({ tone: 'bad', title: 'Not delivered: dry run.', body: describeError(e) });
-                else setResult({ tone: 'bad', title: 'Not delivered.', body: describeError(e) });
-              },
-            );
-          }}
-        >
-          Have the daemon push the parked payout to the address it is parked for, with its operator key. It cannot be sent anywhere else. On Solana this works for a taker’s claim proceeds parked for its payout address; a payout parked for you there needs the owner key instead.
-        </ConfirmButton>
-        <span className="muted">No signature of yours is needed: the contract pins the destination.</span>
-      </div>
+      {entries.length > 0 ? (
+        <div className="table-wrap" style={{ marginBottom: 10 }}>
+          <table className="tbl" aria-label="Parked payouts">
+            <thead>
+              <tr>
+                <th scope="col">Parked for</th>
+                <th scope="col" className="num">
+                  Amount
+                </th>
+                <th scope="col">Address</th>
+                <th scope="col">How it moves</th>
+              </tr>
+            </thead>
+            <tbody>
+              {entries.map((e, i) => (
+                <tr key={`${e.for}-${i}`} data-action={e.action}>
+                  <th scope="row">{PARKED_FOR[e.for]}</th>
+                  <td className="num">{fmtMarketAmount(market, e.amount)}</td>
+                  <td>{e.account ? <code style={{ overflowWrap: 'anywhere' }}>{e.account}</code> : <span className="muted">{e.for === 'maker' ? 'your payout address' : 'the treasury'}</span>}</td>
+                  <td>
+                    {e.action === 'withdraw'
+                      ? 'You withdraw it: the owner key signs.'
+                      : e.action === 'deliver'
+                        ? 'The daemon delivers it to that address with its operator key.'
+                        : 'Only its owner can pull it; there is nothing for you to do.'}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {chain === 'ethereum' ? <p className="muted">On Ethereum the amount is the address’s total parked balance for this token, which can include other swaps.</p> : null}
+        </div>
+      ) : null}
+      {canWithdraw ? (
+        <div className="row">
+          <Button
+            disabled={open}
+            onClick={() => {
+              setResult(null);
+              setSigner(null);
+              setOpen(true);
+            }}
+          >
+            Withdraw parked payout
+          </Button>
+          <span className="muted">Asks the daemon for the withdrawal transaction, which you sign with the owner’s wallet. The daemon never holds that key.</span>
+        </div>
+      ) : null}
+      {canDeliver ? (
+        <div className="row" style={{ marginTop: 8 }}>
+          <ConfirmButton
+            label="Deliver parked payout"
+            busy={delivering}
+            disabled={open}
+            onConfirm={() => {
+              setResult(null);
+              setDelivering(true);
+              client.deliverOwed(swapRef).then(
+                (r) => {
+                  setDelivering(false);
+                  onChanged();
+                  setResult({ tone: 'ok', title: 'Delivered.', body: `The daemon sent ${r.txs.length === 1 ? 'one transaction' : `${r.txs.length} transactions`} with its operator key: ${r.txs.map((t) => `${t.id.slice(0, 10)}… (${t.status})`).join(', ')}. The payout went to the address it was parked for.` });
+                },
+                (e: unknown) => {
+                  setDelivering(false);
+                  const code = e instanceof ApiFailure ? e.code : '';
+                  if (code === 'nothing_owed') setResult({ tone: 'info', title: 'Nothing is parked for this swap.', body: 'Every payout of this swap was delivered, or it has already been withdrawn.' });
+                  else if (code === 'delivery_refused') setResult({ tone: 'bad', title: 'Not delivered: this one needs the owner key.', body: `${describeError(e)} Use “Withdraw parked payout” and sign with the owner’s wallet.` });
+                  else if (code === 'dry_run') setResult({ tone: 'bad', title: 'Not delivered: dry run.', body: describeError(e) });
+                  else setResult({ tone: 'bad', title: 'Not delivered.', body: describeError(e) });
+                },
+              );
+            }}
+          >
+            Have the daemon push the parked payout to the address it is parked for, with its operator key. It cannot be sent anywhere else.
+          </ConfirmButton>
+          <span className="muted">No signature of yours is needed: the contract pins the destination.</span>
+        </div>
+      ) : null}
       {open ? (
-        <OwnerTransaction
-          chain={chain}
-          build={async () => {
-            try {
-              return await client.withdrawOwedTx(swapRef);
-            } catch (e) {
-              // Nothing to withdraw is an answer, not a failure: say so in place and close the panel.
-              if (e instanceof ApiFailure && e.code === 'nothing_owed') {
-                setOpen(false);
-                setResult({ tone: 'info', title: 'Nothing is parked for this swap.', body: 'Every payout of this swap was delivered, or it has already been withdrawn.' });
+        <>
+          {signer?.account ? (
+            <p style={{ marginTop: 8 }} data-testid="parked-signer">
+              This transaction must be signed by <code style={{ overflowWrap: 'anywhere' }}>{signer.account}</code>
+              {signer.role ? ` (the ${signer.role} key)` : ''}.
+            </p>
+          ) : null}
+          <OwnerTransaction
+            chain={chain}
+            build={async () => {
+              try {
+                const built = await client.withdrawOwedTx(swapRef);
+                setSigner({ account: built.account, role: built.role });
+                return built;
+              } catch (e) {
+                // Nothing to withdraw is an answer, not a failure: say so in place and close the panel.
+                if (e instanceof ApiFailure && e.code === 'nothing_owed') {
+                  setOpen(false);
+                  setResult({ tone: 'info', title: 'Nothing is parked for this swap.', body: 'Every payout of this swap was delivered, or it has already been withdrawn.' });
+                }
+                throw e;
               }
-              throw e;
-            }
-          }}
-          onCancel={() => setOpen(false)}
-          onDone={(tx) => {
-            setOpen(false);
-            setResult(tx.status === 'failed' ? { tone: 'bad', title: 'The withdrawal failed.', body: tx.error ?? 'The chain refused the transaction.' } : { tone: 'ok', title: 'Withdrawn.', body: <TxNotice tx={tx} /> });
-          }}
-        />
+            }}
+            onCancel={() => setOpen(false)}
+            onDone={(tx) => {
+              setOpen(false);
+              onChanged();
+              setResult(tx.status === 'failed' ? { tone: 'bad', title: 'The withdrawal failed.', body: tx.error ?? 'The chain refused the transaction.' } : { tone: 'ok', title: 'Withdrawn.', body: <TxNotice tx={tx} /> });
+            }}
+          />
+        </>
       ) : null}
       {result ? (
         <div style={{ marginTop: 8 }} data-testid="parked-result">

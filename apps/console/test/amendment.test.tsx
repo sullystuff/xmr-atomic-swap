@@ -168,7 +168,8 @@ describe('mock daemon: Amendment 1 fields', () => {
     expect(s.cap_reached).toEqual([]);
     expect(s.freezes).toBe(0);
     daemon.setCaps('sol', null);
-    expect((await client.call('status')).caps[1]).toEqual({ market: 'sol', caps: null });
+    // A29: an unreadable market is listed with the reason.
+    expect((await client.call('status')).caps[1]).toEqual({ market: 'sol', caps: null, reason: 'the read failed: account not found' });
   });
   it('caps an offer’s capacity by the headroom and by the largest swap, and names which', async () => {
     const { client, daemon } = setup();
@@ -295,7 +296,7 @@ describe('caps on the Dashboard and Offers pages', () => {
     });
     const table = await within(await screen.findByRole('region', { name: 'Protocol beta caps' })).findByRole('table');
     expect(text(row(table, 'USDC-SOL'))).toContain('Caps off The protocol’s beta caps are switched off: no limit is checked. 500 USDC is open.no limit500 USDCno limitno limit');
-    expect(text(row(table, 'SOLSolana'))).toContain('Not readable The caps could not be read from the chain.');
+    expect(text(row(table, 'SOLSolana'))).toContain('Not readable The caps could not be read from the chain (the read failed: account not found). Offers on this asset are not published until they can.');
     expect(text(row(table, 'ETHEthereum'))).toContain('Open Fixed for good');
     expect(text(row(table, 'ETHEthereum'))).toContain('The protocol’s configuration is frozen, so these caps stay as they are for good.');
   });
@@ -536,9 +537,11 @@ describe('payout address and the maker’s watcher on a swap where the taker sel
       m.daemon.setCaps('eth', null);
     });
     const alert = await within(screen.getByTestId('swap-watcher')).findByRole('alert');
+    // Keyed off the daemon's own `status.degraded`, with each reason it gives.
     expect(text(alert)).toBe(
-      'Funded, unwatched, and the daemon is degraded. Your funds are in escrow on this swap, no watcher has acknowledged it, and right now Solana is not connected. If the daemon cannot check the taker’s XMR lock and refund inside the refund window, a false notice can cost you the escrow. Restore the daemon’s connections now. (“Degraded” is this console’s own reading of the daemon’s status; the daemon does not report it as such.)',
+      'Funded, unwatched, and the daemon reports itself degraded. Your funds are in escrow on this swap and no watcher has acknowledged it. The daemon reports:solana is not connected: connection refused See Solana on Statusthe caps on ethereum could not be read (the read failed: account not found) See Ethereum on StatusIf the daemon cannot check the taker’s XMR lock and refund inside the refund window, a false notice can cost you the escrow. Restore it now.',
     );
+    expect(within(alert).getByRole('link', { name: 'See Solana on Status' }).getAttribute('href')).toBe('#/status');
   });
 
   it('does not warn when a watcher has acknowledged the swap, even while degraded', async () => {
@@ -685,20 +688,26 @@ describe('reconciled with the daemon: cap-stopped offers, swap cost, parked payo
     await m.user.click(within(within(card).getByRole('alertdialog')).getByRole('button', { name: 'Deliver parked payout' }));
     const result = await within(card).findByTestId('parked-result');
     expect(text(result)).toMatch(/^Delivered\. The daemon sent one transaction with its operator key: 0x[0-9a-f]{8}… \(confirmed\)\. The payout went to the address it was parked for\.$/);
-    // Asked again: nothing is parked any more, said in place.
-    await m.user.click(within(card).getByRole('button', { name: 'Deliver parked payout' }));
-    await m.user.click(within(within(card).getByRole('alertdialog')).getByRole('button', { name: 'Deliver parked payout' }));
-    await waitFor(() => expect(text(within(card).getByTestId('parked-result'))).toBe('Nothing is parked for this swap. Every payout of this swap was delivered, or it has already been withdrawn.'));
+    // Nothing is parked any more: the action goes with it, and the daemon answers the same if asked again.
+    await waitFor(() => expect(within(screen.getByRole('region', { name: 'Parked payout' })).queryByRole('button', { name: 'Deliver parked payout' })).toBeNull());
+    const again = await m.client.deliverOwed(REF.done3).then(
+      () => null,
+      (e: unknown) => e as { status: number; code: string },
+    );
+    expect([again?.status, again?.code]).toEqual([409, 'nothing_owed']);
   });
 
-  it('says when a parked payout needs the owner key instead, and when the daemon is in dry run', async () => {
+  it('refuses to deliver a payout that needs the owner key, and offers only the withdrawal for it', async () => {
     const m = mount(`#/swaps/${REF.done1}`, { prepare: (d) => d.parkPayout(REF.done1, 'MakerPayoutExample', { ownerOnly: true }) });
     const card = await screen.findByRole('region', { name: 'Parked payout' });
-    await m.user.click(within(card).getByRole('button', { name: 'Deliver parked payout' }));
-    await m.user.click(within(within(card).getByRole('alertdialog')).getByRole('button', { name: 'Deliver parked payout' }));
-    const result = await within(card).findByTestId('parked-result');
-    expect(text(result)).toBe('Not delivered: this one needs the owner key. This payout is parked for the maker on Solana: only the owner key can withdraw it. Use “Withdraw parked payout” above and sign with the owner’s wallet.');
-    // Still parked: the owner path remains.
+    expect(within(card).getByRole('button', { name: 'Withdraw parked payout' })).toBeTruthy();
+    expect(within(card).queryByRole('button', { name: 'Deliver parked payout' })).toBeNull();
+    // The daemon itself refuses the other route.
+    const refusedDelivery = await m.client.deliverOwed(REF.done1).then(
+      () => null,
+      (e: unknown) => e as { status: number; code: string },
+    );
+    expect([refusedDelivery?.status, refusedDelivery?.code]).toEqual([409, 'delivery_refused']);
     expect((await m.client.withdrawOwedTx(REF.done1)).unsigned.chain).toBe('solana');
     const refused = await m.client.deliverOwed('no-such-swap').then(
       () => null,
@@ -735,5 +744,172 @@ describe('reconciled with the daemon: cap-stopped offers, swap cost, parked payo
     const note = text(within(screen.getByRole('region', { name: 'USDC-SOL Buy XMR settings' })).getByTestId('freeze-note'));
     expect(note).toContain('a lock that is provably bad is refunded at once rather than frozen (freezing first would give up the hold on the deposit), and a lock that is real but still unconfirmed at the cutoff is frozen by the daemon. There is no freeze button; you never have to press one.');
     expect(screen.queryByRole('button', { name: /freeze/i })).toBeNull();
+  });
+});
+
+describe('the daemon’s A27 to A29: degraded, parked payouts, unreadable caps, the priority-fee bound', () => {
+  const rowOf = (table: HTMLElement, head: string): HTMLElement => within(table).getAllByRole('row').find((r) => text(r).startsWith(head)) as HTMLElement;
+
+  it('reports degraded with a code and a message per reason, naming the chain or the swap', async () => {
+    const daemon = new MockDaemon({ now: () => T0 });
+    const client = new DaemonClient({ token: MOCK_TOKEN, fetch: mockFetch(daemon) });
+    expect((await client.call('status')).degraded).toEqual({ state: false, reasons: [] });
+    daemon.disconnected = { ethereum: 'ETHEREUM_RPC_URL is not set' };
+    const unwatched: SwapDetail = { ...frozenSwap(T0), direction: 'B', ref: fakeSol('swap-b-unwatched'), state: 'ACTIVE', extras: { payout: null, watcher: fakeSol('my-watcher'), freeze_window_secs: 86_400, watching_until: null } };
+    daemon.putSwap(unwatched);
+    daemon.extraDegraded = [{ code: 'wallet_rpc_down', message: 'the inventory wallet does not answer' }];
+    expect((await client.call('status')).degraded).toEqual({
+      state: true,
+      reasons: [
+        { code: 'chain_unreachable', message: 'ethereum is not connected: ETHEREUM_RPC_URL is not set', chain: 'ethereum' },
+        { code: 'watcher_not_watching', message: 'a funded buy-XMR swap names your watcher and has no acknowledgement', swap_ref: unwatched.ref },
+        { code: 'wallet_rpc_down', message: 'the inventory wallet does not answer' },
+      ],
+    });
+  });
+
+  it('shows each reason on Status and in the top bar, linked to the swap or the chain it names', async () => {
+    const unwatched: SwapDetail = { ...frozenSwap(T0), direction: 'B', ref: fakeSol('swap-b-unwatched'), state: 'ACTIVE', extras: { payout: null, watcher: fakeSol('my-watcher'), freeze_window_secs: 86_400, watching_until: null } };
+    const m = mount('#/status');
+    const health = await screen.findByTestId('health');
+    expect(health.getAttribute('data-degraded')).toBe('false');
+    expect(text(health)).toContain('The daemon reports nothing degraded.');
+    expect(screen.queryByTestId('degraded-badge')).toBeNull();
+    act(() => {
+      m.daemon.disconnected = { ethereum: 'connection refused' };
+      m.daemon.extraDegraded = [{ code: 'executor_slow', message: 'the last pass over the open swaps took 41 s' }];
+      m.daemon.putSwap(unwatched);
+    });
+    await waitFor(() => expect(screen.getByTestId('health').getAttribute('data-degraded')).toBe('true'));
+    expect(text(screen.getByTestId('health'))).toContain('The daemon reports itself degraded: 3 reasons. It keeps running, but something it depends on is not as it should be.');
+    const items = within(within(screen.getByTestId('health')).getByRole('list', { name: 'Why the daemon is degraded' })).getAllByRole('listitem');
+    expect(items.map((li) => [li.getAttribute('data-code'), text(li)])).toEqual([
+      ['chain_unreachable', 'ethereum is not connected: connection refused See Ethereum on Status'],
+      ['watcher_not_watching', 'a funded buy-XMR swap names your watcher and has no acknowledgement Open the swap'],
+      ['executor_slow', 'the last pass over the open swaps took 41 s'],
+    ]);
+    expect(within(items[1] as HTMLElement).getByRole('link', { name: 'Open the swap' }).getAttribute('href')).toBe(`#/swaps/${unwatched.ref}`);
+    // Not the console's own reading any more.
+    expect(text(screen.getByTestId('health'))).not.toContain('console’s own reading');
+    const badge = screen.getByTestId('degraded-badge');
+    expect(text(badge)).toBe('Degraded: 3');
+    expect(badge.getAttribute('href')).toBe('#/status');
+  });
+
+  it('keys the unwatched-swap warning off the daemon’s report, quoting what it says of this swap', async () => {
+    const unwatched: SwapDetail = { ...frozenSwap(T0), direction: 'B', ref: fakeSol('swap-b-unwatched'), state: 'NOTICED', extras: { payout: null, watcher: fakeSol('my-watcher'), freeze_window_secs: 86_400, watching_until: null } };
+    mount(`#/swaps/${unwatched.ref}`, {
+      prepare: (d) => {
+        d.putSwap(unwatched);
+        d.watcherState = { reachable: false, solana: null, ethereum: null, watching: 0 };
+      },
+    });
+    const alert = await within(await screen.findByTestId('swap-watcher')).findByRole('alert');
+    expect(text(alert)).toContain('The daemon says of this swap: a funded buy-XMR swap names your watcher and has no acknowledgement; the watcher is unreachable.');
+    expect(text(alert)).not.toContain('console’s own reading');
+  });
+
+  it('falls back to its own reading, and says so, for a daemon that does not report degraded', async () => {
+    const { degradedOf } = await import('../src/lib/amendment.js');
+    const old = { chains: [{ chain: 'solana' as const, connected: false }], monero: { nodes: [{ ok: true }], agree: true, wallet_rpc_ok: true }, needs_review: 0 } as unknown as Parameters<typeof degradedOf>[0];
+    expect(degradedOf(old)).toEqual({ state: true, own: true, reasons: [{ code: 'console', message: 'Solana is not connected' }] });
+    expect(degradedOf({ ...old, degraded: { state: false, reasons: [] } })).toEqual({ state: false, own: false, reasons: [] });
+  });
+
+  it('lists what is parked on every swap, and offers exactly the action each entry names', async () => {
+    const daemon = new MockDaemon({ now: () => T0 });
+    const client = new DaemonClient({ token: MOCK_TOKEN, fetch: mockFetch(daemon) });
+    expect((await client.call('swaps')).swaps.every((s) => Array.isArray(s.parked) && s.parked.length === 0)).toBe(true);
+    daemon.parkPayout(REF.done3, 'PayoutAddressExample');
+    daemon.parkPayout(REF.done1, 'MakerPayoutExample', { ownerOnly: true });
+    daemon.parkPayout(REF.done2, 'TakerAddressExample', { none: true });
+    const by = Object.fromEntries((await client.call('swaps', { body: { open: false } })).swaps.map((s) => [s.ref, s.parked]));
+    expect(by[REF.done3]).toEqual([{ for: 'taker', amount: '1051500000', account: 'PayoutAddressExample', action: 'deliver' }]);
+    expect(by[REF.done1]).toEqual([{ for: 'maker', amount: '1044200000', account: null, action: 'withdraw' }]);
+    expect(by[REF.done2]).toEqual([{ for: 'taker', amount: '56150000000', account: 'TakerAddressExample', action: 'none' }]);
+    // The withdrawal names who must sign, and in what role.
+    expect(await client.withdrawOwedTx(REF.done1)).toMatchObject({ account: daemon.handle({ method: 'GET', path: '/api/registration', authorization: `Bearer ${MOCK_TOKEN}` }).body ? expect.any(String) : '', role: 'owner' });
+    expect(await client.withdrawOwedTx(REF.done3)).toMatchObject({ account: 'PayoutAddressExample', role: 'payout' });
+  });
+
+  it('shows the parked panel only when something is parked', async () => {
+    mount(`#/swaps/${REF.done2}`);
+    await screen.findByRole('region', { name: 'Summary' });
+    await screen.findByRole('region', { name: 'Messages' });
+    expect(screen.queryByRole('region', { name: 'Parked payout' })).toBeNull();
+  });
+
+  it('offers only delivery for a payout parked for an address the daemon can push to, with whom and how much', async () => {
+    const m = mount(`#/swaps/${REF.done3}`, { prepare: (d) => d.parkPayout(REF.done3, 'PayoutAddressExample') });
+    const card = await screen.findByRole('region', { name: 'Parked payout' });
+    const row = within(within(card).getByRole('table', { name: 'Parked payouts' })).getAllByRole('row')[1] as HTMLElement;
+    expect(text(row)).toBe('The taker1,051.5 USDCPayoutAddressExampleThe daemon delivers it to that address with its operator key.');
+    expect(row.getAttribute('data-action')).toBe('deliver');
+    expect(text(card)).toContain('On Ethereum the amount is the address’s total parked balance for this token');
+    expect(within(card).queryByRole('button', { name: 'Withdraw parked payout' })).toBeNull();
+    await m.user.click(within(card).getByRole('button', { name: 'Deliver parked payout' }));
+    await m.user.click(within(within(card).getByRole('alertdialog')).getByRole('button', { name: 'Deliver parked payout' }));
+    expect(text(await within(screen.getByRole('region', { name: 'Parked payout' })).findByTestId('parked-result'))).toContain('Delivered. The daemon sent one transaction with its operator key');
+    // Delivered: nothing is listed and no action is left, only the outcome.
+    await waitFor(() => expect(within(screen.getByRole('region', { name: 'Parked payout' })).queryByRole('table', { name: 'Parked payouts' })).toBeNull());
+    expect(within(screen.getByRole('region', { name: 'Parked payout' })).queryByRole('button', { name: 'Deliver parked payout' })).toBeNull();
+  });
+
+  it('offers no action for a payout only its owner can pull, and flags parked payouts in the swap list', async () => {
+    mount(`#/swaps/${REF.done2}`, { prepare: (d) => d.parkPayout(REF.done2, 'TakerAddressExample', { none: true }) });
+    const card = await screen.findByRole('region', { name: 'Parked payout' });
+    expect(text(within(card).getByRole('table', { name: 'Parked payouts' }))).toContain('The taker56.15 SOLTakerAddressExampleOnly its owner can pull it; there is nothing for you to do.');
+    expect(within(card).queryAllByRole('button')).toEqual([]);
+  });
+  it('marks a swap with a parked payout in the list', async () => {
+    const m = mount('#/swaps', { prepare: (d) => d.parkPayout(REF.done2, 'TakerAddressExample', { none: true }) });
+    await m.user.selectOptions(await screen.findByLabelText('Show'), 'settled');
+    const table = within(screen.getByRole('main')).getByRole('table');
+    await waitFor(() => expect(within(table).getAllByTestId('list-parked')).toHaveLength(1));
+    expect(text((within(table).getByTestId('list-parked').closest('tr') as HTMLElement).querySelector('td'))).toContain(REF.done2.slice(0, 6));
+  });
+
+  it('shows a disconnected chain’s markets as unreadable with the reason, and their offers as not published', async () => {
+    mount('#/offers', { prepare: (d) => (d.disconnected = { ethereum: 'ETHEREUM_RPC_URL is not set' }) });
+    const caps = within(await screen.findByRole('region', { name: 'Protocol beta caps' })).getByRole('table', { name: 'Protocol beta caps' });
+    // Listed, not absent.
+    expect(within(caps).getAllByRole('row')).toHaveLength(5);
+    const eth = rowOf(caps, 'USDC-ETH');
+    expect(eth.getAttribute('data-caps')).toBe('unknown');
+    expect(text(eth)).toBe('USDC-ETHEthereumNot readable The caps could not be read from the chain (not connected: ETHEREUM_RPC_URL is not set). Offers on this asset are not published until they can.n/an/an/an/a');
+    expect(rowOf(caps, 'USDC-SOL').getAttribute('data-caps')).toBe('open');
+    const offers = screen.getByRole('table', { name: 'Offers' });
+    await waitFor(() => expect(text(rowOf(offers, 'USDC-ETHSell XMR'))).toContain('Not published: caps unreadablenot published: the caps of this market could not be read'));
+    expect(text(rowOf(offers, 'USDC-SOLSell XMR'))).toContain('Live');
+  });
+
+  it('has the priority-fee bound beside the priority fee, with the worst case, and shows the daemon’s refusal of a fee above it', async () => {
+    const m = mount('#/config');
+    const section = await screen.findByRole('region', { name: 'Offer updates and cost' });
+    const bound = within(section).getByLabelText('Most you ever pay as a priority fee') as HTMLInputElement;
+    expect(bound.placeholder).toBe('default 5,000,000 (5 lamports per compute unit)');
+    // 400,000 compute units at 5,000,000 micro-lamports is 2,000,000 lamports, plus the 5,000 base fee.
+    expect(text(within(section).getByTestId('fee-bound-worst'))).toBe('Worst case at this bound: one transaction costs up to 2,005,000 lamports (400,000 compute units at the bound, plus the 5,000-lamport base fee). The bound exists so that a mistyped fee cannot drain the fee wallet.');
+    // Only here, not a second time under Daemon and connections.
+    expect(screen.getAllByLabelText('Most you ever pay as a priority fee')).toHaveLength(1);
+
+    const fee = within(section).getByLabelText('Priority fee');
+    await m.user.clear(fee);
+    await m.user.type(fee, '6000000');
+    const words = '6000000 micro-lamports per compute unit is over the bound of 5000000 (the default; set solana.max_priority_fee_microlamports to raise it): every transaction would be refused before signing';
+    expect(text(fee.closest('.field'))).toContain(`Warning: ${words}`);
+    // The daemon's verdict: an error, in the same words, shown once.
+    await waitFor(() => expect(text(fee.closest('.field'))).toContain(`Error: ${words}`));
+    expect(text(fee.closest('.field')).match(/over the bound/g)).toHaveLength(1);
+    const bar = screen.getByRole('region', { name: 'Save configuration' });
+    expect(text(within(bar).getByTestId('error-count'))).toBe('1 error');
+
+    // Raising the bound clears the error and warns with the worst case: 8,000,000 → 3,205,000 lamports.
+    await m.user.type(bound, '8000000');
+    await waitFor(() => expect(text(within(bar).getByTestId('error-count'))).toBe('0 errors'));
+    expect(text(within(section).getByTestId('fee-bound-worst'))).toContain('one transaction costs up to 3,205,000 lamports');
+    expect(text(bound.closest('.field'))).toContain('Warning: the bound is raised above the default of 5000000: one transaction may cost up to 3205000 lamports');
+    await m.user.click(within(bar).getByRole('button', { name: 'Validate and save' }));
+    await waitFor(async () => expect(getPath(parseToml((await m.client.call('configGet')).toml), 'solana')).toEqual({ priority_fee_microlamports: 6000000, max_priority_fee_microlamports: 8000000 }));
   });
 });

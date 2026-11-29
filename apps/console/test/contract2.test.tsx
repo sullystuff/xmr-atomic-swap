@@ -230,30 +230,35 @@ describe('parked payouts (A14)', () => {
     expect((await client.withdrawOwedTx(REF.done3).catch((e: unknown) => (e as ApiFailure).code))).toBe('nothing_owed');
   });
 
-  it('withdraws a parked payout through the owner wallet path and shows the outcome', async () => {
-    const m = mount(`#/swaps/${REF.done3}`, { prepare: (d) => d.parkPayout(REF.done3, ADDR.ethPayout) });
+  it('withdraws a payout parked for the maker through the owner wallet path, naming who must sign, and shows the outcome', async () => {
+    // The maker's own parked payout on Solana: only the owner key can withdraw it (action "withdraw").
+    const m = mount(`#/swaps/${REF.done1}`, { prepare: (d) => d.parkPayout(REF.done1, ADDR.solPayout, { ownerOnly: true }) });
     const card = await screen.findByRole('region', { name: 'Parked payout' });
+    const rows = within(within(card).getByRole('table', { name: 'Parked payouts' })).getAllByRole('row').slice(1);
+    expect(rows.map(text)).toEqual(['You (the maker)1,044.2 USDCyour payout addressYou withdraw it: the owner key signs.']);
+    // Exactly the action the entry names: withdraw, not deliver.
+    expect(within(card).queryByRole('button', { name: 'Deliver parked payout' })).toBeNull();
     await m.user.click(within(card).getByRole('button', { name: 'Withdraw parked payout' }));
     const panel = await within(card).findByRole('region', { name: 'Owner transaction' });
     await within(panel).findByText('Signing this will:');
-    expect(text(panel)).toContain(`Withdraw the payout parked for this swap to ${ADDR.ethPayout}.`);
-    const unsigned = JSON.parse((within(panel).getByLabelText('Unsigned transaction for the owner key on Ethereum') as HTMLTextAreaElement).value) as { chain: string; to: string };
-    expect(unsigned).toMatchObject({ chain: 'ethereum', to: ADDR.contract });
+    expect(text(panel)).toContain(`Withdraw the payout parked for this swap to ${ADDR.solPayout}.`);
+    expect(text(await within(card).findByTestId('parked-signer'))).toBe(`This transaction must be signed by ${ADDR.solOwner} (the owner key).`);
+    const unsigned = JSON.parse((within(panel).getByLabelText('Unsigned transaction for the owner key on Solana') as HTMLTextAreaElement).value) as { chain: string; fee_payer: string };
+    expect(unsigned).toMatchObject({ chain: 'solana', fee_payer: ADDR.solOwner });
     // A malformed signature is refused and reported in the panel.
-    await m.user.type(within(panel).getByLabelText('Signed transaction (raw, 0x-hex)'), 'nonsense');
+    await m.user.type(within(panel).getByLabelText('Signed transaction (base64)'), 'nonsense');
     await m.user.click(within(panel).getByRole('button', { name: 'Relay the signed transaction' }));
-    expect(text(await within(panel).findByRole('alert'))).toContain('Expected a signed raw Ethereum transaction as 0x-hex.');
-    await m.user.clear(within(panel).getByLabelText('Signed transaction (raw, 0x-hex)'));
-    await m.user.type(within(panel).getByLabelText('Signed transaction (raw, 0x-hex)'), SIGNED_ETH);
+    expect(text(await within(panel).findByRole('alert'))).toContain('Expected a signed Solana transaction in base64.');
+    await m.user.clear(within(panel).getByLabelText('Signed transaction (base64)'));
+    await m.user.type(within(panel).getByLabelText('Signed transaction (base64)'), 'A'.repeat(200));
     await m.user.click(within(panel).getByRole('button', { name: 'Relay the signed transaction' }));
     const result = await within(card).findByTestId('parked-result');
     expect(text(result)).toContain('Withdrawn.');
     expect(text(result)).toContain('Relayed and confirmed.');
     expect(within(card).queryByRole('region', { name: 'Owner transaction' })).toBeNull();
-
-    // Asking again: nothing is parked any more, said in place.
-    await m.user.click(within(card).getByRole('button', { name: 'Withdraw parked payout' }));
-    await waitFor(() => expect(text(within(card).getByTestId('parked-result'))).toBe('Nothing is parked for this swap. Every payout of this swap was delivered, or it has already been withdrawn.'));
+    // Nothing is parked any more: the daemon says so, and the action is gone with it.
+    expect((await m.client.call('swap', { params: { ref: REF.done1 } })).parked).toEqual([]);
+    await waitFor(() => expect(within(screen.getByRole('region', { name: 'Parked payout' })).queryByRole('button', { name: 'Withdraw parked payout' })).toBeNull());
   });
 
   it('signs a Solana withdrawal with the owner’s wallet when one is present', async () => {
@@ -273,7 +278,7 @@ describe('parked payouts (A14)', () => {
     const announce = (e: Event): void => (e as CustomEvent<{ register: (w: unknown) => void }>).detail.register(wallet);
     window.addEventListener('wallet-standard:app-ready', announce);
     try {
-      const m = mount(`#/swaps/${REF.done1}`, { prepare: (d) => d.parkPayout(REF.done1, ADDR.solPayout) });
+      const m = mount(`#/swaps/${REF.done1}`, { prepare: (d) => d.parkPayout(REF.done1, ADDR.solPayout, { ownerOnly: true }) });
       const card = await screen.findByRole('region', { name: 'Parked payout' });
       await m.user.click(within(card).getByRole('button', { name: 'Withdraw parked payout' }));
       await m.user.click(await within(card).findByRole('button', { name: 'Sign with Test Wallet' }));

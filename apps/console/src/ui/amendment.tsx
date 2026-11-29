@@ -2,9 +2,9 @@
 import { useEffect, useState } from 'react';
 import { CHAIN_CONSTS, MARKET_CHAIN, type Market } from '@xmrswap/protocol';
 import type { MarketCaps, MarketDirection, ProgramBuildStatus, SwapDetail, WatcherStatus } from '@xmrswap/protocol/daemon-api';
-import type { FrozenBy, ReleaseRecord, StatusX, SwapCost, SwapDetailX } from '../api/extensions.js';
+import type { DegradedReason, FrozenBy, ReleaseRecord, StatusX, SwapCost, SwapDetailX } from '../api/extensions.js';
 import { useClient } from '../api/hooks.js';
-import { capsState, degradedReasons, freezeExposure, type CapsKind, type CapsState } from '../lib/amendment.js';
+import { capsState, degradedOf, freezeExposure, type CapsKind, type CapsState } from '../lib/amendment.js';
 import { chainLabel } from '../lib/config/schema.js';
 import { MARKET_LABEL, MARKET_ORDER, fmtDuration, fmtMarketAmount, fmtTime } from '../lib/format.js';
 import { Badge, Countdown, Id, Meter, Notice, Time, type Tone } from './kit.js';
@@ -275,7 +275,8 @@ export function SwapWatcherStatus({ swap, status }: { swap: SwapDetailX; status:
   if (swap.direction !== 'B') return null;
   const x = swap.extras;
   const funded = swap.state === 'ACTIVE' || swap.state === 'NOTICED' || swap.state === 'FROZEN';
-  const degraded = status ? degradedReasons(status) : [];
+  const degraded = status ? degradedOf(status) : { state: false, reasons: [], own: false };
+  const mine = degraded.reasons.find((r) => r.swap_ref === swap.ref);
   return (
     <div data-testid="swap-watcher">
       <dl className="kv">
@@ -315,10 +316,13 @@ export function SwapWatcherStatus({ swap, status }: { swap: SwapDetailX; status:
           </>
         ) : null}
       </dl>
-      {funded && x.watching_until === null && degraded.length > 0 ? (
+      {funded && x.watching_until === null && degraded.state ? (
         <div style={{ marginTop: 8 }}>
-          <Notice tone="bad" title="Funded, unwatched, and the daemon is degraded.">
-            Your funds are in escrow on this swap, no watcher has acknowledged it, and right now {degraded.join(', ')}. If the daemon cannot check the taker’s XMR lock and refund inside the refund window, a false notice can cost you the escrow. Restore the daemon’s connections now. (“Degraded” is this console’s own reading of the daemon’s status; the daemon does not report it as such.)
+          <Notice tone="bad" title="Funded, unwatched, and the daemon reports itself degraded.">
+            Your funds are in escrow on this swap and no watcher has acknowledged it.{mine ? ` The daemon says of this swap: ${mine.message}.` : ''} The daemon reports:
+            <DegradedList reasons={degraded.reasons} />
+            If the daemon cannot check the taker’s XMR lock and refund inside the refund window, a false notice can cost you the escrow. Restore it now.
+            {degraded.own ? ' (This daemon does not report “degraded” itself; the list is this console’s own reading of its status.)' : ''}
           </Notice>
         </div>
       ) : null}
@@ -497,6 +501,52 @@ export function SwapCostTable({ cost }: { cost: SwapCost }) {
       <p className="muted" style={{ marginTop: 6 }}>
         Your daemon’s own transactions for one ordinary swap, at your priority fee{cost.ethereum.max_fee_gwei === null ? '' : ` and your gas cap of ${cost.ethereum.max_fee_gwei} gwei`}. A freeze on Ethereum costs {cost.ethereum.freeze_gas.toLocaleString('en-US')} gas and delivering a parked payout {cost.ethereum.push_owed_gas.toLocaleString('en-US')}. The taker pays for its own opening transaction.
       </p>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ why the daemon is degraded
+
+/** Each reason the daemon gives, linked to the swap or the chain it names. */
+export function DegradedList({ reasons }: { reasons: readonly DegradedReason[] }) {
+  return (
+    <ul aria-label="Why the daemon is degraded" style={{ margin: '4px 0', paddingLeft: 18 }}>
+      {reasons.map((r, i) => (
+        <li key={`${r.code}-${i}`} data-code={r.code}>
+          {r.message}
+          {r.swap_ref ? (
+            <>
+              {' '}
+              <a href={`#/swaps/${encodeURIComponent(r.swap_ref)}`}>Open the swap</a>
+            </>
+          ) : r.chain ? (
+            <>
+              {' '}
+              <a href="#/status">See {chainLabel(r.chain)} on Status</a>
+            </>
+          ) : null}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** The daemon's own health statement (its `status.degraded`). */
+export function HealthCard({ status }: { status: StatusX }) {
+  const d = degradedOf(status);
+  return (
+    <div data-testid="health" data-degraded={String(d.state)}>
+      {d.state ? (
+        <Notice tone="warn" title={`The daemon reports itself degraded: ${d.reasons.length === 1 ? '1 reason' : `${d.reasons.length} reasons`}.`}>
+          It keeps running, but something it depends on is not as it should be.
+          <DegradedList reasons={d.reasons} />
+          {d.own ? 'This daemon does not report “degraded” itself; the list is this console’s own reading of its status.' : ''}
+        </Notice>
+      ) : (
+        <Notice tone="ok" title="The daemon reports nothing degraded.">
+          Chains, Monero nodes, the wallet, the fee wallets and the watcher are as they should be.
+        </Notice>
+      )}
     </div>
   );
 }

@@ -740,6 +740,15 @@ function checkOfferUpdates(issues: Issues, cfg: Toml, offers: ResolvedOffer[], c
   const micro = getPath(cfg, 'solana.priority_fee_microlamports') ?? 0;
   if (typeof interval !== 'number' || !(interval > 0)) return null;
   if (minRefresh !== undefined && trigger === undefined) issues.warn('offers.min_refresh_interval_seconds', 'The minimum refresh interval only applies with a price-move trigger.');
+  // The bound on the priority fee, in the daemon's own words (a fee over the bound is its error; here it only warns unless judging).
+  const bound = getPath(cfg, 'solana.max_priority_fee_microlamports');
+  const cap = typeof bound === 'number' ? bound : SOLANA_MAX_PRIORITY_FEE;
+  if (typeof micro === 'number' && micro > cap) {
+    const over = `${micro} micro-lamports per compute unit is over the bound of ${cap} (${typeof bound === 'number' ? 'solana.max_priority_fee_microlamports' : 'the default; set solana.max_priority_fee_microlamports to raise it'}): every transaction would be refused before signing`;
+    if (ctx.judge === true) issues.error('solana.priority_fee_microlamports', over);
+    else issues.warn('solana.priority_fee_microlamports', over);
+  }
+  if (typeof bound === 'number' && bound > SOLANA_MAX_PRIORITY_FEE) issues.warn('solana.max_priority_fee_microlamports', `the bound is raised above the default of ${SOLANA_MAX_PRIORITY_FEE}: one transaction may cost up to ${maxTxLamports(bound)} lamports`);
 
   const live = offers.filter((o) => o.terms.enabled);
   for (const o of live) {
@@ -761,6 +770,11 @@ function checkOfferUpdates(issues: Issues, cfg: Toml, offers: ResolvedOffer[], c
       : { expected: updatesPerDay(interval), max: updatesPerDay(interval) },
   };
 }
+
+/** The default bound on the Solana priority fee, micro-lamports per compute unit (the SDK's). */
+export const SOLANA_MAX_PRIORITY_FEE = 5_000_000;
+/** The most one transaction can cost at a priority-fee bound: 400,000 compute units at the bound, plus the base fee. */
+export const maxTxLamports = (boundMicroLamports: number): number => Math.ceil((boundMicroLamports * 400_000) / 1_000_000) + 5_000;
 
 /** Every issue whose path is `prefix` or lies under it. */
 export function issuesAt(list: readonly ConfigIssue[], prefix: string): ConfigIssue[] {

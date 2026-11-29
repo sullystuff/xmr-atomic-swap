@@ -549,6 +549,14 @@ export const SOLANA: SectionDef = {
     { key: 'program_id', label: 'Program id', type: { t: 'text' }, defText: 'the pinned program' },
     { key: 'expected_genesis', label: 'Expected genesis hash', type: { t: 'text' } },
     { key: 'priority_fee_microlamports', label: 'Priority fee', type: int({ min: 0 }), def: 0, unit: 'micro-lamports per compute unit' },
+    {
+      key: 'max_priority_fee_microlamports',
+      label: 'Most you ever pay as a priority fee',
+      type: int({ min: 1 }),
+      defText: '5,000,000 (5 lamports per compute unit)',
+      unit: 'micro-lamports per compute unit',
+      help: 'A bound on the priority fee: a fee above it is refused before anything is signed. Raise it only to use a higher fee.',
+    },
   ],
 };
 export const ETHEREUM: SectionDef = {

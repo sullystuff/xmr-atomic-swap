@@ -473,6 +473,7 @@ export class MockDaemon {
       ...({
         cap_reached: this.offers().offers.filter((o) => (o as { cap_reached?: string | null }).cap_reached).map((o) => ({ market: o.market, direction: o.direction, code: (o as { cap_reached?: string }).cap_reached, reason: o.disabled_reason })),
         freezes: this.swaps.filter((x) => x.deadlines.t_freeze !== null).length,
+        degraded: this.degraded(),
       } as object),
       program_build: {
         program_id: ADDR.program,
@@ -551,7 +552,8 @@ export class MockDaemon {
       }
       return { xmr: best.toString(), limit, stop: null };
     })();
-    const stopped = on && capacity.stop !== null;
+    const unreadable = this.disconnected[o.chain] !== undefined || this.caps[o.market] === null;
+    const stopped = on && (capacity.stop !== null || unreadable);
     const view: OfferView = {
       market: o.market,
       direction: o.direction,
@@ -570,7 +572,8 @@ export class MockDaemon {
       updated_at: live ? now - 6 : null,
       valid_until: live ? now - 6 + (typeof o.values.offer_valid_seconds === 'number' ? o.values.offer_valid_seconds : 60) : null,
     };
-    if (stopped && capacity.stop) view.disabled_reason = capacity.stop.reason;
+    if (on && unreadable) view.disabled_reason = 'not published: the caps of this market could not be read';
+    else if (stopped && capacity.stop) view.disabled_reason = capacity.stop.reason;
     else if (reason !== undefined) view.disabled_reason = reason;
     // The daemon's additions (A17, A19): the file's choice, and what is pricing the offer right now.
     const solOnly = o.market === 'sol' && pricedBy !== null && isPool(pricedBy) && !chainOfSources.some((src) => !isPool(src));
@@ -637,6 +640,7 @@ export class MockDaemon {
       actions: this.actionsOf(s),
       ...({
         instruction: this.instructionOf(s.ref),
+        parked: this.parkedOf(s),
         frozen,
         freeze: frozen ? { swap_ref: s.ref, chain: s.chain, direction: s.direction, taker: s.taker, watcher: s.extras.watcher, ...frozen, at: frozen.t_freeze } : null,
         watcher_ack: ack,
@@ -664,7 +668,31 @@ export class MockDaemon {
     this.push('status', 'offers');
   }
   private capsList(): StatusResponse['caps'] {
-    return (['usdc_sol', 'sol', 'usdc_eth', 'eth'] as const).map((market) => ({ market, caps: this.capsOf(market) }));
+    return (['usdc_sol', 'sol', 'usdc_eth', 'eth'] as const).map((market) => {
+      const down = this.disconnected[MARKET_CHAIN[market]];
+      const caps = down !== undefined ? null : this.capsOf(market);
+      // A29: an unreadable market is listed with why.
+      return caps === null ? ({ market, caps: null, reason: down !== undefined ? `not connected: ${down}` : this.capsReason } as StatusResponse['caps'][number]) : { market, caps };
+    });
+  }
+  /** Test seam: the read error reported for a market whose caps were set to `null`. */
+  capsReason = 'the read failed: account not found';
+  /** Test seam: further reasons the daemon reports itself degraded for. */
+  extraDegraded: { code: string; message: string; chain?: ChainName; swap_ref?: string }[] = [];
+  /** A27: why the daemon counts itself degraded. It keeps running in every one of these. */
+  private degraded(): { state: boolean; reasons: { code: string; message: string; chain?: ChainName; swap_ref?: string }[] } {
+    const reasons: { code: string; message: string; chain?: ChainName; swap_ref?: string }[] = [];
+    for (const chain of ['solana', 'ethereum'] as const) {
+      const down = this.disconnected[chain];
+      if (down !== undefined) reasons.push({ code: 'chain_unreachable', message: `${chain} is not connected: ${down}`, chain });
+      else if ((chain === 'solana' ? (['usdc_sol', 'sol'] as const) : (['usdc_eth', 'eth'] as const)).some((m) => this.caps[m] === null)) reasons.push({ code: 'caps_unreadable', message: `the caps on ${chain} could not be read (${this.capsReason})`, chain });
+    }
+    for (const x of this.swaps) {
+      if (x.direction === 'B' && (x.state === 'ACTIVE' || x.state === 'NOTICED') && x.extras.watcher !== null && x.extras.watching_until === null)
+        reasons.push({ code: 'watcher_not_watching', message: `a funded buy-XMR swap names your watcher and has no acknowledgement${this.watcherState.reachable === false ? '; the watcher is unreachable' : ''}`, swap_ref: x.ref });
+    }
+    reasons.push(...this.extraDegraded);
+    return { state: reasons.length > 0, reasons };
   }
   private watcherStatus(): StatusResponse['watcher'] {
     const url = getPath(this.parsed, 'watcher.url');
@@ -700,13 +728,26 @@ export class MockDaemon {
   private readonly acknowledged = new Set<string>();
   /** Swaps with a payout parked on chain, and the address it is keyed to. */
   private readonly parked = new Map<string, string>();
+  private readonly parkedNone = new Set<string>();
   /** Parked payouts only the owner key can withdraw (a maker payout on Solana). */
   private readonly ownerOnly = new Set<string>();
   private readonly owedRequests = new Map<string, string>();
   /** Test seam: a payout of this swap could not be delivered and is parked in the contract. */
-  parkPayout(ref: string, keyedTo: string, opts: { ownerOnly?: boolean } = {}): void {
+  parkPayout(ref: string, keyedTo: string, opts: { ownerOnly?: boolean; none?: boolean } = {}): void {
     this.parked.set(ref, keyedTo);
     if (opts.ownerOnly) this.ownerOnly.add(ref);
+    if (opts.none) this.parkedNone.add(ref);
+    this.push('swaps');
+  }
+  /** A28: what is parked for a swap, for whom, and the one action that moves it. */
+  private parkedOf(s: SwapDetail): { for: string; amount: string; account: string | null; action: string }[] {
+    const to = this.parked.get(s.ref);
+    if (to === undefined) return [];
+    // A fee-sized remainder of the swap's amount, so the figure is recognisable in tests.
+    const amount = (BigInt(s.amount) / 2n).toString();
+    if (this.ownerOnly.has(s.ref)) return [{ for: 'maker', amount, account: null, action: 'withdraw' }];
+    if (this.parkedNone.has(s.ref)) return [{ for: 'taker', amount, account: to, action: 'none' }];
+    return [{ for: s.direction === 'B' ? 'payout' : 'taker', amount, account: to, action: 'deliver' }];
   }
   private desired: { contacts?: { kind: number; value: string }[]; onion?: string | null } = {};
   /** Every recorded `LinkChanged`, as 0x-hex bytes. Seeded with the two first links. */
@@ -1223,6 +1264,7 @@ export class MockDaemon {
       const sw = this.findSwap(params.ref ?? '');
       const who = this.parked.get(sw.ref);
       if (who === undefined) return fail(409, 'nothing_owed', 'Nothing is parked for this swap.');
+      const signer = sw.chain === 'solana' ? { account: this.registration.solana.owner ?? ADDR.solOwner, role: 'owner' } : { account: who, role: 'payout' };
       const request_id = this.nextId('owed');
       this.owedRequests.set(request_id, sw.ref);
       const summaryText = `Withdraw the payout parked for this swap to ${who}. It was parked because the payout address could not receive it when the swap settled.`;
@@ -1230,9 +1272,9 @@ export class MockDaemon {
         const message = new Uint8Array(96);
         message[0] = 1;
         for (let i = 3; i < message.length; i++) message[i] = (i * 17 + request_id.length) & 0xff;
-        return { request_id, unsigned: { chain: 'solana', message_b64: toBase64(message), recent_blockhash: fakeSol(`blockhash:${request_id}`), fee_payer: this.registration.solana.owner ?? ADDR.solOwner }, summary: summaryText };
+        return { request_id, unsigned: { chain: 'solana', message_b64: toBase64(message), recent_blockhash: fakeSol(`blockhash:${request_id}`), fee_payer: this.registration.solana.owner ?? ADDR.solOwner }, summary: summaryText, ...signer };
       }
-      return { request_id, unsigned: { chain: 'ethereum', chain_id: 1, to: ADDR.contract, data: `0x${fakeHex(`calldata:${request_id}`, 36)}`, value: '0' }, summary: summaryText };
+      return { request_id, unsigned: { chain: 'ethereum', chain_id: 1, to: ADDR.contract, data: `0x${fakeHex(`calldata:${request_id}`, 36)}`, value: '0' }, summary: summaryText, ...signer };
     });
     const action = (name: RouteName, a: SwapAction): void => this.route(name, ({ params, body }) => this.swapAction(params.ref ?? '', a, body));
     action('swapApprove', 'approve');
@@ -1449,7 +1491,7 @@ function usdValue(r: RefillView): number {
 }
 
 function summary(s: SwapDetail): SwapSummary {
-  const x = s as SwapDetail & { instruction?: unknown; frozen?: unknown };
+  const x = s as SwapDetail & { instruction?: unknown; frozen?: unknown; parked?: unknown };
   return {
     chain: s.chain,
     ref: s.ref,
@@ -1469,7 +1511,7 @@ function summary(s: SwapDetail): SwapSummary {
     actions: s.actions,
     extras: s.extras,
     // The daemon's additions (A13).
-    ...({ mode: s.mode, instruction: x.instruction ?? null, frozen: x.frozen ?? null } as object),
+    ...({ mode: s.mode, instruction: x.instruction ?? null, frozen: x.frozen ?? null, parked: x.parked ?? [] } as object),
   };
 }
 

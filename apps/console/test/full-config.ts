@@ -185,6 +185,7 @@ fallback_rpc_url_envs = [ "SOLANA_RPC_URL_2" ]
 program_id = "ProgramIdExample"
 expected_genesis = "GenesisExample"
 priority_fee_microlamports = 1000
+max_priority_fee_microlamports = 2000000
 maker_owner = "OwnerKeyExample"
 subscriptions = true
 

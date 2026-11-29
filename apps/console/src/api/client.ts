@@ -4,7 +4,7 @@
  * other host, and it holds no key: the bearer token only authorises this loopback API.
  */
 import { ROUTES, WS_CHANNELS, routePath, type Alert, type ApiError, type ApiRoutes, type ConfigIssue, type RegistrationTxResponse, type RouteName, type TxResult, type WsChannel, type WsClientMessage, type WsPayloads, type WsServerMessage } from '@xmrswap/protocol/daemon-api';
-import type { CapsResponse, ErrorExtras, ExtendedResponses, FreezesResponse, LinkEntry, PublishedRequest, PublishedResponse, RefillChoice, RefillViewX, ReleaseRecord, WatcherResponse } from './extensions.js';
+import type { CapsResponse, ErrorExtras, ExtendedResponses, FreezesResponse, LinkEntry, PublishedRequest, PublishedResponse, RefillChoice, RefillViewX, ReleaseRecord, WatcherResponse, WithdrawOwedTx } from './extensions.js';
 
 export interface ResponseLike {
   ok: boolean;
@@ -120,7 +120,7 @@ export class DaemonClient {
    * The unsigned transaction that withdraws a payout parked for this swap (the daemon's A14).
    * Signed like a registration action and relayed through `registrationSubmit`; `409 nothing_owed` when nothing is parked.
    */
-  withdrawOwedTx(ref: string): Promise<RegistrationTxResponse> {
+  withdrawOwedTx(ref: string): Promise<WithdrawOwedTx> {
     return this.request('POST', `/api/swaps/${encodeURIComponent(ref)}/withdraw-owed-tx`, {});
   }
 

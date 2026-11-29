@@ -4,7 +4,7 @@
  * here, so the console also works against a daemon that predates it.
  */
 import type { ChainName } from '@xmrswap/protocol';
-import type { Alert, ApprovalsResponse, PendingApproval, ChainConnection, ConfigIssue, ConfigValidation, FeesResponse, OfferView, OffersResponse, RebalanceResponse, RefillView, RegistrationResponse, StatusResponse, SwapAction, SwapActionResponse, SwapDetail, SwapSummary, SwapsResponse, TxResult } from '@xmrswap/protocol/daemon-api';
+import type { Alert, ApprovalsResponse, MarketCaps, PendingApproval, RegistrationTxResponse, ChainConnection, ConfigIssue, ConfigValidation, FeesResponse, OfferView, OffersResponse, RebalanceResponse, RefillView, RegistrationResponse, StatusResponse, SwapAction, SwapActionResponse, SwapDetail, SwapSummary, SwapsResponse, TxResult } from '@xmrswap/protocol/daemon-api';
 
 /** A10: what became of an operator instruction. */
 export type ActionOutcome = 'carried_out' | 'refused' | 'pending';
@@ -44,8 +44,26 @@ export interface SummaryExtras {
   /** The operator's latest instruction and what became of it. */
   instruction?: SwapInstruction | null;
 }
-export type SwapSummaryX = SwapSummary & SummaryExtras & { frozen?: FrozenInfo | null };
-export type SwapDetailX = SwapDetail & SummaryExtras & FreezeExtras;
+/** A28: a payout the contract could not deliver, and the one action that moves it. */
+export interface ParkedEntry {
+  for: 'maker' | 'taker' | 'payout' | 'treasury';
+  amount: string;
+  /** The taker or the payout address; `null` for the maker's and the treasury's. */
+  account: string | null;
+  /** `withdraw` = the owner key signs; `deliver` = the daemon pushes it; `none` = only its owner can pull it. */
+  action: 'withdraw' | 'deliver' | 'none';
+}
+export type SwapSummaryX = SwapSummary & SummaryExtras & { frozen?: FrozenInfo | null; parked?: ParkedEntry[] };
+/** A27: why the daemon counts itself degraded. It keeps running in every one of these. */
+export interface DegradedReason {
+  code: string;
+  message: string;
+  chain?: ChainName;
+  swap_ref?: string;
+}
+/** A28: `withdraw-owed-tx` also says which address must sign, and in what role. */
+export type WithdrawOwedTx = RegistrationTxResponse & { account?: string; role?: 'owner' | 'payout' | 'operator' };
+export type SwapDetailX = SwapDetail & SummaryExtras & FreezeExtras & { parked?: ParkedEntry[] };
 export interface SwapsX extends SwapsResponse {
   swaps: SwapSummaryX[];
 }
@@ -85,6 +103,10 @@ export interface StatusX extends StatusResponse {
   /** A18: offers a cap stops right now, and how many swaps were ever paused. */
   cap_reached?: { market: string; direction: string; code: CapCode; reason: string }[];
   freezes?: number;
+  /** A27. */
+  degraded?: { state: boolean; reasons: DegradedReason[] };
+  /** A29: an unreadable market carries the reason. */
+  caps: (MarketCaps & { reason?: string })[];
   watcher: StatusResponse['watcher'] & { reported?: { solana: string | null; ethereum: string | null } | null };
   /** A12: `registry_onion` is what the registry shows; `reachable` stays `null` (the daemon runs no Tor client). */
   tor: StatusResponse['tor'] & { registry_onion?: string | null };

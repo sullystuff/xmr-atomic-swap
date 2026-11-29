@@ -12,7 +12,7 @@ import { fmtDuration, fmtTime } from '../lib/format.js';
 import { watchSigners, type OwnerSigner } from '../lib/wallet.js';
 import { UpgradeTable, upgradeSummary } from '../ui/domain.js';
 import { OwnerTransaction, TxNotice } from '../ui/owner-tx.js';
-import { ProgramBuildCard, ReleaseCard, WatcherCard, useReleaseRecord } from '../ui/amendment.js';
+import { HealthCard, ProgramBuildCard, ReleaseCard, WatcherCard, useReleaseRecord } from '../ui/amendment.js';
 import { Async, Badge, Button, Card, ConfirmButton, Countdown, Empty, Id, Notice, PageHead, Stat, Time } from '../ui/kit.js';
 import { AlertList } from './monitor.js';
 
@@ -835,6 +835,10 @@ export function StatusPage() {
             </Notice>
           </div>
           <UpgradeTable chains={status.chains} />
+        </Card>
+
+        <Card title="Daemon health">
+          <HealthCard status={status} />
         </Card>
 
         <div className="cols-2">

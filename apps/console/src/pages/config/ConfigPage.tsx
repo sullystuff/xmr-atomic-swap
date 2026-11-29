@@ -28,7 +28,7 @@ import {
 } from '../../lib/config/schema.js';
 import { editToml } from '../../lib/config/edit.js';
 import { ConfigSyntaxError, diffConfig, getPath, isTable, parseToml, renderValue, setPath, stringifyToml, type Toml } from '../../lib/config/toml.js';
-import { POOL_RISK, issuesAboutKey, resolveOffers, unknownKeys, validateConfig } from '../../lib/config/validate.js';
+import { POOL_RISK, SOLANA_MAX_PRIORITY_FEE, issuesAboutKey, maxTxLamports, resolveOffers, unknownKeys, validateConfig } from '../../lib/config/validate.js';
 import { WATCHER_HONESTY } from '../../ui/amendment.js';
 import { WxmrOnlyPreset } from './preset.js';
 import { costBasis, estimateCost } from '../../lib/cost.js';
@@ -407,6 +407,17 @@ function UpdatesSection({ fees, offers, solUsd, cuLimit, blobEndpoint, daemonCos
       <div className="fields" style={{ marginBottom: 12 }}>
         <Field base={OFFERS.path} def={fieldOf(OFFERS, 'update_interval_seconds')} />
         <Field base={SOLANA.path} def={fieldOf(SOLANA, 'priority_fee_microlamports')} />
+        <Field
+          base={SOLANA.path}
+          def={fieldOf(SOLANA, 'max_priority_fee_microlamports')}
+          extra={
+            <div style={{ flexBasis: '100%' }}>
+              <p className="help" data-testid="fee-bound-worst">
+                Worst case at this bound: one transaction costs up to {maxTxLamports(num('solana.max_priority_fee_microlamports') ?? SOLANA_MAX_PRIORITY_FEE).toLocaleString('en-US')} lamports (400,000 compute units at the bound, plus the 5,000-lamport base fee). The bound exists so that a mistyped fee cannot drain the fee wallet.
+              </p>
+            </div>
+          }
+        />
         <Field base={OFFERS.path} def={fieldOf(OFFERS, 'price_move_trigger_pct')} />
         <Field base={OFFERS.path} def={fieldOf(OFFERS, 'min_refresh_interval_seconds')} />
         <Field base={OFFERS.path} def={fieldOf(OFFERS, 'key_pool_low_water')} />
@@ -617,7 +628,7 @@ function OperationSection() {
               Off unless a URL is set. For swaps where the taker sells XMR and you lock the funds: the daemon names the watcher’s key when it funds and hands it that one swap’s notice key. {WATCHER_HONESTY} It is the mitigation for your daemon being down during a funded swap, and it applies only to buy-XMR offers with a freeze window.
             </p>
           ) : null}
-          <SectionFields section={s} skip={s.path === 'solana' ? ['priority_fee_microlamports'] : []} />
+          <SectionFields section={s} skip={s.path === 'solana' ? ['priority_fee_microlamports', 'max_priority_fee_microlamports'] : []} />
         </div>
       ))}
       <p className="muted" style={{ marginTop: 8 }}>

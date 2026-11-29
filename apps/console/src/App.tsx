@@ -6,6 +6,7 @@ import { ConfigPage } from './pages/config/ConfigPage.js';
 import { InventoryPage, OffersPage, RebalancingPage } from './pages/market.js';
 import { ApprovalsPage, DashboardPage, DepositsPage, InboxPage, SwapDetailPage, SwapsPage } from './pages/monitor.js';
 import { KeysPage, RegistrationPage, StatusPage } from './pages/setup.js';
+import { degradedOf } from './lib/amendment.js';
 import { UpgradeBadge, upgradeLine, upgradeStateOf, upgradeSummary } from './ui/domain.js';
 import { Badge, Button, ConfirmButton, Notice } from './ui/kit.js';
 
@@ -148,6 +149,11 @@ function TopBar({ theme, setTheme, onDisconnect }: { theme: Theme; setTheme: (t:
             <UpgradeBadge key={c.chain} chain={c} />
           ))}
         </span>
+      ) : null}
+      {status && degradedOf(status).state ? (
+        <a className="topbar-item" href="#/status" data-testid="degraded-badge" title={degradedOf(status).reasons.map((r) => r.message).join('; ')}>
+          <Badge tone="warn">Degraded: {degradedOf(status).reasons.length}</Badge>
+        </a>
       ) : null}
       <span className="topbar-item" role="status" aria-label="Connection to the daemon">
         <Badge tone={connection === 'live' ? 'ok' : connection === 'connecting' ? 'info' : 'bad'}>{connection === 'live' ? 'Daemon: live' : connection === 'connecting' ? 'Daemon: connecting' : 'Daemon: no live link'}</Badge>

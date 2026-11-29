@@ -4,6 +4,7 @@
  */
 import { MAX_FREEZE_SECS, MIN_FREEZE_SECS, type Market } from '@xmrswap/protocol';
 import type { MarketCaps, StatusResponse, SwapSummary } from '@xmrswap/protocol/daemon-api';
+import type { DegradedReason } from '../api/extensions.js';
 import { fmtMarketAmount } from './format.js';
 
 // ------------------------------------------------------------------ caps (SPEC 11.1)
@@ -36,7 +37,8 @@ export interface CapsState {
 export function capsState(m: MarketCaps): CapsState {
   const c = m.caps;
   const zero = { maxSwap: 0n, maxOpen: 0n, openValue: 0n, headroom: 0n, frozen: false };
-  if (c === null) return { market: m.market, kind: 'unknown', ...zero, text: 'The caps could not be read from the chain. Until they can, assume nothing new can open.' };
+  const why = (m as { reason?: string }).reason;
+  if (c === null) return { market: m.market, kind: 'unknown', ...zero, text: `The caps could not be read from the chain${why ? ` (${why})` : ''}. Offers on this asset are not published until they can.` };
   const maxSwap = BigInt(c.max_swap);
   const maxOpen = BigInt(c.max_open);
   const openValue = BigInt(c.open_value);
@@ -115,7 +117,17 @@ export function freezeCounts(swaps: readonly Pick<SwapSummary, 'taker' | 'state'
 
 // ------------------------------------------------------------------ daemon health, for the watcher warning
 
-/** Why the daemon counts as degraded, or an empty list when it does not. */
+/**
+ * Why the daemon counts itself degraded, as it reports it (`status.degraded`, its A27). A daemon
+ * that predates the field reports nothing, and the console then reads the status itself.
+ */
+export function degradedOf(status: Pick<StatusResponse, 'chains' | 'monero' | 'needs_review'> & { degraded?: { state: boolean; reasons: DegradedReason[] } }): { state: boolean; reasons: DegradedReason[]; own: boolean } {
+  if (status.degraded) return { state: status.degraded.state, reasons: status.degraded.reasons, own: false };
+  const reasons = degradedReasons(status).map((message) => ({ code: 'console', message }));
+  return { state: reasons.length > 0, reasons, own: true };
+}
+
+/** The console's own reading, used only for a daemon that does not report `degraded`. */
 export function degradedReasons(status: Pick<StatusResponse, 'chains' | 'monero' | 'needs_review'>): string[] {
   const out: string[] = [];
   for (const c of status.chains) if (!c.connected) out.push(`${c.chain === 'solana' ? 'Solana' : 'Ethereum'} is not connected`);

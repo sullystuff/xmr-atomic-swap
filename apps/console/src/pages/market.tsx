@@ -60,6 +60,7 @@ export function PricedBy({ o }: { o: OfferViewX }) {
 
 function OfferStatus({ o }: { o: OfferViewX }) {
   if (o.live) return <Badge tone="ok">Live</Badge>;
+  if (o.disabled_reason?.startsWith('not published: the caps')) return <Badge tone="warn">Not published: caps unreadable</Badge>;
   if (o.cap_reached) return <Badge tone="warn">Stopped by a protocol cap</Badge>;
   if (o.source !== undefined && o.priced_by === null && o.disabled_reason !== undefined && /averaging window|no price/i.test(o.disabled_reason)) return <Badge tone="warn">Waiting for a price</Badge>;
   if (o.enabled) return <Badge tone="info">{o.disabled_reason?.startsWith('Paused') ? 'Paused' : 'Dry run'}</Badge>;

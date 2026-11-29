@@ -98,17 +98,23 @@ and `instruction` on every swap summary; link history as display addresses with 
 `sol_usd` and `compute_units_per_update` on validate; one list of ten refusal reasons; the
 unsigned transaction for a parked payout.
 
-Amendment 1, still mismatched after reconciling with A18 to A26:
+Amendment 1: the three requests left after A18 to A26 were answered in the daemon's A27 to A29
+(ebf43e9) and are read by the console:
 
-- **No `degraded` in status.** The warning on a funded, unwatched swap uses the console's own
-  reading (a chain not connected, Monero nodes disagreeing or down, the wallet unreachable) and
-  says so.
-- **No field says a payout is parked** for a swap (only alerts): "Deliver parked payout" and
-  "Withdraw parked payout" are offered on every swap page and report `nothing_owed` in place.
-- **`caps[]` lists only markets of connected chains**, so a disconnected chain's assets are simply
-  absent from the caps panel rather than shown as unreadable.
+- `status.degraded { state, reasons[] }` replaces the console's own reading: Status ("Daemon
+  health"), the top bar and the funded-unwatched-swap warning show each reason and link to the
+  swap or chain it names. The console's own reading remains only as a labelled fallback for a
+  daemon that does not send the field.
+- `parked[]` on every swap: the parked-payout panel appears only when it is non-empty and offers
+  exactly the action each entry names (withdraw, deliver, or none), for whom and how much;
+  `withdraw-owed-tx`'s `account` and `role` are shown as who must sign.
+- `caps[]` entries with `caps: null` and a `reason` are shown as unreadable with that reason, and
+  offers on those markets as "Not published: caps unreadable".
+- `[solana].max_priority_fee_microlamports` is editable beside the priority fee with the worst
+  case per transaction; the daemon's error for a fee above it and its warning for a raised bound
+  are shown in its words.
 
-Still open. None is worked around silently.
+Nothing from Amendment 1 is still open.
 
 Price sources (daemon 99986cf, its A17 and "Price sources"): confirmed and matched. The console
 uses the daemon's exact warning and error texts for the conditions it also checks locally (as
