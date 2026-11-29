@@ -3,7 +3,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { init } from '@xmrswap/core-wasm';
 import { RECOVERY_FORMAT, RecoveryFileError } from '@xmrswap/protocol';
-import { createRecoveryFile, encryptRecoveryFile, isEncrypted, matchesDeployment, readRecoveryFile, recoverySeed, resumeSwapKeys, withWallet, writeRecoveryFile } from '../src/recovery/file.js';
+import { createRecoveryFile, encryptRecoveryFile, isEncrypted, matchesDeployment, readRecoveryFile, readRecoveryFileWithPayouts, recoveryPayout, recoverySeed, resumeSwapKeys, withPayout, withWallet, writeRecoveryFile } from '../src/recovery/file.js';
 import { hex, unhex } from '../src/util.js';
 import { vector } from './helpers.js';
 
@@ -99,5 +99,67 @@ describe('recovery file', () => {
     expect(matchesDeployment(f, PROGRAM, CONTRACT.toUpperCase().replace('0X', '0x'))).toBe(true);
     expect(matchesDeployment(f, PROGRAM, '0x0000000000000000000000000000000000000001')).toBe(false);
     expect(matchesDeployment(f, 'OtherProgram1111111111111111111111111111111', CONTRACT)).toBe(false);
+  });
+});
+
+describe('payout addresses in the recovery file (optional `payouts`)', () => {
+  const P = 'So11111111111111111111111111111111111111112';
+  const base = () => createRecoveryFile({ seed: new Uint8Array(32).fill(7), wallets: { solana: ['Wa11etWa11etWa11etWa11etWa11etWa11etWa11etW'] }, programId: P, contract: '0x0000000000000000000000000000000000000001', createdAt: new Date('2026-11-27T10:00:00Z') });
+  const ref = new Uint8Array(32).fill(0xab);
+  const refHex = 'ab'.repeat(32);
+
+  it('is written only for a sell whose payout differs from the wallet, and survives writing, reading and encryption', () => {
+    const wallet = 'Wa11etWa11etWa11etWa11etWa11etWa11etWa11etW';
+    const fresh = 'Fresh11111111111111111111111111111111111111';
+    const f0 = base();
+    // The default payout (the wallet itself) writes nothing.
+    expect(withPayout(f0, { chain: 'solana', swapRef: ref, payout: wallet, wallet })).toBe(f0);
+    expect('payouts' in f0).toBe(false);
+    const f1 = withPayout(f0, { chain: 'solana', swapRef: ref, payout: fresh, wallet });
+    expect(f1.payouts).toEqual({ [refHex]: fresh });
+    expect(withPayout(f1, { chain: 'solana', swapRef: ref, payout: fresh, wallet })).toBe(f1);
+    expect(recoveryPayout(f1, ref)).toBe(fresh);
+    expect(recoveryPayout(f1, new Uint8Array(32))).toBe(null);
+    const back = readRecoveryFileWithPayouts(writeRecoveryFile(f1));
+    expect(back).toEqual(f1);
+    // Encrypting keeps the field; the seed still opens.
+    const enc = encryptRecoveryFile(f1, 'correct horse');
+    expect((enc as { payouts?: unknown }).payouts).toEqual({ [refHex]: fresh });
+    const encBack = readRecoveryFileWithPayouts(writeRecoveryFile(enc));
+    expect(recoveryPayout(encBack, ref)).toBe(fresh);
+    expect(recoverySeed(encBack, 'correct horse')).toEqual(new Uint8Array(32).fill(7));
+    // Ethereum addresses are stored lowercase and compared so.
+    const e = withPayout(f1, { chain: 'ethereum', swapRef: new Uint8Array(32).fill(1), payout: '0xABCDEF0000000000000000000000000000000001', wallet: '0x00000000000000000000000000000000000000AA' });
+    expect(recoveryPayout(e, new Uint8Array(32).fill(1))).toBe('0xabcdef0000000000000000000000000000000001');
+    expect(withPayout(f0, { chain: 'ethereum', swapRef: ref, payout: '0x00000000000000000000000000000000000000aa', wallet: '0x00000000000000000000000000000000000000AA' })).toBe(f0);
+    // Recording the wallet later removes the entry, and the field with the last one.
+    const cleared = withPayout(f1, { chain: 'solana', swapRef: ref, payout: wallet, wallet });
+    expect('payouts' in cleared).toBe(false);
+    expect(cleared).toEqual(f0);
+  });
+
+  it('an old file without the field loads in new code; a new file loads in old code', () => {
+    // Old → new: a file written before the field existed.
+    const oldText = JSON.stringify(base());
+    const loaded = readRecoveryFileWithPayouts(oldText);
+    expect(loaded.payouts).toBeUndefined();
+    expect(recoveryPayout(loaded, ref)).toBe(null);
+    expect(recoverySeed(loaded)).toEqual(new Uint8Array(32).fill(7));
+    // New → old: the frozen shape check of @xmrswap/protocol (all an old reader runs) accepts the file, and the
+    // old readers of this package still get the seed; the unknown field is carried along, not understood.
+    const f1 = withPayout(base(), { chain: 'solana', swapRef: ref, payout: 'Fresh11111111111111111111111111111111111111', wallet: 'Wa11etWa11etWa11etWa11etWa11etWa11etWa11etW' });
+    const oldReader = readRecoveryFile(writeRecoveryFile(f1));
+    expect(oldReader.format).toBe('xmrswap-recovery/1');
+    expect(recoverySeed(oldReader)).toEqual(new Uint8Array(32).fill(7));
+    expect(hex(resumeSwapKeys(recoverySeed(oldReader), 'solana', new Uint8Array(16).fill(3)).spendPub)).toBe(hex(resumeSwapKeys(new Uint8Array(32).fill(7), 'solana', new Uint8Array(16).fill(3)).spendPub));
+  });
+
+  it('refuses a malformed payouts field when reading or writing', () => {
+    const f = base();
+    for (const bad of [[], 'x', { short: 'a' }, { [refHex.toUpperCase()]: 'a' }, { [refHex]: 5 }, { [refHex]: '' }]) {
+      expect(() => readRecoveryFileWithPayouts(JSON.stringify({ ...f, payouts: bad }))).toThrow(/payout/);
+      expect(() => writeRecoveryFile({ ...f, payouts: bad } as never)).toThrow(/payout/);
+    }
+    expect(() => withPayout(f, { chain: 'solana', swapRef: new Uint8Array(31), payout: 'a', wallet: 'b' })).toThrow(/swap_ref/);
   });
 });
