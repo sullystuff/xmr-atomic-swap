@@ -5,7 +5,7 @@
 // wallet-derived key alone; and a lock refused at the protocol's cap.
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { COUNTER, SWAP_STATE } from '@xmrswap/protocol';
-import { ata, deadlinesOf, seedSigner } from '@xmrswap/sdk';
+import { ata, deadlinesOf, hex, readRecoveryFileWithPayouts, recoveryPayout, seedSigner } from '@xmrswap/sdk';
 import type { Browser, Page } from 'playwright-core';
 import { connectWallet, injectWallet, launch, saveRecoveryFile, shots, watchErrors } from './driver.js';
 import { SOL, type Stack, XMR, startStack } from './stack.js';
@@ -69,13 +69,33 @@ describe('selling XMR to a fresh payout address (11.2)', () => {
     expect(await page.getByTestId('paid-to').innerText()).toContain(fresh.slice(0, 8));
     // The maker can pause this offer: said before the take.
     await page.getByText('This maker can pause the swap for up to 1 d').first().waitFor();
-    await saveRecoveryFile(page);
+    // The payout is written into the recovery file before the take: this is the file the user saves.
+    const recoveryFile = await saveRecoveryFile(page);
     await shots(page, 'payout-field');
     await confirmAndLock(page, /^Post deposit/);
     await page.getByTestId('swap-page').waitFor();
     const ref = refOf(page);
     expect((await w.client.getSwap(ref))!.payoutAddress).toBe(fresh);
     expect(await page.getByTestId('bound-payout').innerText()).toMatch(/USDC is paid to[\s\S]*this was fixed when the offer was taken and cannot change\./);
+    // The file saved before the take records this swap's payout under the reference the swap then got on-chain.
+    const view = (await w.client.getSwap(ref))!;
+    expect(recoveryPayout(readRecoveryFileWithPayouts(recoveryFile), view.swapRef)).toBe(fresh);
+    expect(readRecoveryFileWithPayouts(recoveryFile).payouts).toEqual({ [hex(view.swapRef)]: fresh });
+    expect(await page.getByTestId('payout-in-file').innerText()).toMatch(/Your recovery file records the same address\./);
+    // A fresh profile, resumed from that file: it shows where the proceeds go and that the file says the same.
+    const context2 = await browser.newContext({ acceptDownloads: true });
+    await injectWallet(context2, w.taker);
+    const page2 = await context2.newPage();
+    const errors2 = watchErrors(page2);
+    await page2.goto(`${w.url}/#/activity`);
+    await page2.getByRole('button', { name: 'I already have one' }).click();
+    await page2.locator('input[type=file]').setInputFiles({ name: 'xmrswap-recovery.json', mimeType: 'application/json', buffer: Buffer.from(recoveryFile) });
+    await page2.locator(`a[href="#/swap/${ref}"]`).first().click();
+    expect(await page2.getByTestId('bound-payout').innerText()).toMatch(/USDC is paid to[\s\S]*Your recovery file records the same address\./);
+    expect(await page2.getByTestId('bound-payout').locator('[title]').first().getAttribute('title')).toBe(fresh);
+    await shots(page2, 'payout-resumed');
+    expect(errors2).toEqual([]);
+    await context2.close();
 
     expect(await w.stepMakers()).toEqual(['1: funded']);
     const pay = page.getByTestId('pay-xmr');

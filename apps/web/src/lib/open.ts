@@ -57,6 +57,8 @@ export interface SolanaLeg {
   payoutTokenRent?: bigint;
   /** Direction A: the watcher key to name. */
   watcher?: string | null;
+  /** A nonce reserved beforehand, so the swap's reference was known (and written to the recovery file) before this open. Never reused. */
+  swapNonce?: Uint8Array;
 }
 
 /** Build the open plans of a set of Solana legs against the offers and the caps as they stand now, refusing any whose terms changed since review. */
@@ -95,6 +97,7 @@ export async function planSolanaLegs(client: SolanaClient, taker: string, seed: 
         ...(leg.payout ? { payout: leg.payout } : {}),
         ...(leg.payoutTokenRent ? { payoutTokenRent: leg.payoutTokenRent } : {}),
         ...(leg.watcher ? { watcher: leg.watcher } : {}),
+        ...(leg.swapNonce ? { swapNonce: leg.swapNonce } : {}),
       });
     } catch (e) {
       const text = capErrorText(e, caps.get(offer.asset), leg.row.market, leg.row.direction);
@@ -143,7 +146,7 @@ export function makerHttp(maker: OfferRow['maker'], settings: Settings): MakerHt
 
 export const NO_BLOB_ROUTE = 'Ethereum swaps need the maker\'s key proofs, which are too large for any chain. Neither the relay nor a direct route to this maker\'s endpoint is available in the current connection mode, so nothing can be locked. Switch to a relay mode in Settings.';
 
-export async function openEthereum(port: EthereumPort, taker: Address, seed: Uint8Array, row: OfferRow, xmr: bigint, slippageBps: number, settings: Settings, extra: { payout?: string; watcher?: string | null } = {}): Promise<SwapView> {
+export async function openEthereum(port: EthereumPort, taker: Address, seed: Uint8Array, row: OfferRow, xmr: bigint, slippageBps: number, settings: Settings, extra: { payout?: string; watcher?: string | null; swapNonce?: Uint8Array } = {}): Promise<SwapView> {
   if (!('quote' in row.source)) throw new OpenRefused('Not an Ethereum quote.');
   const { quote, sig } = row.source;
   const client: EthereumClient = port.client;
@@ -157,7 +160,7 @@ export async function openEthereum(port: EthereumPort, taker: Address, seed: Uin
   const problem = await ethQuoteProblem(d, quote, sig, { operator: rec.operator, quoteEpoch: rec.quoteEpoch, approvalEpoch: rec.approvalEpoch, paused: rec.paused }, { now, direction: row.direction, sender: taker, cancelled });
   if (problem) throw new OpenRefused(`This quote can no longer be used (${problem}). Nothing was locked; refresh the offers.`);
 
-  const swapNonce = newSwapNonce();
+  const swapNonce = extra.swapNonce ?? newSwapNonce();
   const keys = takerSwapKeys(seed, 'ethereum', swapNonce);
   // The maker checks our proof before it approves or funds; without it the swap is rejected.
   await uploadOwnProof(http, keys.spend);

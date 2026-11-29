@@ -271,12 +271,18 @@ export function BackupStep({ heading = 'Save your recovery file' }: { heading?: 
         )
       ) : (
         <div className="grid gap-4 max-w-xl">
+          {vault.stale ? (
+            <Notice kind="warn" title="Your recovery file changed: save the updated one" id="backup-stale">
+              It now records the payout address of this swap, so a browser restored from the file can show where the proceeds go. Download the updated file and keep it in place of the old one (the old file still restores your keys). The take stays
+              disabled until the updated file is saved.
+            </Notice>
+          ) : null}
           <Field label="Passphrase for the file (optional)" hint="If set, the file is useless without it. If you forget it, the file cannot be opened by anyone and funds in an open swap can be lost." error={error}>
             {(p) => <input {...p} className="input" type="password" autoComplete="new-password" value={pass} onChange={(e) => setPass(e.target.value)} />}
           </Field>
           <div className="flex flex-wrap items-center gap-3">
             <button type="button" className={vault.downloaded ? 'btn' : 'btn btn-primary'} onClick={download} disabled={busy}>
-              {busy ? 'Preparing the file…' : vault.downloaded ? 'Download again' : 'Download recovery file'}
+              {busy ? 'Preparing the file…' : vault.downloaded ? 'Download again' : vault.stale ? 'Download updated recovery file' : 'Download recovery file'}
             </button>
             {vault.downloaded ? <span className="muted text-sm">Downloaded. Check that it is in your downloads folder, then move it somewhere safe.</span> : null}
           </div>

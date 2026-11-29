@@ -6,7 +6,7 @@
  */
 import { Connection, PublicKey } from '@solana/web3.js';
 import type { Address, ChainName, Market } from '@xmrswap/protocol';
-import type { DerivedKeys } from '@xmrswap/core-wasm';
+import { type DerivedKeys, ethSwapId } from '@xmrswap/core-wasm';
 import { type ApprovalResponseSolana, type Message, PROGRAM_HASH, SESSION_BUDGET_LAMPORTS } from '@xmrswap/protocol';
 import {
   EthereumClient,
@@ -25,6 +25,9 @@ import {
   contactKeys,
   fromBase64,
   hex,
+  newSwapNonce,
+  swapPda,
+  unhex,
   keyBytes,
   legSettled,
   openFromMaker,
@@ -90,6 +93,8 @@ export interface LegRequest {
   payout?: string;
   payoutTokenRent?: bigint;
   watcher?: string | null;
+  /** The nonce reserved when the payout was written to the recovery file. */
+  swapNonce?: Uint8Array;
 }
 
 /** The page's verdict on a payout address (SPEC 11.2). */
@@ -125,6 +130,8 @@ export interface AppDeps {
   /** What the wallet-key message needs from the chain: the cluster's genesis hash and the wallet's swaps. */
   walletKeyChain?: (wallet: string) => Promise<{ genesisHash: string; swaps: KnownSwap[] }>;
   fetchRelease?: () => Promise<ServedRelease | null>;
+  /** The reference a swap will have, from its taker and nonce (tests: jsdom cannot derive a Solana address). */
+  swapRefFor?: (chain: ChainName, taker: string, swapNonce: Uint8Array) => Uint8Array;
   programBuild?: () => Promise<ProgramBuild>;
   upgrade?: () => Promise<{ solana: UpgradeStatus; ethereum: UpgradeStatus }>;
   makerProof?: (s: SwapView) => Promise<ProofResult>;
@@ -416,7 +423,7 @@ export class App {
     const errors: (string | null)[] = [];
     for (const leg of legs) {
       try {
-        opened.push(await openEthereum(port, w.ethereum.address, seed, leg.row, leg.xmr, slippageBps, this.settings.get(), { ...(leg.payout ? { payout: leg.payout } : {}), ...(leg.watcher ? { watcher: leg.watcher } : {}) }));
+        opened.push(await openEthereum(port, w.ethereum.address, seed, leg.row, leg.xmr, slippageBps, this.settings.get(), { ...(leg.payout ? { payout: leg.payout } : {}), ...(leg.watcher ? { watcher: leg.watcher } : {}), ...(leg.swapNonce ? { swapNonce: leg.swapNonce } : {}) }));
         errors.push(null);
       } catch (e) {
         opened.push(null);
@@ -426,16 +433,44 @@ export class App {
     return { opened, errors };
   }
 
+  private reservation: { key: string; nonce: Uint8Array; ref: Uint8Array } | null = null;
+  /**
+   * Selling XMR to a fresh payout address: fix the swap's nonce now, so its reference is known,
+   * and write the payout into the recovery file before the take. The file is then out of date
+   * until it is downloaded and confirmed again, which keeps the take disabled like any other
+   * unsaved backup. `null` (or the taking wallet itself) withdraws a note made for a swap that
+   * was not opened.
+   */
+  reservePayout(row: OfferRow, payout: string | null): void {
+    const taker = this.wallets.get()[row.chain]?.address ?? null;
+    const same = (x: string, y: string): boolean => (row.chain === 'ethereum' ? x.toLowerCase() === y.toLowerCase() : x === y);
+    if (!payout || !taker || !this.vault.hasSeed || row.direction !== 1 || same(payout, taker)) {
+      if (this.reservation) this.vault.dropPayout(this.reservation.ref);
+      this.reservation = null;
+      return;
+    }
+    const key = `${row.id}|${taker}`;
+    if (this.reservation?.key !== key) {
+      if (this.reservation) this.vault.dropPayout(this.reservation.ref);
+      const nonce = newSwapNonce();
+      const ref = this.deps.swapRefFor ? this.deps.swapRefFor(row.chain, taker, nonce) : row.chain === 'solana' ? Uint8Array.from(swapPda(this.settings.get().programId, taker, nonce).toBytes()) : ethSwapId(unhex(taker), nonce);
+      this.reservation = { key, nonce, ref };
+    }
+    this.vault.notePayout(row.chain, this.reservation.ref, payout, taker);
+  }
+
   /**
    * Open one swap. `acknowledged` is the checkbox of the confirmation screen. Selling XMR, `payout`
    * names where the proceeds go (default: the taking wallet); buying, `watcher` names a watcher the
    * user chose. Returns the swap's reference.
    */
   async openSwap(a: { row: OfferRow; xmr: bigint; destination: string; acknowledged: boolean; slippageBps?: number; payout?: string; payoutTokenRent?: bigint; watcher?: WatcherNote }): Promise<string> {
+    // The payout is in the recovery file before the take: a note made only now leaves the file unsaved, and the gate below refuses.
+    if (a.row.direction === 1) this.reservePayout(a.row, a.payout ?? null);
     this.assertMayLock(a.acknowledged);
     if (this.programBuild.get()?.status === 'mismatch') throw new OpenRefused(PROGRAM_MISMATCH);
     if (a.watcher && a.row.freezeWindow === 0) throw new OpenRefused('This offer accepts no watcher. Nothing was locked.');
-    const leg: LegRequest = { row: a.row, xmr: a.xmr, ...(a.row.direction === 1 && a.payout ? { payout: a.payout } : {}), ...(a.payoutTokenRent ? { payoutTokenRent: a.payoutTokenRent } : {}), ...(a.row.direction === 0 && a.watcher ? { watcher: a.watcher.address } : {}) };
+    const leg: LegRequest = { row: a.row, xmr: a.xmr, ...(a.row.direction === 1 && a.payout ? { payout: a.payout } : {}), ...(a.payoutTokenRent ? { payoutTokenRent: a.payoutTokenRent } : {}), ...(a.row.direction === 0 && a.watcher ? { watcher: a.watcher.address } : {}), ...(a.row.direction === 1 && this.reservation ? { swapNonce: this.reservation.nonce } : {}) };
     let r: OpenResult;
     try {
       r = await this.openLegs([leg], [[0]], a.slippageBps ?? 0);
@@ -446,6 +481,8 @@ export class App {
     const view = r.opened[0];
     if (!view) throw new OpenRefused(r.errors[0] ?? 'The swap did not open. Nothing was locked.');
     this.adopt(view, { market: a.row.market, destination: a.destination, ...(view.payoutAddress && view.payoutAddress !== view.taker ? { payout: view.payoutAddress } : {}), ...(a.watcher && view.watcherAddress ? { watcher: { url: a.watcher.url, solana: a.watcher.solana, address: a.watcher.address } } : {}) });
+    // The nonce is spent: the note stays in the file with the swap.
+    this.reservation = null;
     void this.refreshRegistry();
     return swapRefOf(view);
   }

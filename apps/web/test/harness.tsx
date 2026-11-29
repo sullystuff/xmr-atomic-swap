@@ -60,6 +60,8 @@ export function makeRig(o: { rows?: OfferRow[]; chain?: ModelChain; kv?: MemoryK
     readRegistry: async () => ({ makers: rows.map((r) => r.maker), rows, discarded: [], caps: o.caps ?? {}, now: { solana: chain.now_, ethereum: null } }),
     fetchRelease: async () => o.release ?? null,
     programBuild: async () => o.programBuild ?? { status: 'unpublished', hash: 'ab'.repeat(32), published: null },
+    // jsdom cannot derive a Solana address: the reference a reserved nonce gives is the nonce twice, here and in the opener below.
+    swapRefFor: (_chain, _taker, nonce) => Uint8Array.from([...nonce, ...nonce]),
     ...(o.extra ?? {}),
     upgrade: async () => ({ solana: o.upgrade ?? { frozen: false, authority: 'UpgradeAuthority1111' }, ethereum: { frozen: null, authority: null } }),
     openLegs: async (legs) => {
@@ -72,7 +74,7 @@ export function makeRig(o: { rows?: OfferRow[]; chain?: ModelChain; kv?: MemoryK
         opened: legs.map((l) => {
           opened.push({ offer: l.row.id, xmr: l.xmr });
           requests.push(l);
-          return chain.open({ xmr: l.xmr, price: l.row.basePrice, makerPda: l.row.maker.pda, mode: l.row.mode, direction: l.row.direction, depBps: l.row.depBps, wZ: l.row.freezeWindow, dC: l.row.claimDelay, ...(l.payout ? { payout: l.payout } : {}), ...(l.watcher ? { watcher: l.watcher } : {}) }).view;
+          return chain.open({ xmr: l.xmr, price: l.row.basePrice, makerPda: l.row.maker.pda, mode: l.row.mode, direction: l.row.direction, depBps: l.row.depBps, wZ: l.row.freezeWindow, dC: l.row.claimDelay, ...(l.payout ? { payout: l.payout } : {}), ...(l.watcher ? { watcher: l.watcher } : {}), ...(l.swapNonce ? { nonce: l.swapNonce, swapRef: Uint8Array.from([...l.swapNonce, ...l.swapNonce]) } : {}) }).view;
         }),
         errors: legs.map(() => null),
       };

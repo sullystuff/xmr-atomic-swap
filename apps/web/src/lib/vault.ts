@@ -15,7 +15,8 @@
  */
 import { deriveKeys, passphraseOpen, passphraseSeal } from '@xmrswap/core-wasm';
 import type { ChainName, RecoveryFile, RecoveryFilePlain } from '@xmrswap/protocol';
-import { type WalletKeyContext, walletKeyRecoveryFile, createRecoveryFile, encryptRecoveryFile, fromBase64, hex, isEncrypted, matchesDeployment, readRecoveryFile, recoverySeed, toBase64, unhex, withWallet, writeRecoveryFile } from '@xmrswap/sdk';
+import type { WithPayouts } from '@xmrswap/sdk';
+import { type WalletKeyContext, walletKeyRecoveryFile, createRecoveryFile, encryptRecoveryFile, fromBase64, hex, isEncrypted, matchesDeployment, readRecoveryFileWithPayouts, recoverySeed, toBase64, unhex, withPayout, withWallet, writeRecoveryFile } from '@xmrswap/sdk';
 import { type KV, local } from './storage.js';
 
 const SESSION_KEY = 'xmrswap.seed';
@@ -31,6 +32,10 @@ interface Meta {
   wallets: { solana: string[]; ethereum: string[] };
   /** Set when the seed is derived from a wallet signature (SPEC 11.3): which wallet and deployment. Never the signature. */
   walletKey?: WalletKeyContext;
+  /** `swap_ref` (hex) → payout address, for sell-XMR swaps paid to an address other than the taking wallet. Part of the recovery file. */
+  payouts?: Record<string, string>;
+  /** The payouts in the file as it was last downloaded or loaded: an entry missing from it means the saved file is out of date. */
+  filePayouts?: Record<string, string>;
 }
 
 export interface VaultState {
@@ -46,6 +51,8 @@ export interface VaultState {
   tag: string | null;
   /** How the seed is backed up: by the recovery file (the default), or by the wallet whose signature derives it. */
   mode: 'file' | 'wallet' | null;
+  /** The recovery file gained a payout address since it was last saved: it must be downloaded and confirmed again before the next lock or take. */
+  stale: boolean;
 }
 
 /** A public fingerprint of a seed: part of a derived public key, never the seed itself. */
@@ -56,7 +63,7 @@ export class Vault {
   private meta: Meta | null = null;
   private sealed = false;
   private listeners = new Set<() => void>();
-  private snapshot: VaultState = { unlocked: false, sealedOnDevice: false, downloaded: false, backedUp: false, tag: null, mode: null };
+  private snapshot: VaultState = { unlocked: false, sealedOnDevice: false, downloaded: false, backedUp: false, tag: null, mode: null, stale: false };
 
   constructor(
     private readonly kv: KV,
@@ -68,14 +75,24 @@ export class Vault {
     return () => this.listeners.delete(f);
   };
   getState = (): VaultState => this.snapshot;
+  /** A payout recorded since the file was last saved. With a wallet-derived key the wallet is the backup, so nothing is ever out of date. */
+  private isStale(): boolean {
+    const m = this.meta;
+    // Out of date only if a file was saved before: a first download simply contains everything.
+    if (!m || this.seed === null || m.walletKey || !m.downloaded) return false;
+    const saved = m.filePayouts ?? {};
+    return Object.entries(m.payouts ?? {}).some(([ref, to]) => saved[ref] !== to);
+  }
   private emit(): void {
+    const stale = this.isStale();
     this.snapshot = {
       unlocked: this.seed !== null,
       sealedOnDevice: this.sealed,
-      downloaded: this.meta?.downloaded ?? false,
-      backedUp: this.seed !== null && (this.meta?.confirmed ?? false),
+      downloaded: (this.meta?.downloaded ?? false) && !stale,
+      backedUp: this.seed !== null && (this.meta?.confirmed ?? false) && !stale,
       tag: this.meta?.tag ?? null,
       mode: this.seed === null ? null : this.meta?.walletKey ? 'wallet' : 'file',
+      stale,
     };
     for (const f of this.listeners) f();
   }
@@ -103,6 +120,10 @@ export class Vault {
     if (fromFile) {
       this.meta.downloaded = true;
       this.meta.confirmed = true;
+      // What the file records about payouts is kept, and is by definition saved.
+      const recorded = (file as WithPayouts | undefined)?.payouts ?? {};
+      this.meta.payouts = { ...(this.meta.payouts ?? {}), ...recorded };
+      this.meta.filePayouts = { ...(this.meta.filePayouts ?? {}), ...recorded };
     }
     local.set(META_KEY, this.meta);
     try {
@@ -152,21 +173,55 @@ export class Vault {
     return this.meta?.wallets ?? { solana: [], ethereum: [] };
   }
 
+  /**
+   * Record where a sell-XMR swap pays, in the recovery file (only a payout that differs from the
+   * taking wallet is recorded; naming the wallet removes the entry). A new entry makes the saved
+   * file out of date: `backedUp` turns false until the updated file is downloaded and confirmed.
+   */
+  notePayout(chain: ChainName, swapRef: Uint8Array, payout: string, wallet: string): void {
+    if (!this.meta) return;
+    const next = withPayout({ payouts: this.meta.payouts ?? {} } as unknown as WithPayouts, { chain, swapRef, payout, wallet }).payouts ?? {};
+    if (JSON.stringify(next) === JSON.stringify(this.meta.payouts ?? {})) return;
+    this.meta.payouts = next;
+    local.set(META_KEY, this.meta);
+    this.emit();
+  }
+  /** Forget a payout noted for a swap that was never opened. */
+  dropPayout(swapRef: Uint8Array): void {
+    const ref = hex(swapRef);
+    if (!this.meta?.payouts || !(ref in this.meta.payouts)) return;
+    const { [ref]: _gone, ...rest } = this.meta.payouts;
+    this.meta.payouts = rest;
+    local.set(META_KEY, this.meta);
+    this.emit();
+  }
+  /** The payout address the recovery file records for a swap (`swap_ref` in hex), or `null`. */
+  payoutFor(refHex: string): string | null {
+    return this.meta?.payouts?.[refHex] ?? null;
+  }
+  private withPayouts<F extends RecoveryFile>(file: F): F {
+    const payouts = this.meta?.payouts ?? {};
+    return Object.keys(payouts).length ? { ...file, payouts: { ...payouts } } : file;
+  }
+
   /** The text of the recovery file, optionally sealed under a passphrase (takes about a second). */
   fileText(passphrase?: string): string {
     const seed = this.requireSeed();
     const d = this.deployment();
-    if (this.meta?.walletKey && !passphrase) return writeRecoveryFile(walletKeyRecoveryFile(this.meta.walletKey, seed, d, new Date(this.meta.createdAt)));
-    if (this.meta?.walletKey) return writeRecoveryFile(encryptRecoveryFile(walletKeyRecoveryFile(this.meta.walletKey, seed, d, new Date(this.meta.createdAt)), passphrase!));
+    if (this.meta?.walletKey && !passphrase) return writeRecoveryFile(this.withPayouts(walletKeyRecoveryFile(this.meta.walletKey, seed, d, new Date(this.meta.createdAt))));
+    if (this.meta?.walletKey) return writeRecoveryFile(this.withPayouts(encryptRecoveryFile(walletKeyRecoveryFile(this.meta.walletKey, seed, d, new Date(this.meta.createdAt)), passphrase!)));
     let file: RecoveryFilePlain = createRecoveryFile({ seed, programId: d.programId, contract: d.contract, createdAt: new Date(this.meta?.createdAt ?? Date.now()) });
     for (const a of this.meta?.wallets.solana ?? []) file = withWallet(file, 'solana', a);
     for (const a of this.meta?.wallets.ethereum ?? []) file = withWallet(file, 'ethereum', a);
-    return writeRecoveryFile(passphrase ? encryptRecoveryFile(file, passphrase) : file);
+    return writeRecoveryFile(this.withPayouts<RecoveryFile>(passphrase ? encryptRecoveryFile(file, passphrase) : file));
   }
 
   /** The download was handed to the browser. The user still has to confirm that the file is saved. */
   markDownloaded(): void {
     if (!this.meta) return;
+    // A file that replaces an out-of-date one has to be confirmed as saved again.
+    if (this.isStale()) this.meta.confirmed = false;
+    this.meta.filePayouts = { ...(this.meta.payouts ?? {}) };
     this.meta.downloaded = true;
     local.set(META_KEY, this.meta);
     this.emit();
@@ -174,7 +229,7 @@ export class Vault {
 
   /** The user's statement that the file is saved somewhere safe. Only possible after a download. */
   confirmSaved(confirmed: boolean): void {
-    if (!this.meta || !this.meta.downloaded) return;
+    if (!this.meta || !this.meta.downloaded || this.isStale()) return;
     this.meta.confirmed = confirmed;
     local.set(META_KEY, this.meta);
     this.emit();
@@ -185,7 +240,7 @@ export class Vault {
    * contract (the keys derive correctly, but the user is probably looking at the wrong chain state).
    */
   load(text: string, passphrase?: string): { warning: string | null } {
-    const file = readRecoveryFile(text);
+    const file = readRecoveryFileWithPayouts(text);
     if (isEncrypted(file) && !passphrase) throw new Error('This recovery file is protected by a passphrase. Type it to open the file.');
     let seed: Uint8Array;
     try {

@@ -1,7 +1,7 @@
 /** One swap, before the lock: review, the offer's warnings, the recovery file, then the full-screen confirmation (SPEC 8.2 "Swap"). */
 import { capsRefusal } from '@xmrswap/protocol';
 import { type Pricing, type WatchInfo, isCapReached } from '@xmrswap/sdk';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { PROGRAM_MISMATCH, type PayoutVerdict } from '../lib/app.js';
 import { NOT_OPEN_TITLE, capRefusalText, capsLine, capsState, notOpenText } from '../lib/caps.js';
 import { ASSET_LABEL, bpsPercent, formatAsset, formatDuration, formatPrice, formatTime, formatUnits, formatXmrAmount, looksLikeXmrAddress, parseXmr } from '../lib/format.js';
@@ -102,6 +102,21 @@ export function NewSwapPage({ offerId }: { offerId: string }) {
     };
   }, [app, row?.id, selling, payoutTyped, fresh]);
   const verdict = fresh && payoutCheck && payoutCheck.for === payoutTyped ? payoutCheck.verdict : null;
+  // A fresh payout address that passed the check is written into the recovery file before the take
+  // (the swap's reference is fixed for that now); the updated file must be saved before the take is enabled.
+  const noted = fresh && verdict !== null && verdict.verdict !== 'refuse' ? payoutTyped : null;
+  const opened = useRef(false);
+  useEffect(() => {
+    if (!row || !selling || opened.current) return;
+    app.reservePayout(row, noted);
+  }, [app, row?.id, selling, noted, ownAddress, vault.unlocked]);
+  useEffect(
+    () => () => {
+      // Leaving without taking the offer: the note is withdrawn.
+      if (row && !opened.current) app.reservePayout(row, null);
+    },
+    [app, row?.id],
+  );
   const tokenRent = verdict && verdict.tokenAccountMissing && row && isUsdc(row.market) ? verdict.tokenAccountRent : 0n;
 
   useEffect(() => {
@@ -186,10 +201,12 @@ export function NewSwapPage({ offerId }: { offerId: string }) {
     setBusy(true);
     setError(null);
     try {
+      opened.current = true;
       const refId = await app.openSwap({ row, xmr, destination: dest.trim(), acknowledged: true, ...(fresh ? { payout: payoutTyped } : {}), ...(tokenRent > 0n ? { payoutTokenRent: tokenRent } : {}), ...(watcherNote ? { watcher: watcherNote } : {}) });
       setConfirming(false);
       navigate('swap', refId);
     } catch (e) {
+      opened.current = false;
       // The offers and caps are read again when the dialog closes, so the reason stays on screen until the user has read it.
       setError(e instanceof Error ? e.message : String(e));
     } finally {

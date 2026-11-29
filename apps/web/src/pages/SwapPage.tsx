@@ -1,6 +1,6 @@
 /** One swap in progress: what state the money is in, the next deadline, and what the tab is doing about it. */
 import { B_ADDRESS_MIN_LEFT_SECS, MONERO_LOCK_WINDOW, type Market, SWAP_STATE } from '@xmrswap/protocol';
-import { type Refusal, deadlinesOf, endedInClaim, endedInRefund } from '@xmrswap/sdk';
+import { type Refusal, deadlinesOf, endedInClaim, endedInRefund, hex } from '@xmrswap/sdk';
 import { useState } from 'react';
 import type { Tracked } from '../lib/engine.js';
 import { ASSET_LABEL, CHAIN_LABEL, formatAsset, formatDuration, formatTime, formatXmrAmount, looksLikeXmrAddress } from '../lib/format.js';
@@ -470,6 +470,16 @@ export function SwapPage({ swapRef }: { swapRef: string }) {
           {!buying && shown?.payoutAddress ? (
             <span className="block" data-testid="bound-payout">
               {asset} is paid to {shown.payoutAddress === shown.taker ? 'the wallet that took the offer' : <Copyable value={shown.payoutAddress} label="payout address" />}; this was fixed when the offer was taken and cannot change.
+              {(() => {
+                const filed = app.vault.payoutFor(hex(shown.swapRef));
+                if (!filed) return null;
+                const same = shown.chain === 'ethereum' ? filed.toLowerCase() === shown.payoutAddress.toLowerCase() : filed === shown.payoutAddress;
+                return same ? (
+                  <span data-testid="payout-in-file"> Your recovery file records the same address.</span>
+                ) : (
+                  <strong data-testid="payout-in-file"> Your recovery file records a different address for this swap ({filed}). The chain decides: the address above is where the {asset} goes.</strong>
+                );
+              })()}
             </span>
           ) : null}
         </p>

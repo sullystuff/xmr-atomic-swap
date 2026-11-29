@@ -4,7 +4,9 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { type AssetCaps, SWAP_STATE, WALLET_KEY_WARNINGS } from '@xmrswap/protocol';
-import { CapReached, type SwapView, deadlinesOf, init, seedSigner, signWatchAck } from '@xmrswap/sdk';
+import { CapReached, type SwapView, deadlinesOf, hex, init, readRecoveryFileWithPayouts, recoveryPayout, seedSigner, signWatchAck } from '@xmrswap/sdk';
+import { swapRefOf } from '../src/lib/ports.js';
+import { BACKUP_BLOCKER } from '../src/lib/gates.js';
 import { PROGRAM_MISMATCH, type PayoutVerdict } from '../src/lib/app.js';
 import { NOT_OPEN_TITLE, capErrorText, capRefusalText, capsLine, capsState } from '../src/lib/caps.js';
 import { formatTime } from '../src/lib/format.js';
@@ -27,6 +29,16 @@ const DAY = 86_400;
 
 async function review(user: ReturnType<typeof userEvent.setup>, label: string, xmr: string) {
   await user.type(await screen.findByLabelText(label), xmr);
+}
+
+
+/** Save the updated recovery file, as the page asks once a payout address was written into it. */
+async function saveUpdatedFile(user: ReturnType<typeof userEvent.setup>) {
+  await screen.findByText('Your recovery file changed: save the updated one');
+  await user.click(screen.getByRole('button', { name: 'Download updated recovery file' }));
+  const saved = screen.getByRole('checkbox', { name: /I saved the recovery file/ });
+  await waitFor(() => expect(disabled(saved)).toBe(false));
+  await user.click(saved);
 }
 
 // =====================================================================================  CAPS
@@ -177,6 +189,7 @@ describe('11.2 fresh payout address when selling XMR', () => {
     await user.type(screen.getByLabelText('Your XMR refund address'), DEST);
     fireEvent.change(screen.getByLabelText('Pay the SOL to another address (optional)'), { target: { value: FRESH } });
     await waitFor(() => expect(screen.getByTestId('paid-to').textContent).toContain(FRESH.slice(0, 8)));
+    await saveUpdatedFile(user);
     await waitFor(() => expect(disabled(screen.getByTestId('lock-button'))).toBe(false));
     await user.click(screen.getByTestId('lock-button'));
     await user.click(within(screen.getByRole('dialog')).getByRole('checkbox'));
@@ -210,6 +223,7 @@ describe('11.2 fresh payout address when selling XMR', () => {
     await user.type(screen.getByLabelText('Your XMR refund address'), DEST);
     fireEvent.change(screen.getByLabelText('Pay the SOL to another address (optional)'), { target: { value: FRESH } });
     expect((await screen.findByText('This address is not an ordinary wallet')).closest('.notice')!.textContent).toMatch(/controlled by another program/);
+    await saveUpdatedFile(user);
     await waitFor(() => expect(disabled(screen.getByTestId('lock-button'))).toBe(false));
   });
 
@@ -224,11 +238,143 @@ describe('11.2 fresh payout address when selling XMR', () => {
     const note = (await screen.findByText('This address has no USDC account yet')).closest('.notice')!;
     expect(note.textContent).toMatch(/whoever sends the claim pays for it: 0\.002039 SOL of account rent\. This page's session key sends the claim, so that amount is added to what the lock forwards to it/);
     expect(note.textContent).toMatch(/the proceeds are not lost: they stay parked for the payout address and anyone can deliver them/);
+    await saveUpdatedFile(user);
     await waitFor(() => expect(disabled(screen.getByTestId('lock-button'))).toBe(false));
     await user.click(screen.getByTestId('lock-button'));
     await user.click(within(screen.getByRole('dialog')).getByRole('checkbox'));
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^Post deposit/ }));
     await waitFor(() => expect(rig.requests[0]).toMatchObject({ payout: FRESH, payoutTokenRent: 2_039_280n }));
+  });
+
+  describe('the payout address is in the recovery file (optional field `payouts`)', () => {
+    const OTHER = seedSigner(new Uint8Array(32).fill(89)).publicKey;
+    const refHex = (v: SwapView) => hex(v.swapRef);
+    async function sellTo(user: ReturnType<typeof userEvent.setup>, rig: ReturnType<typeof makeRig>, to: string) {
+      await review(user, 'XMR to sell', '1');
+      await user.type(screen.getByLabelText('Your XMR refund address'), DEST);
+      fireEvent.change(screen.getByLabelText('Pay the SOL to another address (optional)'), { target: { value: to } });
+      await waitFor(() => expect(rig.app.vault.getState().stale).toBe(true));
+    }
+    async function take(user: ReturnType<typeof userEvent.setup>) {
+      await waitFor(() => expect(disabled(screen.getByTestId('lock-button'))).toBe(false));
+      await user.click(screen.getByTestId('lock-button'));
+      await user.click(within(screen.getByRole('dialog')).getByRole('checkbox'));
+      await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^Post deposit/ }));
+      await screen.findByTestId('bound-payout');
+    }
+
+    it('is written before the take; the take stays disabled until the updated file is saved; a later swap adds an entry and asks again', async () => {
+      const user = userEvent.setup();
+      const rig = sell();
+      await mount(rig, `#/swap/new/${rig.rows[0]!.id}`);
+      rig.backup();
+      expect(readRecoveryFileWithPayouts(rig.app.vault.fileText()).payouts).toBeUndefined();
+      await sellTo(user, rig, FRESH);
+      // Written already, nothing taken, and the take is refused until the updated file is saved.
+      const before = readRecoveryFileWithPayouts(rig.app.vault.fileText());
+      expect(Object.values(before.payouts!)).toEqual([FRESH]);
+      expect(rig.requests).toHaveLength(0);
+      expect(rig.app.vault.getState()).toMatchObject({ backedUp: false, downloaded: false, stale: true });
+      expect(disabled(screen.getByTestId('lock-button'))).toBe(true);
+      expect(screen.getByText(BACKUP_BLOCKER)).toBeTruthy();
+      expect(document.getElementById('backup-stale')!.textContent).toMatch(/It now records the payout address of this swap.*The take stays disabled until the updated file is saved\./);
+      await expect(rig.app.openSwap({ row: rig.rows[0]!, xmr: XMR, destination: DEST, acknowledged: true, payout: FRESH })).rejects.toThrow(/Save your recovery file first/);
+      // Downloaded but not confirmed is still not saved.
+      await user.click(screen.getByRole('button', { name: 'Download updated recovery file' }));
+      await waitFor(() => expect(rig.app.vault.getState()).toMatchObject({ backedUp: false, downloaded: true, stale: false }));
+      expect(disabled(screen.getByTestId('lock-button'))).toBe(true);
+      await user.click(screen.getByRole('checkbox', { name: /I saved the recovery file/ }));
+      await take(user);
+      // The entry written before the take is the entry of the swap that opened.
+      const first = [...rig.chain.swaps.values()][0]!;
+      expect(first.payoutAddress).toBe(FRESH);
+      expect(before.payouts).toEqual({ [refHex(first)]: FRESH });
+      expect(recoveryPayout(before, first.swapRef)).toBe(FRESH);
+      expect((await screen.findByTestId('payout-in-file')).textContent).toBe(' Your recovery file records the same address.');
+      expect(rig.app.vault.getState()).toMatchObject({ backedUp: true, stale: false });
+
+      // A later swap to another address: the file changes again and must be saved again.
+      cleanup();
+      await mount(rig, `#/swap/new/${rig.rows[0]!.id}`);
+      await sellTo(user, rig, OTHER);
+      expect(disabled(screen.getByTestId('lock-button'))).toBe(true);
+      await saveUpdatedFile(user);
+      await take(user);
+      const second = [...rig.chain.swaps.values()][1]!;
+      expect(readRecoveryFileWithPayouts(rig.app.vault.fileText()).payouts).toEqual({ [refHex(first)]: FRESH, [refHex(second)]: OTHER });
+    });
+
+    it('clearing the address before the take withdraws the note: the saved file is current again', async () => {
+      const user = userEvent.setup();
+      const rig = sell();
+      await mount(rig, `#/swap/new/${rig.rows[0]!.id}`);
+      rig.backup();
+      await sellTo(user, rig, FRESH);
+      fireEvent.change(screen.getByLabelText('Pay the SOL to another address (optional)'), { target: { value: '' } });
+      await waitFor(() => expect(rig.app.vault.getState()).toMatchObject({ backedUp: true, stale: false }));
+      expect(readRecoveryFileWithPayouts(rig.app.vault.fileText()).payouts).toBeUndefined();
+      // The taking wallet itself is never recorded.
+      fireEvent.change(screen.getByLabelText('Pay the SOL to another address (optional)'), { target: { value: TAKER } });
+      await new Promise((r) => setTimeout(r, 300));
+      expect(rig.app.vault.getState().stale).toBe(false);
+    });
+
+    it('a fresh profile resumed from the file shows the recorded payout; a file without the field loads as before', async () => {
+      const user = userEvent.setup();
+      const rig = sell();
+      await mount(rig, `#/swap/new/${rig.rows[0]!.id}`);
+      rig.backup();
+      await sellTo(user, rig, FRESH);
+      await saveUpdatedFile(user);
+      await take(user);
+      const text = rig.app.vault.fileText('a passphrase');
+      const view = [...rig.chain.swaps.values()][0]!;
+      cleanup();
+
+      // Another browser: nothing but the chain and the (passphrase-protected) file.
+      localStorage.clear();
+      sessionStorage.clear();
+      const fresh = makeRig({ chain: rig.chain, rows: rig.rows });
+      await mount(fresh, `#/swap/${swapRefOf(view)}`);
+      act(() => void fresh.app.vault.load(text, 'a passphrase'));
+      await fresh.pass();
+      expect(fresh.app.vault.getState()).toMatchObject({ backedUp: true, stale: false });
+      expect(fresh.app.vault.payoutFor(refHex(view))).toBe(FRESH);
+      const bound = await screen.findByTestId('bound-payout');
+      expect(within(bound).getByTitle(FRESH)).toBeTruthy();
+      expect(within(bound).getByTestId('payout-in-file').textContent).toBe(' Your recovery file records the same address.');
+      cleanup();
+
+      // A file from before the field existed: loads, and the page simply shows what the chain says.
+      localStorage.clear();
+      sessionStorage.clear();
+      const old = makeRig({ chain: rig.chain, rows: rig.rows });
+      await mount(old, `#/swap/${swapRefOf(view)}`);
+      old.backup();
+      await old.pass();
+      expect(within(await screen.findByTestId('bound-payout')).getByTitle(FRESH)).toBeTruthy();
+      expect(screen.queryByTestId('payout-in-file')).toBeNull();
+      expect(old.app.vault.getState()).toMatchObject({ backedUp: true, stale: false });
+    });
+
+    it('a file that records another address than the chain is said plainly: the chain decides', async () => {
+      const rig = sell();
+      const { view } = rig.chain.open({ direction: 1, payout: FRESH });
+      await mount(rig, `#/swap/${swapRefOf(view)}`);
+      rig.backup();
+      act(() => rig.app.vault.notePayout('solana', view.swapRef, OTHER, TAKER));
+      await rig.pass();
+      expect((await screen.findByTestId('payout-in-file')).textContent).toMatch(/records a different address for this swap .*The chain decides: the address above is where the SOL goes\./);
+    });
+
+    it('with a wallet-derived key the wallet is the backup: the payout is in an exported file but never blocks the take', () => {
+      const rig = sell();
+      rig.app.vault.adoptWalletSeed(new Uint8Array(32).fill(9), { chain: 'solana', wallet: TAKER, genesisHash: 'G'.repeat(44), programId: rig.app.settings.get().programId, site: 'https://swap.example' });
+      const ref = new Uint8Array(32).fill(7);
+      rig.app.vault.notePayout('solana', ref, FRESH, TAKER);
+      expect(rig.app.vault.getState()).toMatchObject({ backedUp: true, stale: false, mode: 'wallet' });
+      expect(recoveryPayout(readRecoveryFileWithPayouts(rig.app.vault.fileText()), ref)).toBe(FRESH);
+    });
   });
 
   it('parked proceeds get a visible "deliver" action that the taking wallet can send but not redirect', async () => {

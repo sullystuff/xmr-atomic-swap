@@ -52,6 +52,7 @@ export interface LockOpts {
   dC?: number;
   seed?: Uint8Array;
   nonce?: Uint8Array;
+  swapRef?: Uint8Array;
   makerPda?: string;
   chain?: ChainName;
   /** Direction B: the payout address (default: the taker). */
@@ -137,7 +138,7 @@ export class ModelChain implements ChainPort {
     const keys = takerSwapKeys(o.seed ?? TAKER_SEED, this.chain, nonce);
     const args = { xmr, offerMode: o.mode ?? 0, approval: false, amount, ...(this.chain === 'ethereum' ? { wA: o.wA ?? 120, wN: 1800, dC: o.dC ?? 10_800, wC: 5400 } : { wA: o.wA ?? 60, wN: 600, dC: o.dC ?? 3600, wC: 1800 }), wF: 604_800, depth: o.depth ?? 2, depBps: o.depBps ?? 100, wZ: o.wZ ?? 0, ...(direction === 1 ? { payout: o.payout && o.payout !== TAKER ? ('other' as const) : ('taker' as const) } : {}), ...(o.watcher ? { watcher: true } : {}) };
     const fx = apply(this.chain, NO_SWAP, { name: direction === 0 ? 'lock' : 'take', args }, 'taker', this.now_);
-    const swapRef = new Uint8Array(32).fill(200 + this.counter);
+    const swapRef = o.swapRef ?? new Uint8Array(32).fill(200 + this.counter);
     const share = fx.swap.state === SWAP_STATE.ACTIVE ? this.newShare() : null;
     const view: SwapView = {
       ...fx.swap,
