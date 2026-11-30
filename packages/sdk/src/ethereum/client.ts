@@ -7,7 +7,8 @@
  * provider, anvil, or a fake in tests. The client holds no key.
  */
 import type { EthApproval, EthQuote } from '@xmrswap/core-wasm';
-import { type Address, type AssetCaps, ETH_NATIVE, type Hex, IXmrSwapAbi, SWAP_FLAG } from '@xmrswap/protocol';
+import { type Address, type AssetCaps, ETH_NATIVE, type Hex, IXmrSwapAbi, type ProtocolFee, SWAP_FLAG } from '@xmrswap/protocol';
+import { checkedFee } from '../registry/fee.js';
 import { type Abi, decodeErrorResult, decodeEventLog, decodeFunctionData, decodeFunctionResult, encodeFunctionData } from 'viem';
 import { type EthSwapStruct, type SwapView, viewFromEthereum } from '../machine/view.js';
 import { EMPTY_ETH_APPROVAL, approvalMessage, quoteMessage } from '../signing/eip712.js';
@@ -228,14 +229,21 @@ export class XmrSwapContract {
     takerKeys: TakerKeysArg;
     approval?: { approval: EthApproval; sig: Bytes };
     payout: Address;
+    /**
+     * Amendment 2: the highest protocol fee the taker accepts (it pays the fee in direction B).
+     * A take while the fee in force is higher reverts with `FeeAboveMax`. Pass the fee read when
+     * the figures were shown (`getFee().feeBps`), so a raise is refused, not absorbed.
+     */
+    maxFeeBps: number;
   }): EthCall {
     if (p.swapNonce.length !== 16) throw new SdkError('BadNonce', 'a swap nonce is 16 bytes');
     const payout = p.payout.toLowerCase();
     if (!/^0x[0-9a-f]{40}$/.test(payout) || payout === ZERO_ADDRESS || payout === this.address) throw new SdkError('PayoutInvalid', 'the payout address is zero, malformed or the contract itself');
+    if (!Number.isInteger(p.maxFeeBps) || p.maxFeeBps < 0 || p.maxFeeBps > 0xffff) throw new SdkError('BadFee', 'take needs the taker\'s fee limit: a whole number of basis points');
     const eth = beToBig(p.quote.token) === 0n;
     return this.encode(
       'take',
-      [quoteMessage(p.quote), hex0x(p.sig), p.xmr, p.minReceive, hex0x(p.swapNonce), p.sessionKey, p.sessionBudget, this.takerKeys(p.takerKeys), approvalMessage(p.approval?.approval ?? EMPTY_ETH_APPROVAL), hex0x(p.approval?.sig ?? new Uint8Array(0)), payout],
+      [quoteMessage(p.quote), hex0x(p.sig), p.xmr, p.minReceive, hex0x(p.swapNonce), p.sessionKey, p.sessionBudget, this.takerKeys(p.takerKeys), approvalMessage(p.approval?.approval ?? EMPTY_ETH_APPROVAL), hex0x(p.approval?.sig ?? new Uint8Array(0)), payout, p.maxFeeBps],
       (eth ? p.deposit : 0n) + p.sessionBudget,
     );
   }
@@ -295,6 +303,10 @@ export class XmrSwapContract {
   setCaps(token: Address, maxSwap: bigint, maxOpen: bigint): EthCall {
     return this.encode('setCaps', [token, maxSwap, maxOpen]);
   }
+  /** `setFeeBps` (owner, Amendment 2): the protocol fee for swaps opened from now on; `FeeTooHigh` above `MAX_FEE_BPS`. */
+  setFeeBps(feeBps: number): EthCall {
+    return this.encode('setFeeBps', [feeBps]);
+  }
   /** `setCapsOn` (owner): the global switch. */
   setCapsOn(on: boolean): EthCall {
     return this.encode('setCapsOn', [on]);
@@ -314,15 +326,15 @@ export class XmrSwapContract {
  */
 export const ETH_SESSION_GAS = {
   /** A9, and Z2 from FROZEN. */
-  setReady: 65_600n,
+  setReady: 65_700n,
   /** A4, B2: USDC back to a taker that holds none. */
-  cancelPending: 108_300n,
+  cancelPending: 108_400n,
   /** A10 with the deposit held, USDC, the refund parked. */
   refund: 177_700n,
   /** B6: stores the 104-byte ciphertext. */
   postNotice: 218_400n,
   /** B10, USDC, paid to a payout address that held none. */
-  claim: 182_600n,
+  claim: 184_800n,
 } as const;
 /** Margin added on top of the measured figures, in percent. */
 export const ETH_SESSION_GAS_MARGIN_PCT = 25n;
@@ -334,7 +346,7 @@ export const ETH_SESSION_GAS_PER_CALL = 273_000n;
  * them with is `ethGasLimit('freeze')` / `ethGasLimit('pushOwed')`: gas used plus a margin is
  * not a safe limit (for `pushOwed` the estimate is 9% above gas used).
  */
-export const ETH_WATCHER_GAS = { freeze: 78_600n, pushOwed: 74_300n } as const;
+export const ETH_WATCHER_GAS = { freeze: 78_700n, pushOwed: 74_300n } as const;
 
 /**
  * Gas of the calls a maker's operator, its owner or a third party sends, measured on anvil as
@@ -347,25 +359,25 @@ export const ETH_WATCHER_GAS = { freeze: 78_600n, pushOwed: 74_300n } as const;
 export const ETH_MAKER_GAS = {
   approve: 93_500n,
   fund: 222_900n,
-  reject: 110_500n,
-  setReady: 65_600n,
-  freeze: 78_600n,
-  claim: 187_900n,
+  reject: 110_600n,
+  setReady: 65_700n,
+  freeze: 78_700n,
+  claim: 188_100n,
   refund: 177_700n,
-  withhold: 143_300n,
-  publishEvidence: 93_800n,
-  releaseDeposit: 102_600n,
+  withhold: 143_400n,
+  publishEvidence: 93_900n,
+  releaseDeposit: 102_700n,
   splitDeposit: 104_400n,
   pushOwed: 74_300n,
-  withdrawOwed: 75_200n,
-  registerMaker: 141_800n,
-  setOperator: 39_200n,
-  setPayout: 36_000n,
-  setSolanaLink: 60_700n,
+  withdrawOwed: 75_300n,
+  registerMaker: 141_900n,
+  setOperator: 39_300n,
+  setPayout: 36_100n,
+  setSolanaLink: 60_800n,
   setPaused: 37_500n,
-  bumpEpochs: 38_600n,
-  cancelQuote: 55_300n,
-  revokeApproval: 55_100n,
+  bumpEpochs: 38_700n,
+  cancelQuote: 55_400n,
+  revokeApproval: 55_200n,
 } as const;
 /**
  * The gas-limit cap for a maker or registry call when one is passed to `send`: the ceiling
@@ -411,34 +423,34 @@ export const ETH_GAS_LIMIT_MARGIN_PCT = 15n;
  * figure is stale by more than a third.
  */
 export const ETH_GAS_ESTIMATE = {
-  lock: 646_600n,
+  lock: 647_700n,
   take: 572_100n,
-  fund: 233_600n,
-  approve: 95_200n,
+  fund: 233_700n,
+  approve: 95_300n,
   reject: 118_800n,
-  cancelPending: 116_500n,
-  expirePending: 115_700n,
+  cancelPending: 116_600n,
+  expirePending: 115_800n,
   refundUnnoticed: 110_300n,
-  expireUnnoticed: 136_100n,
+  expireUnnoticed: 136_300n,
   postNotice: 224_000n,
-  setReady: 66_500n,
-  freeze: 79_800n,
+  setReady: 66_600n,
+  freeze: 79_900n,
   abort: 54_900n,
-  claim: 199_900n,
-  refund: 183_800n,
+  claim: 200_200n,
+  refund: 183_900n,
   withhold: 146_600n,
-  publishEvidence: 95_500n,
-  releaseDeposit: 105_600n,
-  splitDeposit: 107_500n,
+  publishEvidence: 95_600n,
+  releaseDeposit: 105_700n,
+  splitDeposit: 107_600n,
   pushOwed: 80_800n,
-  withdrawOwed: 81_700n,
-  registerMaker: 143_500n,
-  setOperator: 39_500n,
+  withdrawOwed: 81_800n,
+  registerMaker: 143_600n,
+  setOperator: 39_600n,
   setPayout: 36_200n,
-  setSolanaLink: 61_200n,
+  setSolanaLink: 61_300n,
   setPaused: 37_600n,
   bumpEpochs: 39_200n,
-  cancelQuote: 55_700n,
+  cancelQuote: 55_800n,
   revokeApproval: 55_600n,
 } as const;
 export type EthGasFn = keyof typeof ETH_GAS_ESTIMATE;
@@ -748,6 +760,15 @@ export class EthereumClient {
   async capsOf(token: Address, tag: BlockTag = 'finalized'): Promise<AssetCaps> {
     const [on, maxSwap, maxOpen, openValue] = await this.read<readonly [boolean, bigint, bigint, bigint]>('capsOf', [token], tag);
     return { on, maxSwap, maxOpen, openValue };
+  }
+  /**
+   * The protocol fee in force and its ceiling (Amendment 2): `feeBps()` and `MAX_FEE_BPS()`.
+   * Zero on a fresh deployment. It applies to swaps opened from now on; an existing swap keeps
+   * the fee in its own record (`SwapView.feeBps`). Read at `latest` when planning an open.
+   */
+  async getFee(tag: BlockTag = 'finalized'): Promise<ProtocolFee> {
+    const [feeBps, maxFeeBps] = await Promise.all([this.read<number>('feeBps', [], tag), this.read<number>('MAX_FEE_BPS', [], tag)]);
+    return checkedFee(Number(feeBps), Number(maxFeeBps));
   }
   /**
    * Check a payout address before a `take` (SPEC 11.2). `refuse`: the contract reverts with

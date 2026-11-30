@@ -10,7 +10,9 @@ import {
   ACCOUNTS,
   type AccountName,
   type AssetCaps,
+  MAX_FEE_BPS,
   PROGRAM_HASH,
+  type ProtocolFee,
   type AccountTypes,
   type Config,
   type DecodedEvent,
@@ -30,6 +32,7 @@ import {
 import { type SwapView, viewFromSolana } from '../machine/view.js';
 import { solanaPayoutInvalid } from '../flows/open.js';
 import { solanaCaps } from '../registry/caps.js';
+import { checkedFee } from '../registry/fee.js';
 import { type Bytes, SdkError, bytesEqual, hex, leToBig } from '../util.js';
 import { BPF_LOADER_UPGRADEABLE, XmrSwapProgram } from './instructions.js';
 import { type Key, TOKEN_PROGRAM_ID, ata, ethBoardPda, pk } from './pdas.js';
@@ -229,6 +232,17 @@ export class SolanaClient {
     const config = await this.getConfig(level);
     if (!config) throw new SdkError('NotInitialized', 'the program has no Config account');
     return solanaCaps(config, asset);
+  }
+
+  /**
+   * The protocol fee in force and its ceiling (Amendment 2): `Config.fee_bps` and the program
+   * constant `MAX_FEE_BPS`. Zero on a fresh deployment. It applies to swaps opened from now on;
+   * an existing swap keeps the fee in its own account (`SwapView.feeBps`).
+   */
+  async getFee(level: Level = 'confirmed'): Promise<ProtocolFee> {
+    const config = await this.getConfig(level);
+    if (!config) throw new SdkError('NotInitialized', 'the program has no Config account');
+    return checkedFee(config.feeBps, MAX_FEE_BPS);
   }
 
   /**

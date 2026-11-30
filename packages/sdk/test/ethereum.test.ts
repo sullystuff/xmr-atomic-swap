@@ -70,7 +70,8 @@ describe('calldata builders against the frozen ABI', () => {
       postMessage: contract.postMessage(addr(), swapId, r.bytes(900)),
       fund: contract.fund({ swapId, expectedOpen: b32(), key: addr(), key2: addr(), spendPub: b32(), viewShare: b32(), amount: 5n, token: '0x0000000000000000000000000000000000000000' }),
       lock: contract.lock({ quote: q(), sig, xmr: 2n * 10n ** 12n, amount: 121n * 10n ** 15n, maxPay: 122n * 10n ** 15n, swapNonce: r.bytes(16), sessionKey: addr(), sessionBudget: 7n, takerKeys: keys(), leaf: { index: 3, key: addr(), key2: addr(), spendPub: b32(), proof: [b32(), b32()] } }),
-      take: contract.take({ quote: { ...q(), direction: 1 }, sig, xmr: 10n ** 12n, deposit: 9n, minReceive: 1n, swapNonce: r.bytes(16), sessionKey: addr(), sessionBudget: 7n, takerKeys: keys(), payout: addr() }),
+      take: contract.take({ quote: { ...q(), direction: 1 }, sig, xmr: 10n ** 12n, deposit: 9n, minReceive: 1n, swapNonce: r.bytes(16), sessionKey: addr(), sessionBudget: 7n, takerKeys: keys(), payout: addr(), maxFeeBps: 0 }),
+      setFeeBps: contract.setFeeBps(5),
       freeze: contract.freeze(swapId),
       pushOwed: contract.pushOwed(addr(), addr()),
       setCaps: contract.setCaps(addr(), 5n, 50n),
@@ -124,9 +125,9 @@ describe('calldata builders against the frozen ABI', () => {
     const a = decode(call.data).args as any[];
     expect(a[9].approvalId).toBe(approvalCase.input.typed_data.message.approvalId);
     expect(a[10]).toBe(approvalCase.output.signature);
-    const take = contract.take({ quote: { ...quote, direction: 1 }, sig, xmr: quote.minXmr, deposit: 77n, minReceive: 1n, swapNonce: r.bytes(16), sessionKey: addr(), sessionBudget: 600n, takerKeys: tk, payout: addr() });
+    const take = contract.take({ quote: { ...quote, direction: 1 }, sig, xmr: quote.minXmr, deposit: 77n, minReceive: 1n, swapNonce: r.bytes(16), sessionKey: addr(), sessionBudget: 600n, takerKeys: tk, payout: addr(), maxFeeBps: 3 });
     expect(take.value).toBe(600n);
-    expect(contract.take({ quote: { ...q(), direction: 1 }, sig, xmr: 10n ** 12n, deposit: 77n, minReceive: 1n, swapNonce: r.bytes(16), sessionKey: addr(), sessionBudget: 600n, takerKeys: tk, payout: addr() }).value).toBe(677n);
+    expect(contract.take({ quote: { ...q(), direction: 1 }, sig, xmr: 10n ** 12n, deposit: 77n, minReceive: 1n, swapNonce: r.bytes(16), sessionKey: addr(), sessionBudget: 600n, takerKeys: tk, payout: addr(), maxFeeBps: 0 }).value).toBe(677n);
     // fund: ETH carries the amount, USDC carries nothing.
     const f = { swapId, expectedOpen: b32(), key: addr(), key2: addr(), spendPub: b32(), viewShare: b32(), amount: 5n };
     expect(contract.fund({ ...f, token: '0x0000000000000000000000000000000000000000' }).value).toBe(5n);
@@ -187,7 +188,7 @@ function swapStruct(over: Partial<EthSwapStruct> = {}): EthSwapStruct {
     lockerView: `0x${'23'.repeat(32)}`, takerEncKey: `0x${'24'.repeat(32)}`, makerEncKey: `0x${'25'.repeat(32)}`, noticeCommitment: `0x${'26'.repeat(32)}`, noticeCiphertext: `0x${'27'.repeat(104)}`,
     evidenceTxid: zero32, evidenceView: zero32, keyLeaf: `0x${'28'.repeat(32)}`, openHash: `0x${'29'.repeat(32)}`, revealed: 0n,
     tLock: 1_800_000_000n, tPendingDeadline: 1_800_000_120n, tActive: 1_800_000_020n, tNoteDeadline: 1_800_001_820n, tNotice: 1_800_000_120n, tCut: 1_800_004_020n, tClaimOpen: 1_800_010_920n, tReady: 0n, tClaimDeadline: 0n, tFinal: 1_800_604_800n, tRefund: 0n, tSettled: 0n,
-    payout: zeroAddr, watcher: zeroAddr, freezeSecs: 0, tFreeze: 0n,
+    payout: zeroAddr, watcher: zeroAddr, freezeSecs: 0, tFreeze: 0n, feeBps: 0,
     ...over,
   };
 }
@@ -255,7 +256,7 @@ describe('EthereumClient over a fake transport', () => {
       expect(requested <= ethGasLimit(fn) && ethGasLimit(fn) * 100n >= requested * 115n, fn).toBe(true);
       expect(ethGasLimit(fn) * 3n <= ethGasCeiling(fn) * 2n, fn).toBe(true);
     }
-    expect([ethGasCeiling('lock'), ethGasCeiling('take'), ethGasCeiling('fund'), ethGasCeiling('postNotice'), ethGasCeiling('claim'), ethGasCeiling('refund')]).toEqual([1_560_000n, 1_380_000n, 570_000n, 540_000n, 480_000n, 450_000n]);
+    expect([ethGasCeiling('lock'), ethGasCeiling('take'), ethGasCeiling('fund'), ethGasCeiling('postNotice'), ethGasCeiling('claim'), ethGasCeiling('refund')]).toEqual([1_560_000n, 1_380_000n, 570_000n, 540_000n, 490_000n, 450_000n]);
     for (const fn of ['reject', 'releaseDeposit', 'expirePending', 'refundUnnoticed', 'splitDeposit', 'cancelPending', 'expireUnnoticed', 'withhold', 'freeze', 'pushOwed'] as const) expect(ethGasCeiling(fn), fn).toBe(400_000n);
     // BUG-7 of tests/e2e/BUGS.md: the estimates the end-to-end suite met are signed, with room.
     for (const [fn, estimate] of [['reject', 118_509n], ['releaseDeposit', 105_302n]] as const) expect(((estimate * 12n) / 10n) * 2n <= ethGasCeiling(fn), fn).toBe(true);
@@ -265,7 +266,7 @@ describe('EthereumClient over a fake transport', () => {
     for (const fn of Object.keys(ETH_MAKER_GAS) as (keyof typeof ETH_MAKER_GAS)[]) expect(ethMakerGasLimit(fn)).toBe(ethGasCeiling(fn));
     // Session budget: the per-call figure is at least the dearest session request, so four calls at the fee cap are always fundable.
     for (const fn of Object.keys(ETH_SESSION_GAS) as EthGasFn[]) expect((ETH_GAS_ESTIMATE[fn] * 12n) / 10n <= ETH_SESSION_GAS_PER_CALL, fn).toBe(true);
-    expect([ethGasLimit('freeze'), ethGasLimit('pushOwed'), ethGasLimit('claim')]).toEqual([111_000n, 112_000n, 276_000n]);
+    expect([ethGasLimit('freeze'), ethGasLimit('pushOwed'), ethGasLimit('claim')]).toEqual([111_000n, 112_000n, 277_000n]);
     // A call to another address (a token approve) has the default cap.
     expect(ethGasCap({ to: addr(), data: call.data, value: 0n }, CONTRACT)).toBe(ETH_GAS_CAP_DEFAULT);
 
@@ -283,7 +284,7 @@ describe('EthereumClient over a fake transport', () => {
     // ...the SDK's ceiling still bounds it, and the refusal comes before anything is signed or broadcast.
     fake.gasEstimate = 500_000n;
     const requests = fake.requests.length;
-    await expect(client.send(claim, account, { secret: true })).rejects.toThrow(/estimates 500000 gas; the limit to sign for would be 600000, over the cap of 480000/);
+    await expect(client.send(claim, account, { secret: true })).rejects.toThrow(/estimates 500000 gas; the limit to sign for would be 600000, over the cap of 490000/);
     expect(fake.sentRaw.length).toBe(before + 3);
     expect(fake.requests.slice(requests).map((q) => q.method)).toEqual(['eth_call', 'eth_estimateGas']);
     fake.sentRaw.length = before;
@@ -331,7 +332,7 @@ describe('EthereumClient over a fake transport', () => {
     const { fake, client } = setup();
     fake.views.getSwap = ([id]) => (id === hex0x(swapId) ? swapStruct() : swapStruct({ state: 0 }));
     const s = await client.getSwap(swapId);
-    expect(s).toMatchObject({ chain: 'ethereum', state: 3, direction: 0, amount: 121n * 10n ** 15n, wN: 1800, dC: 10800, wC: 5400, feeBps: 5, tClaimOpen: 1_800_010_920n, taker: '0x0f8183aefdf068dd8489b6edbf4e07965cf29246', asset: zeroAddr });
+    expect(s).toMatchObject({ chain: 'ethereum', state: 3, direction: 0, amount: 121n * 10n ** 15n, wN: 1800, dC: 10800, wC: 5400, feeBps: 0, tClaimOpen: 1_800_010_920n, taker: '0x0f8183aefdf068dd8489b6edbf4e07965cf29246', asset: zeroAddr });
     expect(s!.noticeCt.length).toBe(104);
     expect(hex(s!.swapRef)).toBe(hex(swapId));
     expect(s!.eth).toMatchObject({ takerKey: '0x08f5cbc4564871f0ca60c9a36f99baadcbfea448' });

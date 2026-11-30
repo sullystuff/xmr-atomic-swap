@@ -198,7 +198,7 @@ describe('sell XMR for USDC (direction B)', () => {
     const operatorUsdc = await w.tokenBalance(w.operator.publicKey);
 
     // ---- taker: take. Only the deposit moves in; the swap waits for the maker's funds.
-    const plan = planSolanaOpen({ program: w.client.program, taker: w.taker.publicKey, makerPda: w.makerPda, maker, seed: takerSeed, xmr: xmrAmount, source: { offer }, rentExemptMinimum: w.rent0, slippageBps: 10 });
+    const plan = planSolanaOpen({ program: w.client.program, taker: w.taker.publicKey, makerPda: w.makerPda, maker, seed: takerSeed, xmr: xmrAmount, source: { offer }, rentExemptMinimum: w.rent0, slippageBps: 10, fee: await w.client.getFee() });
     expect(plan.direction).toBe(1);
     await w.send(plan.instructions, [w.taker]);
     const session = seedSigner(plan.keys.sessionSecret);
@@ -476,7 +476,7 @@ describe('taker-bound quote and advance approval', () => {
     const now = await w.now();
     const xmrAmount = 2000n * X; // above the offer's max_xmr
     const quoteId = 9001n;
-    const terms = { quoteId, taker: w.taker.publicKey, asset: 0, direction: 0, depth: 25, xmr: xmrAmount, amount: 280_000_000_000n, depBps: 50, wN: 600, dC: 6060, wC: 1800, wF: 604_800, wZ: 0, makerSpendPub: share.spendPub, makerPok: solanaMakerShare(share, base58Decode(w.makerPda)).pok, expiresAt: now + 100n };
+    const terms = { quoteId, taker: w.taker.publicKey, asset: 0, direction: 0, depth: 25, xmr: xmrAmount, amount: 280_000_000_000n, depBps: 50, wN: 600, dC: 6060, wC: 1800, wF: 604_800, wZ: 0, maxFeeBps: 5, makerSpendPub: share.spendPub, makerPok: solanaMakerShare(share, base58Decode(w.makerPda)).pok, expiresAt: now + 100n };
     await w.svm.airdrop(w.taker.publicKey, 400_000_000_000n);
     await w.send([w.client.program.postQuote(w.operator.publicKey, w.makerPda, terms)], [w.operator]);
     // The quote_response only names the account; the client reads it and checks it is what it asked for.
@@ -633,7 +633,7 @@ describe('batched locks in one v0 transaction (the protocol lookup table)', () =
     const program = w.client.program;
     const maker2 = program.makerPda(owner2.publicKey).toBase58();
     await w.send([program.registerMaker({ owner: owner2.publicKey, operator: operator2.publicKey, payout: owner2.publicKey, encKey: w.makerEnc.encPub })], [owner2]);
-    const terms = { mode: 0, minXmr: X / 100n, maxXmr: 1000n * X, validSecs: 3600, priceAbove: [0n, 0n, 0n], depthAbove: [0n, 0n, 0n], depths: Uint8Array.of(2, 0, 0), depBps: 100, wA: 60, wN: 600, dC: 3600, wC: 1800, wF: 604_800, wZ: 0 };
+    const terms = { mode: 0, minXmr: X / 100n, maxXmr: 1000n * X, validSecs: 3600, priceAbove: [0n, 0n, 0n], depthAbove: [0n, 0n, 0n], depths: Uint8Array.of(2, 0, 0), depBps: 100, wA: 60, wN: 600, dC: 3600, wC: 1800, wF: 604_800, wZ: 0, maxFeeBps: 5 };
     await w.send([program.setOffer(operator2.publicKey, maker2, 1, 0, terms)], [operator2]);
     await w.send([program.refillKeys(operator2.publicKey, maker2, 1, [0, 1].map((index) => ({ index, ...solanaMakerShare(w.newShare(), base58Decode(maker2)) })))], [operator2]);
     await w.send([program.refreshOffers(operator2.publicKey, maker2, [{ asset: 1, direction: 0, enabled: true, prices: [151_000_000n, 0n, 0n], capacityXmr: 1000n * X }])], [operator2]);

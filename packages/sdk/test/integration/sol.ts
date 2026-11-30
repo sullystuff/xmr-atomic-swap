@@ -14,7 +14,7 @@ import type { Decision } from '../../src/flows/types.js';
 import type { SwapView } from '../../src/machine/view.js';
 import type { WatcherDecision } from '../../src/watcher/step.js';
 import { SolanaClient, type SolanaSigner, seedSigner } from '../../src/solana/client.js';
-import { ata } from '../../src/solana/pdas.js';
+import { ata, treasuryVaultPda } from '../../src/solana/pdas.js';
 import { type SolanaTransport, connectionTransport } from '../../src/solana/transport.js';
 import { type Bytes, hex } from '../../src/util.js';
 
@@ -44,6 +44,10 @@ export interface SolWorld {
   watcher: SolanaSigner;
   /** `set_caps` by the admin: per asset, `[SOL, USDC]`. */
   setCaps(c: { capsOn?: boolean; maxSwap: [bigint, bigint]; maxOpen: [bigint, bigint] }): Promise<void>;
+  /** `set_fee` by the admin (Amendment 2). */
+  setFee(feeBps: number): Promise<void>;
+  /** The treasury PDA's lamports and its USDC vault's balance: what a fee would land in. */
+  treasury(): Promise<{ lamports: bigint; usdc: bigint }>;
   /** Maker PDA, base58. */
   makerPda: string;
   /** The maker's keystore seed and its current X25519 key pair. */
@@ -69,7 +73,11 @@ export interface SolWorld {
   stop(): Promise<void>;
 }
 
-export async function startSolana(): Promise<SolWorld> {
+/**
+ * `feeBps`: the protocol fee the admin sets right after `initialize`. The scenarios written before
+ * Amendment 2 run at the ceiling (5 bps), the fee they were written for; `0` is a fresh deployment.
+ */
+export async function startSolana(opts: { feeBps?: number } = {}): Promise<SolWorld> {
   if (!existsSync(SO)) throw new Error(`integration: ${SO} is missing; build it with \`cd solana/program && cargo build-sbf\``);
   const svm = await startSvmRpc({ programs: [{ programId: PROGRAM_ID, soPath: SO }], unixTimestamp: T0 });
   const transport = connectionTransport(new Connection(svm.url, 'confirmed'), { subscriptions: false });
@@ -90,6 +98,8 @@ export async function startSolana(): Promise<SolWorld> {
   await send([client.program.initialize({ authority: admin.publicKey, usdcMint: usdc, clusterTag: base58Decode(genesis), treasuryAuthority: admin.publicKey, splitMode: 0 })], [admin]);
   // A fresh deployment is fail-closed (caps on, all zero): nothing opens until the admin sets caps.
   await send([client.program.setCaps(admin.publicKey, { capsOn: true, maxSwap: [DEFAULT_CAPS.maxSwap[0], DEFAULT_CAPS.maxSwap[1]], maxOpen: [DEFAULT_CAPS.maxOpen[0], DEFAULT_CAPS.maxOpen[1]] })], [admin]);
+  const feeBps = opts.feeBps ?? 5;
+  if (feeBps !== 0) await send([client.program.setFee(admin.publicKey, feeBps)], [admin]);
   await send([client.program.registerMaker({ owner: owner.publicKey, operator: operator.publicKey, payout: payout.publicKey, encKey: makerEnc.encPub })], [owner]);
   const makerPda = client.program.makerPda(owner.publicKey).toBase58();
   const rent0 = await transport.getMinimumBalanceForRentExemption(0);
@@ -105,6 +115,13 @@ export async function startSolana(): Promise<SolWorld> {
     async setCaps(c) {
       await send([client.program.setCaps(admin.publicKey, { capsOn: c.capsOn ?? true, maxSwap: c.maxSwap, maxOpen: c.maxOpen })], [admin]);
     },
+    async setFee(bps) {
+      await send([client.program.setFee(admin.publicKey, bps)], [admin]);
+    },
+    async treasury() {
+      const vault = await transport.getAccount(treasuryVaultPda(PROGRAM_ID, usdc).toBase58());
+      return { lamports: await transport.getBalance(client.program.treasury.toBase58()), usdc: vault ? new DataView(vault.data.buffer, vault.data.byteOffset).getBigUint64(64, true) : 0n };
+    },
     async maker() {
       return (await client.getMaker(makerPda))!;
     },
@@ -117,7 +134,7 @@ export async function startSolana(): Promise<SolWorld> {
       return k;
     },
     async publishOffer(o) {
-      const terms: OfferTerms = { mode: o.mode, minXmr: XMR / 100n, maxXmr: 1000n * XMR, validSecs: 3600, priceAbove: [0n, 0n, 0n], depthAbove: [0n, 0n, 0n], depths: Uint8Array.of(2, 0, 0), depBps: o.depBps ?? 100, wA: 60, wN: 600, dC: 3600, wC: 1800, wF: 604_800, wZ: 0, ...o.terms };
+      const terms: OfferTerms = { mode: o.mode, minXmr: XMR / 100n, maxXmr: 1000n * XMR, validSecs: 3600, priceAbove: [0n, 0n, 0n], depthAbove: [0n, 0n, 0n], depths: Uint8Array.of(2, 0, 0), depBps: o.depBps ?? 100, wA: 60, wN: 600, dC: 3600, wC: 1800, wF: 604_800, wZ: 0, maxFeeBps: 5, ...o.terms };
       await send([client.program.setOffer(operator.publicKey, makerPda, o.asset, o.direction, terms)], [operator]);
       if (o.direction === 0) {
         const pda = base58Decode(makerPda);

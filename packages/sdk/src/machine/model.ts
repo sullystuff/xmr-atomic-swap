@@ -129,6 +129,12 @@ export interface OpenArgs extends SwapParams {
   payout?: 'taker' | 'other' | 'invalid';
   /** `lock`: the taker names a watcher. Refused against `wZ` = 0 (`WatcherNotAllowed`). */
   watcher?: boolean;
+  /**
+   * Amendment 2: the highest protocol fee the payer accepts (`lock`: the offer's or quote's
+   * `max_fee_bps`; `take`: the taker's argument). A higher fee in force is `FeeAboveMax`.
+   * Absent: the ceiling (any fee).
+   */
+  maxFeeBps?: number;
 }
 
 export type EvidenceArg = 'absent' | 'opens' | 'mismatch';
@@ -174,6 +180,11 @@ export interface Env {
   makerPaused?: boolean;
   /** The caps of the swap's asset before the call. Default: switched on, out of reach, open value 0. */
   caps?: AssetCaps;
+  /**
+   * Amendment 2: the protocol fee in force (the configuration), read only by `lock` and `take`,
+   * which pin it into the swap. Absent: the ceiling, as in every vector that predates the amendment.
+   */
+  feeBps?: number;
 }
 export const ENV_OK: Env = Object.freeze({ takerCanReceive: true, makerCanReceive: true, treasuryCanReceive: true, openPending: 0 });
 
@@ -231,7 +242,9 @@ export type ModelErrorName =
   | 'SwapCapExceeded'
   | 'OpenCapExceeded'
   | 'WatcherNotAllowed'
-  | 'FreezeWindowOutOfRange';
+  | 'FreezeWindowOutOfRange'
+  | 'FeeTooHigh'
+  | 'FeeAboveMax';
 
 export class ModelError extends Error {
   readonly code: ModelErrorName;
@@ -362,7 +375,7 @@ function callToCore(call: Call): CoreCall {
       const a = call.args;
       return {
         call: call.name,
-        args: { direction: call.name === 'lock' ? 'A' : 'B', offer_mode: a.offerMode, approval: a.approval, xmr: (a.xmr ?? PICONERO_PER_XMR).toString(), amount: a.amount.toString(), w_a: a.wA, w_n: a.wN, d_c: a.dC, w_c: a.wC, w_f: a.wF, depth: a.depth, dep_bps: a.depBps, w_z: a.wZ ?? 0, payout: a.payout ?? 'taker', watcher: a.watcher === true },
+        args: { direction: call.name === 'lock' ? 'A' : 'B', offer_mode: a.offerMode, approval: a.approval, xmr: (a.xmr ?? PICONERO_PER_XMR).toString(), amount: a.amount.toString(), w_a: a.wA, w_n: a.wN, d_c: a.dC, w_c: a.wC, w_f: a.wF, depth: a.depth, dep_bps: a.depBps, w_z: a.wZ ?? 0, payout: a.payout ?? 'taker', watcher: a.watcher === true, ...(a.maxFeeBps === undefined ? {} : { max_fee_bps: a.maxFeeBps }) },
       };
     }
     case 'approve':
@@ -404,6 +417,7 @@ export function apply(chain: ChainName, swap: ModelSwap, call: Call, caller: Rol
       open_pending: env.openPending,
       payout_can_receive: env.payoutCanReceive !== false,
       maker_paused: env.makerPaused === true,
+      ...(env.feeBps === undefined ? {} : { fee_bps: env.feeBps }),
       ...(env.caps ? { caps: { on: env.caps.on, max_swap: env.caps.maxSwap.toString(), max_open: env.caps.maxOpen.toString(), open_value: env.caps.openValue.toString() } } : {}),
     });
   } catch (e) {

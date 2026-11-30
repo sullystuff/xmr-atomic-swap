@@ -53,7 +53,7 @@ async function signQuote(over: Partial<EthQuote> & { direction: 0 | 1 }): Promis
     maker: unhex(makerAddr()), taker: zero20, token, approvalMode: 0, minXmr: X / 100n, maxXmr: 1000n * X,
     tierXmr: [0n, 0n, 0n], tierPrice: [usdc ? 150_000_000n : 60_000_000_000_000_000n, 0n, 0n], depthXmr: [0n, 0n, 0n], depth: [2, 0, 0],
     depositBps: 100, approvalWindow: 600, noticeWindow: 1800, claimDelay: 7200, claimWindow: 5400, finalWindow: 604_800,
-    validUntil: (await w.now()) + 170n, epoch: m.quoteEpoch, keyRoot: over.direction === 0 ? w.newPool(2) : new Uint8Array(32), quoteId: ++quoteCounter, freezeWindow: 0, ...over,
+    validUntil: (await w.now()) + 170n, epoch: m.quoteEpoch, keyRoot: over.direction === 0 ? w.newPool(2) : new Uint8Array(32), quoteId: ++quoteCounter, freezeWindow: 0, maxFeeBps: 5, ...over,
   };
   return { q, sig: await signEthQuote(w.operatorKey, w.deployment, q) };
 }
@@ -222,7 +222,7 @@ describe('sell XMR for USDC (direction B)', () => {
     const swapNonce = newSwapNonce();
     const keys = takerSwapKeys(takerSeed, 'ethereum', swapNonce);
     await uploadOwnProof(w.http, keys.spend);
-    const plan = planEthereumOpen({ contract: w.client.contract, taker: takerAddr(), quote: q, sig, maker: { encKeyVersion: 1, encKey: w.makerEnc.encPub }, seed: takerSeed, swapNonce, xmr: xmrAmount, sessionBudget: BUDGET, slippageBps: 10 });
+    const plan = planEthereumOpen({ contract: w.client.contract, taker: takerAddr(), quote: q, sig, maker: { encKeyVersion: 1, encKey: w.makerEnc.encPub }, seed: takerSeed, swapNonce, xmr: xmrAmount, sessionBudget: BUDGET, slippageBps: 10, fee: await w.client.getFee('latest') });
     await w.usdcApprove(w.taker, plan.deposit);
     await w.send(plan.call, w.taker);
     const session = privateKeyToAccount(hex0x(plan.keys.sessionSecret));

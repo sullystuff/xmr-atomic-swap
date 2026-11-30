@@ -86,7 +86,7 @@ beforeAll(() => {
     approvalIx: null,
   };
   lockArgs = { ...common, asset: 0, maxPay: 300_000_000n, takerView: k.view, keyHint: 5, watcher: null };
-  takeArgs = { ...common, asset: 0, minReceive: 290_000_000n, payout: taker.toBase58() };
+  takeArgs = { ...common, asset: 0, minReceive: 290_000_000n, payout: taker.toBase58(), maxFeeBps: 0 };
 });
 
 describe('PDAs (SPEC 4.1)', () => {
@@ -147,7 +147,9 @@ describe('instruction builders against the frozen IDL', () => {
     const data = checkIx(ix, 'take', { taker, swap, maker, config, session_key: session, system_program: sys, offer: offerPda(PROGRAM, maker, 0, 1), quote: null, quote_rent_receiver: null, instructions_sysvar: null, mint: null, taker_token: null, vault: null, token_program: null });
     expect(data.args.min_receive.toString()).toBe('290000000');
     expect(data.args.payout.toBase58()).toBe(taker.toBase58());
-    expect(ix.data.length).toBe(8 + 246);
+    // Amendment 2: the taker's fee limit is the last field of take.
+    expect(data.args.max_fee_bps).toBe(0);
+    expect(ix.data.length).toBe(8 + 248);
     expect(ix.keys[3]).toMatchObject({ pubkey: config, isWritable: true });
   });
 
@@ -251,7 +253,7 @@ describe('instruction builders against the frozen IDL', () => {
     checkIx(program.setOnion(operator, maker, `${'a'.repeat(56)}.onion`), 'set_onion', { operator, maker });
     checkIx(program.setContacts(operator, maker, [{ kind: 5, value: 'https://blobs.example' }]), 'set_contacts', { operator, maker });
     checkIx(program.setInboxPolicy(operator, maker, 1), 'set_inbox_policy', { operator, maker });
-    const terms = { mode: 0, minXmr: 1n, maxXmr: 2n, validSecs: 60, priceAbove: [0n, 0n, 0n], depthAbove: [0n, 0n, 0n], depths: Uint8Array.of(2, 0, 0), depBps: 100, wA: 60, wN: 600, dC: 5400, wC: 1800, wF: 604_800, wZ: 0 };
+    const terms = { mode: 0, minXmr: 1n, maxXmr: 2n, validSecs: 60, priceAbove: [0n, 0n, 0n], depthAbove: [0n, 0n, 0n], depths: Uint8Array.of(2, 0, 0), depBps: 100, wA: 60, wN: 600, dC: 5400, wC: 1800, wF: 604_800, wZ: 0, maxFeeBps: 5 };
     checkIx(program.setOffer(operator, maker, 1, 0, terms), 'set_offer', { operator, maker, offer: offerPda(PROGRAM, maker, 1, 0), system_program: sys });
     const refresh = program.refreshOffers(operator, maker, [{ asset: 0, direction: 0, enabled: true, prices: [1n, 0n, 0n], capacityXmr: 5n }, { asset: 1, direction: 1, enabled: false, prices: [2n, 0n, 0n], capacityXmr: 6n }], [{ slot: 0, tierPrice: [1n, 2n, 3n], validUntil: 9n, quoteId: 4n, sig: r.bytes(65) }]);
     checkIx(refresh, 'refresh_offers', { operator, maker, eth_board: ethBoardPda(PROGRAM, maker) }, 2);
@@ -261,8 +263,8 @@ describe('instruction builders against the frozen IDL', () => {
     const slots = Array.from({ length: 8 }, (_, index) => ({ index, share: r.bytes(32), pok: r.bytes(64) }));
     checkIx(program.refillKeys(operator, maker, 1, slots), 'refill_keys', { operator, maker, offer: offerPda(PROGRAM, maker, 1, 0) });
     expect(codeOf(() => program.refillKeys(operator, maker, 1, [...slots, slots[0]!]))).toBe('TooManySlots');
-    checkIx(program.setEthQuote(operator, maker, 2, r.bytes(255), r.bytes(65)), 'set_eth_quote', { operator, maker, eth_board: ethBoardPda(PROGRAM, maker), system_program: sys });
-    const qt = { quoteId: 42n, taker: taker.toBase58(), asset: 1, direction: 0, depth: 25, xmr: 1n, amount: 2n, depBps: 0, wN: 600, dC: 6060, wC: 1800, wF: 604_800, wZ: 0, makerSpendPub: r.bytes(32), makerPok: r.bytes(64), expiresAt: 1_800_000_120n };
+    checkIx(program.setEthQuote(operator, maker, 2, r.bytes(257), r.bytes(65)), 'set_eth_quote', { operator, maker, eth_board: ethBoardPda(PROGRAM, maker), system_program: sys });
+    const qt = { quoteId: 42n, taker: taker.toBase58(), asset: 1, direction: 0, depth: 25, xmr: 1n, amount: 2n, depBps: 0, wN: 600, dC: 6060, wC: 1800, wF: 604_800, wZ: 0, maxFeeBps: 5, makerSpendPub: r.bytes(32), makerPok: r.bytes(64), expiresAt: 1_800_000_120n };
     checkIx(program.postQuote(operator, maker, qt), 'post_quote', { operator, maker, quote: quotePda(PROGRAM, maker, 42n), system_program: sys });
     checkIx(program.cancelQuote(session, maker, 42n, operator), 'cancel_quote', { caller: session, maker, quote: quotePda(PROGRAM, maker, 42n), quote_rent_receiver: operator });
     checkIx(program.initialize({ authority: owner, usdcMint: USDC, clusterTag: r.bytes(32), treasuryAuthority: owner, splitMode: 0 }), 'initialize', {
@@ -319,10 +321,10 @@ describe('transaction sizes (SPEC 4.10)', () => {
     // The approval's Ed25519 instruction sits right after the compute-budget pair, where approval_ix points.
     expect(largest.tx.instructions[APPROVAL_IX_INDEX]!.programId.toBase58()).toBe('Ed25519SigVerify111111111111111111111111111');
     expect(largest.tx.instructions.slice(0, 2).every((i) => i.programId.equals(ComputeBudgetProgram.programId))).toBe(true);
-    // take carries the 32-byte payout and no view share or key hint: 2 bytes smaller than a lock without a watcher.
-    expect(size(taker, [program.take({ taker, maker, sessionKey: session, source: { offer: true }, args: takeArgs })]).bytes).toBe(684 - 2);
-    expect(size(taker, [program.take({ taker, maker, sessionKey: session, source: { offer: true }, args: { ...takeArgs, asset: 1, payout: key().toBase58() } })])).toMatchObject({ keys: 13, bytes: 810 });
-    expect(size(taker, [approval(), program.take({ taker, maker, sessionKey: session, source: { offer: true }, args: { ...takeArgs, asset: 1, payout: key().toBase58(), approvalIx: APPROVAL_IX_INDEX } })])).toMatchObject({ keys: 15, bytes: 1181 });
+    // take carries the 32-byte payout and the 2-byte fee limit, and no view share or key hint: the size of a lock without a watcher.
+    expect(size(taker, [program.take({ taker, maker, sessionKey: session, source: { offer: true }, args: takeArgs })]).bytes).toBe(684);
+    expect(size(taker, [program.take({ taker, maker, sessionKey: session, source: { offer: true }, args: { ...takeArgs, asset: 1, payout: key().toBase58() } })])).toMatchObject({ keys: 13, bytes: 812 });
+    expect(size(taker, [approval(), program.take({ taker, maker, sessionKey: session, source: { offer: true }, args: { ...takeArgs, asset: 1, payout: key().toBase58(), approvalIx: APPROVAL_IX_INDEX } })])).toMatchObject({ keys: 15, bytes: 1183 });
   });
 
   it('batches: two SOL legs fit, two USDC legs do not, and two fit a v0 transaction with the lookup table', () => {
@@ -358,7 +360,8 @@ describe('transaction sizes (SPEC 4.10)', () => {
     expect(size(watcherKey, [program.freeze({ caller: watcherKey, swap, maker })])).toMatchObject({ keys: 6, bytes: 329 });
     expect(size(owner, [program.setCaps(owner, { capsOn: true, maxSwap: [1n, 2n], maxOpen: [3n, 4n] })])).toMatchObject({ keys: 4, bytes: 296 });
     expect(size(operator, [program.fund({ operator, swap, maker, asset: 1, expectedOpen: r.bytes(32), makerSpendPub: r.bytes(32), makerPok: r.bytes(64), makerView: r.bytes(32), watcher: watcherKey })])).toMatchObject({ keys: 11, bytes: 688 });
-    expect(size(operator, [program.setEthQuote(operator, maker, 2, r.bytes(255), r.bytes(65))])).toMatchObject({ keys: 6, bytes: 651 });
+    expect(size(operator, [program.setEthQuote(operator, maker, 2, r.bytes(257), r.bytes(65))])).toMatchObject({ keys: 6, bytes: 653 });
+    expect(size(owner, [program.setFee(owner, 5)])).toMatchObject({ keys: 4, bytes: 265 });
     const offers = [0, 1].flatMap((asset) => [0, 1].map((direction) => ({ asset, direction, enabled: true, prices: [1n, 2n, 3n], capacityXmr: 9n })));
     const eth = [0, 1, 2, 3].map((slot) => ({ slot, tierPrice: [1n, 2n, 3n], validUntil: 5n, quoteId: 6n, sig: r.bytes(65) }));
     expect(size(operator, [program.refreshOffers(operator, maker, offers, eth)])).toMatchObject({ keys: 9, bytes: 1097 });
@@ -469,7 +472,7 @@ describe('SolanaClient over a fake transport', () => {
     expect((await client.listSwapsByMaker(maker, 9)).map((s) => s.state)).toEqual([9]);
     expect((await client.listSwapsByMaker(otherMaker, 2)).length).toBe(0);
     expect((await client.listMakers()).map((m) => m.pubkey)).toEqual([maker.toBase58()]);
-    const offer = { maker: maker.toBase58(), asset: 1, direction: 0, enabled: 1, mode: 0, bump: 1, seq: 1n, updatedAt: 0n, validSecs: 60, minXmr: 0n, maxXmr: 1n, capacityXmr: 1n, priceAbove: [0n, 0n, 0n], prices: [1n, 0n, 0n], depthAbove: [0n, 0n, 0n], depths: Uint8Array.of(2, 0, 0), depBps: 0, wA: 60, wN: 600, dC: 5400, wC: 1800, wF: 604800, termsHash: z(32), poolFilled: 0, poolUsed: 0, pool: Array.from({ length: 16 }, () => z(32)), wZ: 0, reserved: z(30) } as Offer;
+    const offer = { maker: maker.toBase58(), asset: 1, direction: 0, enabled: 1, mode: 0, bump: 1, seq: 1n, updatedAt: 0n, validSecs: 60, minXmr: 0n, maxXmr: 1n, capacityXmr: 1n, priceAbove: [0n, 0n, 0n], prices: [1n, 0n, 0n], depthAbove: [0n, 0n, 0n], depths: Uint8Array.of(2, 0, 0), depBps: 0, wA: 60, wN: 600, dC: 5400, wC: 1800, wF: 604800, termsHash: z(32), poolFilled: 0, poolUsed: 0, pool: Array.from({ length: 16 }, () => z(32)), wZ: 0, maxFeeBps: 5, reserved: z(28) } as Offer;
     fake.setAccount(offerPda(PROGRAM, maker, 1, 0).toBase58(), P, encodeAccount('Offer', offer, ACCOUNT_SIZE.Offer));
     expect((await client.listOffers(maker)).length).toBe(1);
     expect((await client.listOffers(otherMaker)).length).toBe(0);

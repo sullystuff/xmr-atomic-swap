@@ -184,7 +184,7 @@ describe('Solana: caps, payout address and program build through the client', ()
     const client = new SolanaClient({ transport: fake, programId: PROGRAM, usdcMint: USDC });
     return { fake, client };
   };
-  const config = (over: Partial<Config> = {}): Config => ({ admin: wallet().toBase58(), treasuryAuthority: wallet().toBase58(), clusterTag: r.bytes(32), usdcMint: USDC.toBase58(), splitMode: 0, bump: 255, treasuryBump: 254, capsOn: 1, maxSwap: [100n * SOL, 5_000_000_000n], maxOpen: [1000n * SOL, 50_000_000_000n], openValue: [7n * SOL, 0n], reserved: new Uint8Array(68), ...over });
+  const config = (over: Partial<Config> = {}): Config => ({ admin: wallet().toBase58(), treasuryAuthority: wallet().toBase58(), clusterTag: r.bytes(32), usdcMint: USDC.toBase58(), splitMode: 0, bump: 255, treasuryBump: 254, capsOn: 1, maxSwap: [100n * SOL, 5_000_000_000n], maxOpen: [1000n * SOL, 50_000_000_000n], openValue: [7n * SOL, 0n], feeBps: 0, reserved: new Uint8Array(66), ...over });
 
   it('getCaps reads the switch, both caps and the open value of an asset', async () => {
     const { fake, client } = setup();

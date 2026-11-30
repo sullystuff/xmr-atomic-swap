@@ -26,6 +26,8 @@ beforeAll(async () => {
 });
 
 const r = rng(21);
+/** The fee of a fresh deployment, as `getFee()` reads it. */
+const FEE0 = { feeBps: 0, maxFeeBps: 5 } as const;
 const X = 10n ** 12n;
 const seed = unhex(vector('keys').cases[0].input.seed);
 
@@ -41,10 +43,10 @@ describe('planSolanaOpen', () => {
   const makerRec = { encKeyVersion: 4, operator } as Maker;
   const nonce = r.bytes(16);
   const offer = (direction: number, over: Partial<Offer> = {}): Offer => {
-    const base = { maker, asset: 0, direction, enabled: 1, mode: 0, seq: 17n, minXmr: X / 10n, maxXmr: 100n * X, capacityXmr: 100n * X, priceAbove: [0n, X, 50n * X], prices: [150_000_000n, 149_000_000n, 148_000_000n], depthAbove: [0n, X, 50n * X], depths: Uint8Array.of(2, 10, 25), depBps: 100, wA: 60, wN: 600, dC: 6060, wC: 1800, wF: 604_800, wZ: 0, poolFilled: 0b0000_0000_0011_1100, poolUsed: 0b0000_0000_0000_1100, ...over } as unknown as Offer;
+    const base = { maker, asset: 0, direction, enabled: 1, mode: 0, seq: 17n, minXmr: X / 10n, maxXmr: 100n * X, capacityXmr: 100n * X, priceAbove: [0n, X, 50n * X], prices: [150_000_000n, 149_000_000n, 148_000_000n], depthAbove: [0n, X, 50n * X], depths: Uint8Array.of(2, 10, 25), depBps: 100, wA: 60, wN: 600, dC: 6060, wC: 1800, wF: 604_800, wZ: 0, maxFeeBps: 5, poolFilled: 0b0000_0000_0011_1100, poolUsed: 0b0000_0000_0000_1100, ...over } as unknown as Offer;
     return { ...base, termsHash: offerTermsHash(base) };
   };
-  const input = (over: object = {}) => ({ program, taker, makerPda: maker, maker: makerRec, seed, swapNonce: nonce, xmr: 2n * X, source: { offer: offer(0) }, rentExemptMinimum: 890_880n, ...over });
+  const input = (over: object = {}) => ({ program, taker, makerPda: maker, maker: makerRec, seed, swapNonce: nonce, xmr: 2n * X, source: { offer: offer(0) }, rentExemptMinimum: 890_880n, fee: FEE0, ...over });
 
   it('lock against an offer: keys from the seed and nonce, the proof bound to the swap PDA, the terms the user saw', () => {
     const plan = planSolanaOpen(input());
@@ -126,7 +128,7 @@ describe('planSolanaOpen', () => {
     expect(hex(offer(0, { wZ: 86_400 }).termsHash)).not.toBe(hex(offer(0).termsHash));
     // In the sell direction the maker names the watcher, at fund.
     expect(codeOf(() => planSolanaOpen(input({ watcher: w, source: { offer: offer(1, { wZ: 86_400 }) } })))).toBe('WatcherNotAllowed');
-    const quote = { maker, taker, asset: 0, direction: 0, depth: 25, xmr: 2n * X, amount: 300_000_000n, depBps: 50, quoteId: 9n, wZ: 3_600 } as Quote;
+    const quote = { maker, taker, asset: 0, direction: 0, depth: 25, xmr: 2n * X, amount: 300_000_000n, depBps: 50, quoteId: 9n, wZ: 3_600, maxFeeBps: 5 } as Quote;
     expect(planSolanaOpen(input({ watcher: w, source: { quote } }))).toMatchObject({ watcher: w, freezeWindow: 3_600 });
     expect(codeOf(() => planSolanaOpen(input({ watcher: w, source: { quote: { ...quote, wZ: 0 } } })))).toBe('WatcherNotAllowed');
   });
@@ -161,7 +163,7 @@ describe('planSolanaOpen', () => {
     expect(codeOf(() => planSolanaOpen(input({ caps: caps(), source: { offer: offer(0, { capacityXmr: X }) } })))).toBe('CapacityExceeded');
     expect(isCapReached(perSwap) && !isCapReached(new Error('x'))).toBe(true);
     // A quote is capped like an offer.
-    const quote = { maker, taker, asset: 0, direction: 0, depth: 25, xmr: 2n * X, amount: 298_000_001n, depBps: 50, quoteId: 9n, wZ: 0 } as Quote;
+    const quote = { maker, taker, asset: 0, direction: 0, depth: 25, xmr: 2n * X, amount: 298_000_001n, depBps: 50, quoteId: 9n, wZ: 0, maxFeeBps: 5 } as Quote;
     expect(over(caps(), { source: { quote } })).toMatchObject({ code: 'SwapCapExceeded' });
   });
 
@@ -192,7 +194,7 @@ describe('planSolanaOpen', () => {
   });
 
   it('against a taker-bound quote: the exact amount, the quote account, rent back to the operator', () => {
-    const quote = { maker, taker, asset: 0, direction: 0, depth: 25, xmr: 300n * X, amount: 44_000_000_000n, depBps: 50, quoteId: 9n, wZ: 0 } as Quote;
+    const quote = { maker, taker, asset: 0, direction: 0, depth: 25, xmr: 300n * X, amount: 44_000_000_000n, depBps: 50, quoteId: 9n, wZ: 0, maxFeeBps: 5 } as Quote;
     const plan = planSolanaOpen(input({ xmr: 300n * X, source: { quote } }));
     expect(plan).toMatchObject({ direction: 0, amount: 44_000_000_000n, limit: 44_000_000_000n, deposit: 220_000_000n, depth: 25 });
     const ix = plan.instructions[0]!;
@@ -262,7 +264,7 @@ describe('planEthereumOpen', () => {
 
   it('take: only the deposit and the session budget travel; the view share is not posted', () => {
     const qb = quoteFromMessage(v.cases.find((c: any) => c.name === 'quote-public-eth-b').input.typed_data.message);
-    const plan = planEthereumOpen({ contract, taker, quote: qb, sig, maker, seed, swapNonce: nonce, xmr: qb.minXmr, sessionBudget: 7n, slippageBps: 100 });
+    const plan = planEthereumOpen({ contract, taker, fee: FEE0, quote: qb, sig, maker, seed, swapNonce: nonce, xmr: qb.minXmr, sessionBudget: 7n, slippageBps: 100 });
     expect(plan.direction).toBe(1);
     const d = decodeFunctionData({ abi, data: plan.call.data });
     expect(d.functionName).toBe('take');
@@ -270,20 +272,20 @@ describe('planEthereumOpen', () => {
     expect(a[3]).toBe(plan.amount - plan.amount / 100n);
     expect(BigInt(a[7].viewShare)).toBe(0n);
     expect(plan.call.value).toBe(plan.deposit + 7n);
-    expect(codeOf(() => planEthereumOpen({ contract, taker, quote: qb, sig, maker, seed, xmr: qb.maxXmr + 1n, sessionBudget: 0n }))).toBe('AmountOutOfRange');
+    expect(codeOf(() => planEthereumOpen({ contract, taker, fee: FEE0, quote: qb, sig, maker, seed, xmr: qb.maxXmr + 1n, sessionBudget: 0n }))).toBe('AmountOutOfRange');
     // The payout address: the taker's own by default (zero is BadValue on chain), or a fresh one.
     expect((a[10] as string).toLowerCase()).toBe(taker.toLowerCase());
     expect(plan.payout).toBe(taker.toLowerCase());
     const fresh = hex0x(r.bytes(20)) as Address;
-    const to = planEthereumOpen({ contract, taker, quote: qb, sig, maker, seed, swapNonce: nonce, xmr: qb.minXmr, sessionBudget: 7n, payout: fresh });
+    const to = planEthereumOpen({ contract, taker, fee: FEE0, quote: qb, sig, maker, seed, swapNonce: nonce, xmr: qb.minXmr, sessionBudget: 7n, payout: fresh });
     expect(((decodeFunctionData({ abi, data: to.call.data }).args as any[])[10] as string).toLowerCase()).toBe(fresh);
-    for (const bad of ['0x0000000000000000000000000000000000000000', contract.address, '0x1234'] as Address[]) expect(codeOf(() => planEthereumOpen({ contract, taker, quote: qb, sig, maker, seed, xmr: qb.minXmr, sessionBudget: 7n, payout: bad })), bad).toBe('PayoutInvalid');
+    for (const bad of ['0x0000000000000000000000000000000000000000', contract.address, '0x1234'] as Address[]) expect(codeOf(() => planEthereumOpen({ contract, taker, fee: FEE0, quote: qb, sig, maker, seed, xmr: qb.minXmr, sessionBudget: 7n, payout: bad })), bad).toBe('PayoutInvalid');
     // Only a sell names one, and the maker (not the taker) names the watcher of a sell.
     expect(codeOf(() => planEthereumOpen({ contract, taker, quote: q, sig, maker, seed, xmr: 2n * X, leaf, sessionBudget: 0n, payout: fresh }))).toBe('PayoutInvalid');
-    expect(codeOf(() => planEthereumOpen({ contract, taker, quote: { ...qb, freezeWindow: 3_600 }, sig, maker, seed, xmr: qb.minXmr, sessionBudget: 7n, watcher: fresh }))).toBe('WatcherNotAllowed');
+    expect(codeOf(() => planEthereumOpen({ contract, taker, fee: FEE0, quote: { ...qb, freezeWindow: 3_600 }, sig, maker, seed, xmr: qb.minXmr, sessionBudget: 7n, watcher: fresh }))).toBe('WatcherNotAllowed');
     // A sell counts amount + deposit toward the open value.
     const room = { on: true, maxSwap: plan.amount, maxOpen: plan.amount + plan.deposit, openValue: 0n };
-    expect(planEthereumOpen({ contract, taker, quote: qb, sig, maker, seed, xmr: qb.minXmr, sessionBudget: 7n, caps: room }).deposit).toBe(plan.deposit);
-    expect(codeOf(() => planEthereumOpen({ contract, taker, quote: qb, sig, maker, seed, xmr: qb.minXmr, sessionBudget: 7n, caps: { ...room, maxOpen: room.maxOpen - 1n } }))).toBe('OpenCapExceeded');
+    expect(planEthereumOpen({ contract, taker, fee: FEE0, quote: qb, sig, maker, seed, xmr: qb.minXmr, sessionBudget: 7n, caps: room }).deposit).toBe(plan.deposit);
+    expect(codeOf(() => planEthereumOpen({ contract, taker, fee: FEE0, quote: qb, sig, maker, seed, xmr: qb.minXmr, sessionBudget: 7n, caps: { ...room, maxOpen: room.maxOpen - 1n } }))).toBe('OpenCapExceeded');
   });
 });

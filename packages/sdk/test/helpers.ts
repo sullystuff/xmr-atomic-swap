@@ -88,7 +88,7 @@ export function callOf(step: VectorStep): Call {
     case 'take':
       return {
         name: step.call,
-        args: { offerMode: a.offer_mode, approval: a.approval, amount: BigInt(a.amount), xmr: BigInt(a.xmr), wA: a.w_a, wN: a.w_n, dC: a.d_c, wC: a.w_c, wF: a.w_f, depth: a.depth, depBps: a.dep_bps, wZ: a.w_z, payout: a.payout, watcher: a.watcher },
+        args: { offerMode: a.offer_mode, approval: a.approval, amount: BigInt(a.amount), xmr: BigInt(a.xmr), wA: a.w_a, wN: a.w_n, dC: a.d_c, wC: a.w_c, wF: a.w_f, depth: a.depth, depBps: a.dep_bps, wZ: a.w_z, payout: a.payout, watcher: a.watcher, ...(a.max_fee_bps === undefined ? {} : { maxFeeBps: a.max_fee_bps }) },
       };
     case 'approve':
       return { name: 'approve', openOk: a.open_ok };
@@ -118,6 +118,8 @@ export const envOf = (step: VectorStep): Env => ({
   openPending: step.env.open_pending,
   payoutCanReceive: step.env.payout_can_receive,
   makerPaused: step.env.maker_paused,
+  // Amendment 2: written only when it is not 5; absent means 5 (every vector that predates the amendment).
+  feeBps: (step.env as { fee_bps?: number }).fee_bps ?? 5,
   caps: { on: step.env.caps.on, maxSwap: BigInt(step.env.caps.max_swap), maxOpen: BigInt(step.env.caps.max_open), openValue: BigInt(step.env.caps.open_value) },
 });
 

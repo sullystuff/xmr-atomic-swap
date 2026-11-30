@@ -81,6 +81,7 @@ async function open(asset: number, direction: 0 | 1, xmrAmount: bigint, extra: {
     source: { offer },
     rentExemptMinimum: w.rent0,
     caps,
+    fee: await w.client.getFee(),
     ...(extra.watcher ? { watcher: extra.watcher } : {}),
     ...(extra.payout ? { payout: extra.payout } : {}),
     ...(extra.payoutTokenRent !== undefined ? { payoutTokenRent: extra.payoutTokenRent } : {}),
@@ -342,7 +343,7 @@ describe('a sell with a fresh payout address (SPEC 11.2)', () => {
     {
       const maker = await w.maker();
       const offer = await liveOffer(1, 1);
-      const plan = planSolanaOpen({ program: w.client.program, taker: w.taker.publicKey, makerPda: w.makerPda, maker, seed: takerSeed, xmr: X, source: { offer }, rentExemptMinimum: w.rent0 });
+      const plan = planSolanaOpen({ program: w.client.program, taker: w.taker.publicKey, makerPda: w.makerPda, maker, seed: takerSeed, xmr: X, source: { offer }, rentExemptMinimum: w.rent0, fee: await w.client.getFee() });
       const ix = w.client.program.take({ taker: w.taker.publicKey, maker: w.makerPda, sessionKey: base58SessionKey(plan), source: { offer: true }, args: { ...takeArgsOf(plan), payout: takerAta } });
       expect(await errorCode(w.send([ix], [w.taker]))).toBe('PayoutInvalid');
     }
@@ -350,7 +351,7 @@ describe('a sell with a fresh payout address (SPEC 11.2)', () => {
     const takerUsdc = await w.tokenBalance(w.taker.publicKey);
     const o = await open(1, 1, 2n * X, { payout: fresh.publicKey, payoutTokenRent: check.tokenAccountRent });
     expect(o.s).toMatchObject({ state: SWAP_STATE.PENDING, payout: 'other', payoutAddress: fresh.publicKey });
-    expect(o.plan.sessionLamports).toBe(planSolanaOpen({ program: w.client.program, taker: w.taker.publicKey, makerPda: w.makerPda, maker: await w.maker(), seed: takerSeed, xmr: 2n * X, source: { offer: o.offer }, rentExemptMinimum: w.rent0 }).sessionLamports + check.tokenAccountRent);
+    expect(o.plan.sessionLamports).toBe(planSolanaOpen({ program: w.client.program, taker: w.taker.publicKey, makerPda: w.makerPda, maker: await w.maker(), seed: takerSeed, xmr: 2n * X, source: { offer: o.offer }, rentExemptMinimum: w.rent0, fee: await w.client.getFee() }).sessionLamports + check.tokenAccountRent);
     expect(await openValue(1)).toBe(o.pricing.amount + o.pricing.deposit);
     // The maker funds knowing the payout address: it is in the open hash its fund carries.
     const f = await fund(o.s);

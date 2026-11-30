@@ -9,10 +9,11 @@
  * (`uploadOwnProof`).
  */
 import type { TransactionInstruction } from '@solana/web3.js';
-import { type DerivedKeys, type EthApproval, type EthQuote, depositOf, ethSwapId } from '@xmrswap/core-wasm';
-import { type Address, type AssetCaps, BPS_DENOMINATOR, type Maker, type Offer, POOL_SLOTS, type Quote, SESSION_BUDGET_LAMPORTS, base58Decode } from '@xmrswap/protocol';
+import { type DerivedKeys, type EthApproval, type EthQuote, depositOf, ethSwapId, feeOf } from '@xmrswap/core-wasm';
+import { type Address, type AssetCaps, MAX_FEE_BPS, type ProtocolFee, BPS_DENOMINATOR, type Maker, type Offer, POOL_SLOTS, type Quote, SESSION_BUDGET_LAMPORTS, base58Decode } from '@xmrswap/protocol';
 import { PublicKey } from '@solana/web3.js';
 import { assertUnderCaps } from '../registry/caps.js';
+import { assertFeeAccepted, feeLimit } from '../registry/fee.js';
 import { type EthCall, type PoolLeafArg, type XmrSwapContract } from '../ethereum/client.js';
 import { type Pricing, priceEthQuote, priceOffer } from '../registry/pricing.js';
 import type { SignedSolApproval } from '../signing/solana.js';
@@ -99,6 +100,19 @@ export interface SolanaOpenInput {
   watcher?: string | null;
   /** The asset's caps read at the latest state (`SolanaClient.getCaps`). When given, an open they refuse throws `CapReached` here. */
   caps?: AssetCaps;
+  /**
+   * Amendment 2: the protocol fee read when the figures were shown (`SolanaClient.getFee`).
+   * Direction B (the taker pays the fee): **required**; it prices what the taker receives and is
+   * the default of `maxFeeBps`. Direction A (the maker pays): when given, an offer or quote whose
+   * maker accepts less throws `FeeAboveMax` here, as the program would.
+   */
+  fee?: ProtocolFee;
+  /**
+   * Direction B: the highest fee the taker accepts, put into `take`. Default: exactly `fee.feeBps`,
+   * so a fee raised between this plan and the transaction is refused (`FeeAboveMax`), not absorbed;
+   * a lowered fee goes through. At most the ceiling.
+   */
+  maxFeeBps?: number;
 }
 
 export interface SolanaOpenPlan {
@@ -127,6 +141,14 @@ export interface SolanaOpenPlan {
   freezeWindow: number;
   /** The compute-unit limit to set when the transaction is not built from a simulation. */
   computeUnitLimit: number;
+  /** The fee a claim would pay at `feeBps` (at the payer's limit, at most the ceiling, when no fee was given). */
+  fee: bigint;
+  /** Who pays the protocol fee if the swap is claimed: the maker in A, the taker in B. */
+  feePayer: 'maker' | 'taker';
+  /** The payer's limit this open is bound by: A, the offer's or quote's `max_fee_bps`; B, the `max_fee_bps` put into `take`. */
+  maxFeeBps: number;
+  /** The fee in force the plan was built on (`fee.feeBps`), or `null` when none was given (direction A only). The swap pins whatever is in force when it opens, at most `maxFeeBps`. */
+  feeBps: number | null;
 }
 
 /** Build a Solana `lock` (direction A) or `take` (direction B). */
@@ -145,10 +167,11 @@ export function planSolanaOpen(i: SolanaOpenInput): SolanaOpenPlan {
   let minSeq = 0n;
   let keyHint = 0;
   let freezeWindow: number;
+  let makerMaxFee: number;
   if ('offer' in i.source) {
     const o = i.source.offer;
     if (o.maker !== i.makerPda) throw new SdkError('QuoteMismatch', 'the offer belongs to another maker');
-    const p: Pricing = priceOffer(o, i.xmr);
+    const p: Pricing = priceOffer(o, i.xmr, undefined, i.fee?.feeBps);
     direction = o.direction === 0 ? 0 : 1;
     asset = o.asset;
     amount = p.amount;
@@ -159,6 +182,7 @@ export function planSolanaOpen(i: SolanaOpenInput): SolanaOpenPlan {
     expectedTermsHash = o.termsHash;
     minSeq = o.seq;
     freezeWindow = o.wZ;
+    makerMaxFee = o.maxFeeBps;
     // A hint only: the first pool slot that is filled and unused.
     for (let s = 0; s < POOL_SLOTS; s++) {
       if ((o.poolFilled >> s) & 1 && !((o.poolUsed >> s) & 1)) {
@@ -177,6 +201,18 @@ export function planSolanaOpen(i: SolanaOpenInput): SolanaOpenPlan {
     depth = q.depth;
     limit = q.amount;
     freezeWindow = q.wZ;
+    makerMaxFee = q.maxFeeBps;
+  }
+  // The protocol fee. A: the maker pays and its offer or quote carries its limit; B: the taker pays and names its own.
+  let maxFeeBps: number;
+  if (direction === 0) {
+    if (i.maxFeeBps !== undefined) throw new SdkError('BadFee', 'in a buy the maker pays the fee and its offer carries the limit; the taker names none');
+    maxFeeBps = makerMaxFee;
+    if (i.fee) assertFeeAccepted(0, i.fee.feeBps, makerMaxFee);
+  } else {
+    if (!i.fee) throw new SdkError('FeeUnknown', 'a sell needs the protocol fee read from the chain (SolanaClient.getFee): the taker pays it and bounds it in the take');
+    maxFeeBps = feeLimit(i.fee, i.maxFeeBps);
+    assertFeeAccepted(1, i.fee.feeBps, maxFeeBps);
   }
   const watcher = direction === 0 ? (i.watcher ?? null) : null;
   if (i.watcher && direction === 1) throw new SdkError('WatcherNotAllowed', 'in the sell direction the maker names the watcher, at fund');
@@ -206,9 +242,9 @@ export function planSolanaOpen(i: SolanaOpenInput): SolanaOpenPlan {
   const ix =
     direction === 0
       ? i.program.lock({ ...who, args: { ...common, maxPay: limit, takerView: open.takerView, keyHint, watcher } })
-      : i.program.take({ ...who, args: { ...common, minReceive: limit, payout: payout! } });
+      : i.program.take({ ...who, args: { ...common, minReceive: limit, payout: payout!, maxFeeBps } });
   const instructions = i.approval ? [approvalEd25519Ix(i.approval.operatorPub, i.approval.signature, i.approval.message), ix] : [ix];
-  return { direction, swapNonce, swapPda: swap.toBase58(), keys, amount, deposit, depth, limit, sessionLamports, feeLamports: solanaOpenFee(i.approval !== undefined), instructions, payout, watcher, freezeWindow, computeUnitLimit: solanaOpenCuLimit(asset, i.approval !== undefined) };
+  return { direction, swapNonce, swapPda: swap.toBase58(), keys, amount, deposit, depth, limit, sessionLamports, feeLamports: solanaOpenFee(i.approval !== undefined), instructions, payout, watcher, freezeWindow, computeUnitLimit: solanaOpenCuLimit(asset, i.approval !== undefined), fee: feeOf(amount, i.fee?.feeBps ?? Math.min(maxFeeBps, MAX_FEE_BPS)), feePayer: direction === 0 ? 'maker' : 'taker', maxFeeBps, feeBps: i.fee?.feeBps ?? null };
 }
 
 export interface EthereumOpenInput {
@@ -235,6 +271,10 @@ export interface EthereumOpenInput {
   watcher?: Address | null;
   /** The token's caps read at `latest` (`EthereumClient.capsOf`). When given, an open they refuse throws `CapReached` here. */
   caps?: AssetCaps;
+  /** Amendment 2: the protocol fee read at `latest` (`EthereumClient.getFee`). Required in direction B; checked against `quote.maxFeeBps` in direction A. See `SolanaOpenInput.fee`. */
+  fee?: ProtocolFee;
+  /** Direction B: the highest fee the taker accepts, put into `take`. Default: exactly `fee.feeBps`. */
+  maxFeeBps?: number;
 }
 
 export interface EthereumOpenPlan {
@@ -255,6 +295,13 @@ export interface EthereumOpenPlan {
   watcher: Address | null;
   /** `W_z` of the quote. */
   freezeWindow: number;
+  feePayer: 'maker' | 'taker';
+  /** A: `quote.maxFeeBps`. B: the limit put into `take`. */
+  maxFeeBps: number;
+  /** The fee in force the plan was built on, or `null` when none was given (direction A only). */
+  feeBps: number | null;
+  /** The fee a claim would pay at `feeBps` (at the payer's limit when no fee was given). */
+  fee: bigint;
 }
 
 /** Build an Ethereum `lock` (direction A) or `take` (direction B). */
@@ -262,7 +309,17 @@ export function planEthereumOpen(i: EthereumOpenInput): EthereumOpenPlan {
   const swapNonce = i.swapNonce ?? newSwapNonce();
   const keys = takerSwapKeys(i.seed, 'ethereum', swapNonce);
   const direction: 0 | 1 = i.quote.direction === 0 ? 0 : 1;
-  const p = priceEthQuote(i.quote, i.xmr);
+  const p = priceEthQuote(i.quote, i.xmr, undefined, i.fee?.feeBps);
+  let maxFeeBps: number;
+  if (direction === 0) {
+    if (i.maxFeeBps !== undefined) throw new SdkError('BadFee', 'in a buy the maker pays the fee and its quote carries the limit; the taker names none');
+    maxFeeBps = i.quote.maxFeeBps;
+    if (i.fee) assertFeeAccepted(0, i.fee.feeBps, maxFeeBps);
+  } else {
+    if (!i.fee) throw new SdkError('FeeUnknown', 'a sell needs the protocol fee read from the chain (EthereumClient.getFee): the taker pays it and bounds it in the take');
+    maxFeeBps = feeLimit(i.fee, i.maxFeeBps);
+    assertFeeAccepted(1, i.fee.feeBps, maxFeeBps);
+  }
   const takerKeys = ethereumOpenKeys(keys, direction, i.maker);
   const limit = bound(p.amount, direction, i.slippageBps ?? 0);
   const common = { quote: i.quote, sig: i.sig, xmr: i.xmr, swapNonce, sessionKey: takerKeys.sessionKey as Address, sessionBudget: i.sessionBudget, takerKeys, ...(i.approval ? { approval: i.approval } : {}) };
@@ -278,6 +335,6 @@ export function planEthereumOpen(i: EthereumOpenInput): EthereumOpenPlan {
   if (direction === 0) {
     if (!i.leaf) throw new SdkError('NoLeaf', 'a direction-A lock names a pool leaf with a verified proof');
     call = i.contract.lock({ ...common, amount: p.amount, maxPay: limit, leaf: i.leaf, watcher });
-  } else call = i.contract.take({ ...common, deposit: p.deposit, minReceive: limit, payout: payout! });
-  return { direction, swapNonce, swapId: ethSwapId(unhex(i.taker), swapNonce), keys, amount: p.amount, deposit: p.deposit, depth: p.depth, limit, call, payout, watcher, freezeWindow: i.quote.freezeWindow };
+  } else call = i.contract.take({ ...common, deposit: p.deposit, minReceive: limit, payout: payout!, maxFeeBps });
+  return { direction, swapNonce, swapId: ethSwapId(unhex(i.taker), swapNonce), keys, amount: p.amount, deposit: p.deposit, depth: p.depth, limit, call, payout, watcher, freezeWindow: i.quote.freezeWindow, feePayer: direction === 0 ? 'maker' : 'taker', maxFeeBps, feeBps: i.fee?.feeBps ?? null, fee: feeOf(p.amount, i.fee?.feeBps ?? Math.min(maxFeeBps, MAX_FEE_BPS)) };
 }

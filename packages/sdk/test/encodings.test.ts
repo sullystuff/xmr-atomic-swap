@@ -315,12 +315,13 @@ describe('terms.json', () => {
     for (const c of vector('terms').cases) {
       const i = c.input;
       // An offer has no fee field: the program hashes its own FEE_BPS. The one vector with another fee is the core's.
-      if (i.fee_bps !== CHAIN_CONSTS.solana.feeBps) continue;
+      if (i.fee_bps > 0xffff) continue;
       n++;
-      const offer = { asset: i.asset, direction: i.direction, mode: i.mode, depBps: i.dep_bps, wA: i.w_a, wN: i.w_n, dC: i.d_c, wC: i.w_c, wF: i.w_f, wZ: i.w_z, depthAbove: i.depth_above.map(BigInt), depths: Uint8Array.from(i.depths) } as unknown as Offer;
+      const offer = { asset: i.asset, direction: i.direction, mode: i.mode, depBps: i.dep_bps, wA: i.w_a, wN: i.w_n, dC: i.d_c, wC: i.w_c, wF: i.w_f, wZ: i.w_z, maxFeeBps: i.fee_bps, depthAbove: i.depth_above.map(BigInt), depths: Uint8Array.from(i.depths) } as unknown as Offer;
       expect(hex(offerTermsHash(offer)), c.name).toBe(c.output.terms_hash);
     }
-    expect(n).toBe(vector('terms').cases.length - 1);
+    // Every case, the one with the largest fee field included: the field is the offer's own limit now.
+    expect(n).toBe(vector('terms').cases.length);
     // Amendment 1: the freeze window is a term; two offers that differ only in it hash differently.
     expect(vector('terms').cases.some((c: any) => c.input.w_z > 0)).toBe(true);
   });
@@ -377,7 +378,7 @@ describe('open hashes (sol_signed.json, eip712.json)', () => {
         lockerView: i.taker_view, takerEncKey: i.taker_enc_key, makerEncKey: i.maker_enc_key, noticeCommitment: zero, noticeCiphertext: '0x', evidenceTxid: zero, evidenceView: zero,
         keyLeaf: i.key_leaf, openHash: c.output.open_hash, revealed: 0n,
         tLock: BigInt(i.t_lock), tPendingDeadline: BigInt(i.t_lock) + 120n, tActive: 0n, tNoteDeadline: 0n, tNotice: 0n, tCut: 0n, tClaimOpen: 0n, tReady: 0n, tClaimDeadline: 0n, tFinal: BigInt(i.t_lock) + 604800n, tRefund: 0n, tSettled: 0n,
-        payout: i.payout, watcher: i.watcher, freezeSecs: 0, tFreeze: 0n,
+        payout: i.payout, watcher: i.watcher, freezeSecs: 0, tFreeze: 0n, feeBps: 0,
       };
       const s = viewFromEthereum(i.swap_id, struct);
       expect(`0x${hex(expectedOpen(s))}`, c.name).toBe(c.output.open_hash);
@@ -434,7 +435,7 @@ describe('amounts.json', () => {
   it('prices a size against an offer and a quote with the core\'s rounding', () => {
     const X = 1_000_000_000_000n;
     const offer = { direction: 0, minXmr: X / 10n, maxXmr: 100n * X, capacityXmr: 60n * X, priceAbove: [0n, X, 50n * X], prices: [150_000_000n, 149_000_000n, 148_000_000n], depthAbove: [0n, X, 50n * X], depths: Uint8Array.of(2, 10, 25), depBps: 100 } as unknown as Offer;
-    expect(priceOffer(offer, X / 2n)).toEqual({ price: 150_000_000n, depth: 2, amount: 75_000_000n, deposit: 750_000n, fee: 37_500n });
+    expect(priceOffer(offer, X / 2n)).toEqual({ price: 150_000_000n, depth: 2, amount: 75_000_000n, deposit: 750_000n, fee: 37_500n, feeBps: 5, feeKnown: false });
     expect(priceOffer(offer, X)).toMatchObject({ price: 149_000_000n, depth: 10 });
     expect(priceOffer(offer, 50n * X)).toMatchObject({ price: 148_000_000n, depth: 25, amount: 7_400_000_000n });
     // Direction A rounds the payment up, direction B rounds the receipt down.
@@ -447,7 +448,7 @@ describe('amounts.json', () => {
     expect(codeOf(() => priceOffer({ ...offer, priceAbove: [0n, X, X] } as Offer, X))).toBe('TiersInvalid');
 
     const q = quoteFromMessage(vector('eip712').cases[0].input.typed_data.message);
-    expect(priceEthQuote(q, 2n * X)).toEqual({ price: 60_500_000_000_000_000n, depth: 10, amount: 121_000_000_000_000_000n, deposit: 1_210_000_000_000_000n, fee: 60_500_000_000_000n });
+    expect(priceEthQuote(q, 2n * X)).toEqual({ price: 60_500_000_000_000_000n, depth: 10, amount: 121_000_000_000_000_000n, deposit: 1_210_000_000_000_000n, fee: 60_500_000_000_000n, feeBps: 5, feeKnown: false });
     expect(codeOf(() => priceEthQuote(q, q.maxXmr + 1n))).toBe('AmountOutOfRange');
   });
 });
@@ -456,7 +457,7 @@ describe('deadlines.json', () => {
   const v = vector('deadlines');
   it('mirrors every protocol constant', () => {
     const names: Record<string, keyof (typeof CHAIN_CONSTS)['solana']> = {
-      FEE_BPS: 'feeBps', MAX_DEPOSIT_BPS: 'maxDepositBps', HOLD_SECS: 'holdSecs', SPLIT_SECS: 'splitSecs', EXPIRY_SECS: 'expirySecs', BLOCK_ALLOWANCE_SECS: 'blockAllowanceSecs', CUT_MARGIN_SECS: 'cutMarginSecs',
+      MAX_FEE_BPS: 'maxFeeBps', MAX_DEPOSIT_BPS: 'maxDepositBps', HOLD_SECS: 'holdSecs', SPLIT_SECS: 'splitSecs', EXPIRY_SECS: 'expirySecs', BLOCK_ALLOWANCE_SECS: 'blockAllowanceSecs', CUT_MARGIN_SECS: 'cutMarginSecs',
       MARGIN_SECS: 'marginSecs', FINALITY_SECS: 'finalitySecs', MIN_NOTICE_SECS: 'minNoticeSecs', MAX_NOTICE_SECS: 'maxNoticeSecs', MIN_CLAIM_DELAY_SECS: 'minClaimDelaySecs', MAX_APPROVAL_SECS: 'maxApprovalSecs',
       MAX_FINAL_SECS: 'maxFinalSecs', READY_MIN_SECS_PER_CONF: 'readyMinSecsPerConf', MAX_OPEN_PENDING: 'maxOpenPending', EXPLICIT_APPROVE: 'explicitApprove', OPEN_SECRET_CALLS: 'openSecretCalls', LAPSE_IS_FAULT: 'lapseIsFault',
     };

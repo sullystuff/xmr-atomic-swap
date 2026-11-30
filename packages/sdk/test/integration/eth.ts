@@ -65,6 +65,8 @@ export interface EthWorld {
   watcher: PrivateKeyAccount;
   /** `setCaps` by the contract's owner (the deploy script's unlocked sender). */
   setCaps(token: Address, maxSwap: bigint, maxOpen: bigint): Promise<void>;
+  /** `setFeeBps` by the owner (Amendment 2). */
+  setFee(feeBps: number): Promise<void>;
   makerSeed: Bytes;
   /** The maker's X25519 key pair (published in its Solana record; version 1). */
   makerEnc: DerivedKeys;
@@ -96,7 +98,8 @@ export interface EthWorld {
   stop(): Promise<void>;
 }
 
-export async function startEthereum(): Promise<EthWorld> {
+/** `feeBps`: the protocol fee the owner sets after deployment (default 5, the fee the older scenarios were written for; `0` = a fresh deployment). */
+export async function startEthereum(opts: { feeBps?: number } = {}): Promise<EthWorld> {
   const port = await freePort();
   const url = `http://127.0.0.1:${port}`;
   const child: ChildProcess = spawn(process.env.ANVIL ?? 'anvil', ['--host', '127.0.0.1', '--port', String(port), '--chain-id', '31337', '--timestamp', '1800000000'], { stdio: ['ignore', 'pipe', 'pipe'] });
@@ -185,6 +188,11 @@ export async function startEthereum(): Promise<EthWorld> {
       // Throws if the transaction reverted.
       await client.waitMined(hash, { intervalMs: 20 });
     },
+    async setFee(bps) {
+      const call = client.contract.setFeeBps(bps);
+      const hash = await rpc<Hex>(url, 'eth_sendTransaction', [{ from: DEPLOYER, to: call.to, data: call.data }]);
+      await client.waitMined(hash, { intervalMs: 20 });
+    },
     async maker() {
       return (await client.getMaker(owner.address.toLowerCase() as Address, 'latest'))!;
     },
@@ -228,6 +236,7 @@ export async function startEthereum(): Promise<EthWorld> {
   // scenarios open more than that: raise them out of reach, so only the cap scenarios meet a cap.
   await w.setCaps(ETH_NATIVE, DEFAULT_ETH_CAPS.maxSwap, DEFAULT_ETH_CAPS.maxOpen);
   await w.setCaps(usdc, DEFAULT_ETH_CAPS.maxSwap, DEFAULT_ETH_CAPS.maxOpen);
+  if ((opts.feeBps ?? 5) !== 0) await w.setFee(opts.feeBps ?? 5);
   // Register the maker from its owner address, linked to a Solana owner key.
   await w.send(client.contract.registerMaker(operator.address, payout.address, new Uint8Array(32).fill(7)), owner);
   for (const a of [operator, taker]) await w.send({ to: usdc, data: encodeFunctionData({ abi: USDC_ABI, functionName: 'mint', args: [a.address, 1_000_000_000_000n] }), value: 0n }, stranger);

@@ -48,6 +48,7 @@ export function quoteMessage(q: EthQuote): EthQuoteMessage {
     keyRoot: hex0x(q.keyRoot),
     quoteId: q.quoteId,
     freezeWindow: q.freezeWindow,
+    maxFeeBps: q.maxFeeBps,
   };
 }
 /** The byte form the core uses, from a viem message (or the typed-data JSON of a vector). */
@@ -75,6 +76,7 @@ export function quoteFromMessage(m: EthQuoteMessage): EthQuote {
     keyRoot: unhex(m.keyRoot),
     quoteId: BigInt(m.quoteId),
     freezeWindow: Number(m.freezeWindow),
+    maxFeeBps: Number(m.maxFeeBps),
   };
 }
 export function approvalMessage(a: EthApproval): EthApprovalMessage {
@@ -155,7 +157,8 @@ export interface EthMakerState {
   paused: boolean;
 }
 
-export type EthQuoteProblem = 'NotRegistered' | 'Paused' | 'BadSigner' | 'Expired' | 'StaleEpoch' | 'Cancelled' | 'WrongDirection' | 'WrongParty' | 'TooLittleTimeLeft';
+/** `FeeAboveMax` (Amendment 2): a direction-A quote whose maker accepts less than the fee in force; a lock against it is refused. */
+export type EthQuoteProblem = 'NotRegistered' | 'Paused' | 'BadSigner' | 'Expired' | 'StaleEpoch' | 'Cancelled' | 'WrongDirection' | 'WrongParty' | 'TooLittleTimeLeft' | 'FeeAboveMax';
 
 /**
  * Why `lock` or `take` would refuse this quote, or `null`. The order is the contract's.
@@ -167,7 +170,7 @@ export async function ethQuoteProblem(
   q: EthQuote,
   sig: Bytes,
   maker: EthMakerState,
-  use: { now: bigint; direction: number; sender: Address; cancelled?: boolean; minLeftSecs?: number },
+  use: { now: bigint; direction: number; sender: Address; cancelled?: boolean; minLeftSecs?: number; /** The protocol fee in force (`EthereumClient.getFee`). */ feeBps?: number },
 ): Promise<EthQuoteProblem | null> {
   if (beToBig(unhex(maker.operator)) === 0n) return 'NotRegistered';
   if (maker.paused) return 'Paused';
@@ -178,6 +181,8 @@ export async function ethQuoteProblem(
   if (use.cancelled) return 'Cancelled';
   if (q.direction !== use.direction) return 'WrongDirection';
   if (beToBig(q.taker) !== 0n && hex0x(q.taker) !== lower(use.sender)) return 'WrongParty';
+  // The maker pays the fee in direction A and its signed quote says how much it accepts; in B the taker's own argument binds.
+  if (use.feeBps !== undefined && q.direction === 0 && use.feeBps > q.maxFeeBps) return 'FeeAboveMax';
   if (q.validUntil - use.now < BigInt(use.minLeftSecs ?? ETH_QUOTE_MIN_LEFT_SECS)) return 'TooLittleTimeLeft';
   return null;
 }
@@ -218,7 +223,7 @@ export const EMPTY_ETH_APPROVAL: EthApproval = Object.freeze({
 
 // ------------------------------------------------------------------ compact form (the Solana board, quote responses)
 
-/** `encodeEthQuoteCompact(quote, sig)`: 320 bytes (255 of quote, 65 of signature), the form of a board slot and of an Ethereum `quote_response`. */
+/** `encodeEthQuoteCompact(quote, sig)`: 322 bytes (257 of quote, 65 of signature), the form of a board slot and of an Ethereum `quote_response`. */
 export function encodeSignedQuote(q: EthQuote, sig: Bytes): Bytes {
   if (sig.length !== 65) throw new SdkError('BadSignature', 'an Ethereum signature is 65 bytes');
   return encodeEthQuoteCompact(q, sig);

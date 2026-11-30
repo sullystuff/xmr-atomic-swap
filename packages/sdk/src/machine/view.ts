@@ -172,6 +172,8 @@ export interface EthSwapStruct {
   /** `W_z`. */
   freezeSecs: number;
   tFreeze: bigint;
+  /** Amendment 2: the protocol fee the swap opened with, in basis points. */
+  feeBps: number;
 }
 
 /**
@@ -202,7 +204,8 @@ export function viewFromEthereum(swapId: string, a: EthSwapStruct, owed: { taker
     xmr: a.xmr,
     price: a.price,
     depBps: a.depBps,
-    feeBps: CHAIN_CONSTS.ethereum.feeBps,
+    // Amendment 2: the fee the swap opened with, pinned in its record.
+    feeBps: a.feeBps,
     wN: a.noticeWindow,
     dC: a.claimDelay,
     wC: a.claimWindow,

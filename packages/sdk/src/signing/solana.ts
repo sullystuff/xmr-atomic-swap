@@ -167,18 +167,21 @@ export function offerTermsHash(o: Offer): Bytes {
     wC: o.wC,
     wF: o.wF,
     wZ: o.wZ,
+    // Amendment 2: the hash's fee field is the maker's limit; an offer that accepts up to the ceiling hashes as before.
+    maxFeeBps: o.maxFeeBps,
     depthAbove: [o.depthAbove[0]!, o.depthAbove[1]!, o.depthAbove[2]!],
     depths: [o.depths[0]!, o.depths[1]!, o.depths[2]!],
   });
 }
 
-export type OfferProblem = 'Paused' | 'OfferDisabled' | 'OfferStale' | 'TermsChanged' | 'SeqTooOld';
+/** `FeeAboveMax` (Amendment 2): a direction-A offer whose maker accepts less than the fee in force; a lock against it is refused. */
+export type OfferProblem = 'Paused' | 'OfferDisabled' | 'OfferStale' | 'TermsChanged' | 'SeqTooOld' | 'FeeAboveMax';
 
 /**
  * Why a lock against this offer would be refused right now, or `null`. `expectedTermsHash` is
  * the hash of the terms the user was shown; the program refuses the lock if they changed.
  */
-export function offerProblem(o: Offer, maker: Maker, now: bigint, expect: { termsHash?: Bytes; minSeq?: bigint } = {}): OfferProblem | null {
+export function offerProblem(o: Offer, maker: Maker, now: bigint, expect: { termsHash?: Bytes; minSeq?: bigint; /** The protocol fee in force (`SolanaClient.getFee`). */ feeBps?: number } = {}): OfferProblem | null {
   if (maker.paused !== 0) return 'Paused';
   if (o.enabled === 0) return 'OfferDisabled';
   // Validity is inclusive: live while now <= updated_at + valid_secs.
@@ -187,10 +190,12 @@ export function offerProblem(o: Offer, maker: Maker, now: bigint, expect: { term
   // The stored hash must be the hash of the stored terms, and equal to what the user saw.
   if (!bytesEqual(o.termsHash, offerTermsHash(o))) return 'TermsChanged';
   if (expect.termsHash && !bytesEqual(o.termsHash, expect.termsHash)) return 'TermsChanged';
+  // The maker pays the fee in direction A and its offer says how much it accepts; in B the taker's own argument binds.
+  if (expect.feeBps !== undefined && o.direction === 0 && expect.feeBps > o.maxFeeBps) return 'FeeAboveMax';
   return null;
 }
 
-export type SolQuoteProblem = 'QuoteMismatch' | 'QuoteExpired' | 'StaleEpoch' | 'Paused';
+export type SolQuoteProblem = 'QuoteMismatch' | 'QuoteExpired' | 'StaleEpoch' | 'Paused' | 'FeeAboveMax';
 
 /**
  * A taker-bound Solana quote is not a signed blob: the operator posts a `Quote` account and the
@@ -201,7 +206,7 @@ export type SolQuoteProblem = 'QuoteMismatch' | 'QuoteExpired' | 'StaleEpoch' | 
 export function solQuoteProblem(
   q: Quote,
   maker: Maker,
-  want: { makerPda: string; taker: string; asset: number; direction: number; xmr: bigint; quoteId: bigint; now: bigint },
+  want: { makerPda: string; taker: string; asset: number; direction: number; xmr: bigint; quoteId: bigint; now: bigint; /** The protocol fee in force. */ feeBps?: number },
 ): SolQuoteProblem | null {
   if (maker.paused !== 0) return 'Paused';
   if (q.maker !== want.makerPda || q.taker !== want.taker || q.asset !== want.asset || q.direction !== want.direction || q.xmr !== want.xmr || q.quoteId !== want.quoteId) return 'QuoteMismatch';
@@ -209,6 +214,7 @@ export function solQuoteProblem(
   // Posted at most MAX_QUOTE_SECS before it expires: anything further out is not a quote this program accepted.
   if (q.expiresAt - want.now > BigInt(MAX_QUOTE_SECS)) return 'QuoteMismatch';
   if (q.epoch !== maker.quoteEpoch) return 'StaleEpoch';
+  if (want.feeBps !== undefined && q.direction === 0 && want.feeBps > q.maxFeeBps) return 'FeeAboveMax';
   return null;
 }
 

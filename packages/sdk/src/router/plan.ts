@@ -55,6 +55,13 @@ export interface RouterOffer {
    */
   caps?: AssetCaps;
   capsKey?: string;
+  /**
+   * Amendment 2: the highest protocol fee the maker accepts (`Offer.max_fee_bps`, `Quote.maxFeeBps`) and the fee
+   * in force on the offer's chain (`getFee().feeBps`). A leg is a buy: the maker pays the fee, and a lock while the
+   * fee in force is above its limit is refused. With both given, such an offer is dropped as `fee-above-max`.
+   */
+  maxFeeBps?: number;
+  feeBps?: number;
 }
 
 export interface RouterOrder {
@@ -110,7 +117,8 @@ export interface PlannedWave {
 }
 
 /** `cap-reached`: the deployment's beta cap (per swap, or open value) leaves no room for this offer's minimum; not the maker's limit. */
-export type DropReason = 'approval-required' | 'approval-window' | 'fault-rate' | 'withhold-rate' | 'depth' | 'worse-than-limit' | 'below-minimum' | 'cap-reached';
+/** `fee-above-max`: the protocol fee in force is above what this maker's offer accepts; a lock would be refused with `FeeAboveMax`. */
+export type DropReason = 'approval-required' | 'approval-window' | 'fault-rate' | 'withhold-rate' | 'depth' | 'worse-than-limit' | 'below-minimum' | 'cap-reached' | 'fee-above-max';
 
 export interface RoutePlan {
   waves: PlannedWave[];
@@ -167,7 +175,8 @@ export function planRoute(order: RouterOrder, offers: readonly RouterOffer[]): R
   const usable: RouterOffer[] = [];
   for (const o of offers) {
     const reason: DropReason | null =
-      o.mode === 2 && !o.hasApproval ? 'approval-required'
+      o.maxFeeBps !== undefined && o.feeBps !== undefined && o.feeBps > o.maxFeeBps ? 'fee-above-max'
+      : o.mode === 2 && !o.hasApproval ? 'approval-required'
       : f.maxApprovalWindow !== undefined && o.mode === 1 && !o.hasApproval && o.approvalWindow > f.maxApprovalWindow ? 'approval-window'
       : f.maxFaultRate !== undefined && (o.faultRate ?? 0) > f.maxFaultRate ? 'fault-rate'
       : f.maxWithholdRate !== undefined && (o.withholdRate ?? 0) > f.maxWithholdRate ? 'withhold-rate'

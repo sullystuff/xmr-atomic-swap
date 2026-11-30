@@ -53,6 +53,7 @@ export * from './signing/eip712.js';
 // Registry, reputation, pricing.
 export * from './registry/pricing.js';
 export * from './registry/caps.js';
+export * from './registry/fee.js';
 export * from './registry/reputation.js';
 export * from './registry/reader.js';
 

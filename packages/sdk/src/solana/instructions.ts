@@ -345,6 +345,11 @@ export class XmrSwapProgram {
 
   // ---------------------------------------------------------------- admin (tests and the owner's tooling)
 
+  /** `set_fee` (Amendment 2). Admin: the protocol fee for swaps opened from now on. `FeeTooHigh` above `MAX_FEE_BPS`; `ConfigFrozen` after `freeze_config`. */
+  setFee(admin: Key, feeBps: number): TransactionInstruction {
+    return buildInstruction(this.programId, 'setFee', { feeBps }, { admin, config: this.config });
+  }
+
   /** `set_caps` (SPEC 11.1). Admin. Per asset: index 0 SOL, 1 USDC. A fresh deployment opens nothing until this is called. */
   setCaps(admin: Key, p: { capsOn: boolean; maxSwap: [bigint, bigint]; maxOpen: [bigint, bigint] }): TransactionInstruction {
     return buildInstruction(this.programId, 'setCaps', { capsOn: p.capsOn, maxSwap: p.maxSwap, maxOpen: p.maxOpen }, { admin, config: this.config });
