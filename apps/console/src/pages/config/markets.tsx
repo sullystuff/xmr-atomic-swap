@@ -1,9 +1,11 @@
 /** Markets and offers: per-direction switches for all four markets, and every offer setting of DESIGN's table. */
 import { useState } from 'react';
-import { CHAIN_CONSTS, MARKET_CHAIN, type Market } from '@xmrswap/protocol';
+import { CHAIN_CONSTS, MARKET_CHAIN, MAX_FEE_BPS, type Market } from '@xmrswap/protocol';
 import type { MarketDirection } from '@xmrswap/protocol/daemon-api';
 import { APPROVAL_WINDOW_REASON, DIRECTIONS, DIRECTION_LABEL, MARKETS, RECOMMENDED_APPROVAL_SECS, SOURCE_SECTIONS, chainLabel, fieldOf, isPool, offerFields, type FieldDef, type SectionDef } from '../../lib/config/schema.js';
 import { getPath } from '../../lib/config/toml.js';
+import { useLive } from '../../api/hooks.js';
+import { bpsPct, feeOfChain } from '../../lib/fee.js';
 import { POOL_RISK, canBePending, issuesAt, resolveOffer, type ResolvedOffer } from '../../lib/config/validate.js';
 import { MARKET_LABEL } from '../../lib/format.js';
 import { Badge, Button, Card, Notice, Switch } from '../../ui/kit.js';
@@ -118,11 +120,13 @@ const GROUPS: { title: string; keys: string[] }[] = [
   { title: 'Size and volume', keys: ['min_xmr', 'max_xmr', 'daily_cap_xmr', 'offer_valid_seconds'] },
   { title: 'Approval', keys: ['approval_mode', 'approval_window_seconds'] },
   { title: 'Depth, deadlines and deposit', keys: ['confirmation_depth', 'claim_delay_minutes', 'claim_window_minutes', 'notice_seconds', 'final_days', 'deposit_pct', 'withhold_policy', 'withhold_move_pct'] },
+  { title: 'Protocol fee', keys: ['max_fee_bps'] },
   { title: 'Watchers', keys: ['freeze_window_hours'] },
 ];
 
 function OfferEditor({ market, direction, blobEndpoint, onClose }: { market: Market; direction: MarketDirection; blobEndpoint: boolean | null; onClose: () => void }) {
   const { draft } = useForm();
+  const fees = useLive().status?.fees;
   const base = `markets.${market}.${direction}`;
   const chain = MARKET_CHAIN[market];
   const c = CHAIN_CONSTS[chain];
@@ -174,6 +178,22 @@ function OfferEditor({ market, direction, blobEndpoint, onClose }: { market: Mar
             </div>
           ) : null}
         </div>
+      );
+    }
+    if (f.key === 'max_fee_bps') {
+      const limit = getPath(draft, `${base}.max_fee_bps`);
+      const fee = feeOfChain(fees, chain);
+      const now = fee?.fee_bps ?? null;
+      return (
+        <span className="unit" data-testid="fee-limit-note" style={{ whiteSpace: 'normal' }}>
+          {direction === 'buy_xmr'
+            ? 'On a buy-XMR offer the taker pays the protocol fee and states its own limit; this setting changes nothing for you there.'
+            : limit !== undefined && limit !== 'current' && !(typeof limit === 'number' && Number.isInteger(limit) && limit >= 0 && limit <= (fee?.max_fee_bps ?? MAX_FEE_BPS))
+              ? `not a limit the protocol allows: 0 to ${fee?.max_fee_bps ?? MAX_FEE_BPS} basis points, or empty to follow the fee in force`
+            : typeof limit === 'number'
+              ? `limit ${bpsPct(limit)}${now === null ? '' : now > limit ? `; the fee in force is ${bpsPct(now)}, above it: locks against this offer are refused` : `; the fee in force is ${now === 0 ? 'none' : bpsPct(now)}`}`
+              : `follows the fee in force${now === null ? '' : now === 0 ? ' (none right now)' : ` (${bpsPct(now)} right now)`}${fee ? `; the admin can set up to ${bpsPct(fee.max_fee_bps)}` : ''}`}
+        </span>
       );
     }
     if (f.key === 'freeze_window_hours') {

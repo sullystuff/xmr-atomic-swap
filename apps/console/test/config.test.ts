@@ -344,7 +344,14 @@ describe('the rest of the file', () => {
     expect(check('[rebalance.cross_chain]\nenabled = true\nvenue = "changenow"\n[rebalance.venues.changenow]\nenabled = true\napi_key_env = "K"').ok).toBe(true);
     const w = check('[rebalance.venues.houdiniswap]\nenabled = true\napi_key_env = "K"\napi_secret_env = "S"');
     expect(messages(w.warnings, 'rebalance.venues.houdiniswap.enabled')).toMatch(/XMR support is unconfirmed/);
-    expect(messages(check('[rebalance]\nmode = "auto"').warnings, 'rebalance.max_in_transit_usd')).toMatch(/without an in-transit cap/);
+    // Limits the file does not name take the rebalancer's defaults, so automatic mode is never unbounded; it is still opt-in, in the rebalancer's words.
+    expect(check('[rebalance]\nmode = "auto"').warnings.filter((w) => w.path.startsWith('rebalance'))).toEqual([{ path: 'rebalance.mode', message: 'mode "auto" is on: refills move funds without the maker approving each one' }]);
+    // The bridge cannot move USDC between chains, default venue or not.
+    expect(check('[rebalance.cross_chain]\nenabled = true\nvenue = "wxmr_bridge"').ok).toBe(false);
+    // A file that lists venues but not the bridge does not get it.
+    expect(check('[rebalance.venues.changenow]\nenabled = true\napi_key_env = "K"').warnings.filter((w) => w.path === 'rebalance.venues')).toEqual([{ path: 'rebalance.venues', message: 'rebalance.venues has no wxmr_bridge table: the default venue is not listed and stays off' }]);
+    expect(check('[rebalance.venues.wxmr_bridge]\nmax_wxmr_held = 3').warnings.map((w) => w.message)).toContain('rebalance.venues.wxmr_bridge has settings but no `enabled`; it stays off');
+    expect(check('[rebalance]\nmax_cost_pct = 2').warnings.filter((w) => w.path.startsWith('rebalance'))).toEqual([]);
   });
   it('operation sections', () => {
     expect(check('[monero]\nnode_url_envs = ["NODE_A"]').ok).toBe(false);
@@ -423,6 +430,7 @@ describe('TOML helpers', () => {
     expect(getPath(d, 'offers.update_interval_seconds')).toBe(15);
     expect(getPath(d, 'daemon.mode')).toBe('dry_run');
     expect(getPath(d, 'guardrails.stale_pause')).toBe(true);
-    expect(getPath(d, 'rebalance.mode')).toBe('alert');
+    // The rebalancer's default: each refill waits for the maker.
+    expect(getPath(d, 'rebalance.mode')).toBe('approve');
   });
 });

@@ -34,6 +34,9 @@ const WORLDS: Record<string, { options?: MockOptions; prepare?: (d: MockDaemon) 
   'a source stale, the fallback pricing': { options: { toml: POOL_ONLY }, prepare: (d) => d.sourceFault('wxmr_pool', { code: 'stale', message: 'old' }) },
   'below minimum liquidity': { options: { toml: POOL_ONLY }, prepare: (d) => (d.sourceFault('wxmr_pool', { code: 'below_min_liquidity', message: 'thin' }), d.sourceFault('coingecko', { code: 'other', message: 'something else' })) },
   'a placeholder pool and its fallback down': { prepare: (d) => d.sourceFault('coingecko', { code: 'unavailable', message: 'HTTP 429' }) },
+  'a protocol fee in force': { prepare: (d) => (d.setProtocolFee('solana', 3), d.setProtocolFee('ethereum', 5)) },
+  'the fee above an offer’s limit': { options: { toml: `${POOL_ONLY.replace('source = "wxmr_pool"', 'source = "wxmr_pool"\nmax_fee_bps = 1')}` }, prepare: (d) => d.setProtocolFee('solana', 2) },
+  'the fee unreadable on a chain': { prepare: (d) => d.setProtocolFee('ethereum', null) },
   'a guardrail stop': { prepare: (d) => d.guardrail({ code: 'volatility_pause', message: 'moved 6%' }) },
   'paused by the operator': { prepare: (d) => void d.handle({ method: 'POST', path: '/api/pause', authorization: `Bearer ${MOCK_TOKEN}` }) },
   'a chain down and caps unreadable': { prepare: (d) => ((d.disconnected = { ethereum: 'connection refused' }), d.setCaps('sol', null)) },
@@ -78,6 +81,7 @@ describe('the mock answers inside the daemon’s contract', () => {
   it('the worlds above produce every price_wait code, every swap state the fixtures hold and both cap codes', async () => {
     const codes = new Set<string>();
     const caps = new Set<string>();
+    const off = new Set<string>();
     for (const world of Object.values(WORLDS)) {
       const daemon = new MockDaemon({ now: () => T0, ...world.options });
       await world.prepare?.(daemon);
@@ -85,9 +89,11 @@ describe('the mock answers inside the daemon’s contract', () => {
       for (const o of (await client.call('offers')).offers) {
         if (o.price_wait) [o.price_wait.code, ...(o.price_wait.tried ?? []).map((t) => t.code)].forEach((c) => codes.add(c));
         if (o.cap_reached) caps.add(o.cap_reached);
+        if (o.disabled_code) off.add(o.disabled_code);
       }
     }
     for (const code of ['averaging_window', 'unavailable', 'below_min_liquidity', 'volatility_pause', 'other', 'missing_price']) expect([...codes]).toContain(code);
+    for (const code of ['fee_above_limit', 'fee_unreadable', 'caps_unreadable', 'cap_reached', 'operator_pause', 'switched_off']) expect([...off]).toContain(code);
     for (const c of codes) expect(PRICE_WAIT_CODES as readonly string[]).toContain(c);
     expect([...caps]).toContain('OpenCapExceeded');
   });
@@ -156,14 +162,14 @@ describe('the mock’s reasons are the daemon’s words', () => {
     expect(daemonSource).toContain(words);
   });
   it('and the mock uses no other reason for an offer it does not publish, except a cap’s', async () => {
-    const fixed = [DAEMON_TEXT.switchedOff, DAEMON_TEXT.paused, DAEMON_TEXT.placeholderSources, DAEMON_TEXT.noBlobEndpoint, `${DAEMON_TEXT.capsUnreadable}${DAEMON_TEXT.capsUnreadableEnd}`];
+    const fixed = [DAEMON_TEXT.switchedOff, DAEMON_TEXT.paused, DAEMON_TEXT.placeholderSources, `${DAEMON_TEXT.feeUnreadable}${DAEMON_TEXT.feeUnreadableEnd}`, DAEMON_TEXT.noBlobEndpoint, `${DAEMON_TEXT.capsUnreadable}${DAEMON_TEXT.capsUnreadableEnd}`];
     for (const world of Object.values(WORLDS)) {
       const daemon = new MockDaemon({ now: () => T0, ...world.options });
       await world.prepare?.(daemon);
       const client = new DaemonClient({ token: MOCK_TOKEN, fetch: mockFetch(daemon) });
       for (const o of (await client.call('offers')).offers) {
         if (o.disabled_reason === undefined || o.cap_reached) continue;
-        expect(fixed.includes(o.disabled_reason as (typeof fixed)[number]) || o.disabled_reason.startsWith(DAEMON_TEXT.guardrail) || o.disabled_reason === `${DAEMON_TEXT.noReference}: ${o.price_wait?.source}: ${o.price_wait?.message}`).toBe(true);
+        expect(fixed.includes(o.disabled_reason as (typeof fixed)[number]) || o.disabled_reason.startsWith(DAEMON_TEXT.guardrail) || o.disabled_reason === `${DAEMON_TEXT.feeAbove}${o.fee_limit?.fee_bps} bps, this offer accepts up to ${o.fee_limit?.max_fee_bps} bps` || o.disabled_reason === `${DAEMON_TEXT.noReference}: ${o.price_wait?.source}: ${o.price_wait?.message}`).toBe(true);
       }
     }
   });

@@ -4,7 +4,7 @@
  * here, so the console also works against a daemon that predates it.
  */
 import type { ChainName } from '@xmrswap/protocol';
-import type { Alert, ApprovalsResponse, MarketCaps, PendingApproval, RegistrationTxResponse, ChainConnection, ConfigIssue, ConfigValidation, FeesResponse, OfferView, OffersResponse, RebalanceResponse, RefillView, RegistrationResponse, StatusResponse, SwapAction, SwapActionResponse, SwapDetail, SwapSummary, SwapsResponse, TxResult } from '@xmrswap/protocol/daemon-api';
+import type { Alert, ApprovalsResponse, ChainFee, MarketCaps, PendingApproval, RegistrationTxResponse, ChainConnection, ConfigIssue, ConfigValidation, FeesResponse, OfferView, OffersResponse, RebalanceResponse, RefillView, RegistrationResponse, StatusResponse, SwapAction, SwapActionResponse, SwapDetail, SwapSummary, SwapsResponse, TxResult } from '@xmrswap/protocol/daemon-api';
 
 /** A10: what became of an operator instruction. */
 export type ActionOutcome = 'carried_out' | 'refused' | 'pending';
@@ -61,7 +61,7 @@ export interface StuckTx {
   since: number;
   reason: string | null;
 }
-export type SwapSummaryX = SwapSummary & SummaryExtras & { frozen?: FrozenInfo | null; parked?: ParkedEntry[]; stuck?: StuckTx[] };
+export type SwapSummaryX = SwapSummary & SummaryExtras & { frozen?: FrozenInfo | null; parked?: ParkedEntry[]; stuck?: StuckTx[]; fee?: SwapFeeView | null };
 /** A32: a configuration issue may carry a code with its figures. */
 export type ConfigIssueX = ConfigIssue & { code?: string; source?: string; needs?: string; has?: string | null; lacks?: string };
 /** A27: why the daemon counts itself degraded. It keeps running in every one of these. */
@@ -89,7 +89,7 @@ export interface DegradedReason {
 }
 /** A28: `withdraw-owed-tx` also says which address must sign, and in what role. */
 export type WithdrawOwedTx = RegistrationTxResponse & { account?: string; role?: 'owner' | 'payout' | 'operator' };
-export type SwapDetailX = SwapDetail & SummaryExtras & FreezeExtras & { parked?: ParkedEntry[]; stuck?: StuckTx[] };
+export type SwapDetailX = SwapDetail & SummaryExtras & FreezeExtras & { parked?: ParkedEntry[]; stuck?: StuckTx[]; fee?: SwapFeeView | null };
 export interface SwapsX extends SwapsResponse {
   swaps: SwapSummaryX[];
 }
@@ -115,6 +115,38 @@ export interface RefillViewX extends RefillView {
 }
 export interface RebalanceX extends RebalanceResponse {
   refills: RefillViewX[];
+  /** The allow-list in effect: the file's addresses, or the maker's own that the daemon supplies. Empty = nothing can be paid out. */
+  allowlist?: { xmr: string[]; sol: string[]; eth: string[] };
+  /** wXMR in the operator wallet right now, atomic units (12 decimals). */
+  wxmr_held?: string;
+  /** The rebalancer's own warnings about the settings. */
+  warnings?: string[];
+}
+/** The read-only probe of the live wXMR bridge (`packages/rebalancer`, `bridge/probe.ts`). */
+export const PROBE_STATUSES = ['ok', 'info', 'warn', 'fail'] as const;
+export interface BridgeProbeCheck {
+  id: string;
+  /** `ok`: as expected. `info`: a fact to read. `warn`: works, but differs or needs a decision. `fail`: do not enable refills. */
+  status: (typeof PROBE_STATUSES)[number];
+  expected: string | null;
+  found: string;
+}
+export interface BridgeProbe {
+  /** True when no check failed. Warnings do not clear it. */
+  ok: boolean;
+  checked_at: number;
+  wallet: string;
+  program: string;
+  checks: BridgeProbeCheck[];
+  /** What the probe cannot tell. */
+  not_checked: string[];
+}
+/** `POST /api/rebalance/venues/wxmr_bridge/redeem`: the wXMR the wallet held, sent to redemption again. */
+export interface RedeemHeldResult {
+  /** wXMR sent, atomic units. */
+  redeemed?: string;
+  txs?: TxResult[];
+  detail?: string;
 }
 
 /** A6: the owner's pause is per chain. */
@@ -133,6 +165,7 @@ export interface StatusX extends StatusResponse {
   degraded?: { state: boolean; reasons: DegradedReason[] };
   /** A29: an unreadable market carries the reason. */
   caps: (MarketCaps & { reason?: string })[];
+  fees: ChainFeeX[];
   /** A32: `last_error_code` is the SDK's code (`unavailable`, `WatcherRefused`, `WatchAckInvalid`, `WatcherMalformed`) or `key_mismatch`. */
   watcher: StatusResponse['watcher'] & { reported?: { solana: string | null; ethereum: string | null } | null; last_error_code?: string | null };
   /** A12: `registry_onion` is what the registry shows; `reachable` stays `null` (the daemon runs no Tor client). */
@@ -173,9 +206,9 @@ export interface PriceWait {
   tried?: { source: string; code: string; message: string }[];
 }
 /** A31: the state of an offer, and why it is not published, as codes. */
-export const OFFER_STATES = ['live', 'waiting', 'paused', 'no_price', 'no_capacity', 'cap_reached', 'caps_unreadable', 'off'] as const;
+export const OFFER_STATES = ['live', 'waiting', 'paused', 'no_price', 'no_capacity', 'cap_reached', 'caps_unreadable', 'fee_above_limit', 'fee_unreadable', 'off'] as const;
 export type OfferState = (typeof OFFER_STATES)[number];
-export const OFFER_OFF_CODES = ['switched_off', 'config', 'operator_pause', 'price_waiting', 'price_paused', 'no_price', 'no_inventory', 'no_paying_balance', 'cap_reached', 'caps_unreadable'] as const;
+export const OFFER_OFF_CODES = ['switched_off', 'config', 'operator_pause', 'price_waiting', 'price_paused', 'no_price', 'no_inventory', 'no_paying_balance', 'cap_reached', 'caps_unreadable', 'fee_above_limit', 'fee_unreadable'] as const;
 export type OfferOffCode = (typeof OFFER_OFF_CODES)[number];
 /** A31: the cap that stops an offer, with its figures. */
 export interface OfferCap {
@@ -196,7 +229,24 @@ export type OfferViewX = OfferView &
     /** `null` when published. */
     disabled_code?: OfferOffCode | null;
     cap?: OfferCap | null;
+    /** Amendment 2: the fee limit this offer publishes, basis points; `null` = the fee could not be read. */
+    max_fee_bps?: number | null;
+    /** The setting behind it: `"current"` follows the fee in force; a number is the maker's own limit, never raised by the daemon. */
+    max_fee_setting?: 'current' | number;
+    /** The fee in force on the offer's chain; `null` = not read. */
+    fee_bps?: number | null;
+    /** Both figures while the fee is above the limit (`state: 'fee_above_limit'`), else `null`. */
+    fee_limit?: { fee_bps: number; max_fee_bps: number } | null;
   };
+/** Amendment 2: what the daemon adds to a chain's fee: when it saw the fee change and from what, and why it is unreadable. */
+export type ChainFeeX = ChainFee & { seen_changed_at?: number | null; previous_fee_bps?: number | null; reason?: string };
+/** Amendment 2: what a claim of one swap pays in protocol fee, from the fee it opened with. */
+export interface SwapFeeView {
+  payer: 'maker' | 'taker';
+  amount: string;
+  /** What the claimer receives. */
+  claim_pays: string;
+}
 export type OffersX = Omit<OffersResponse, 'offers'> & CostExtras & { offers: OfferViewX[]; caps?: StatusResponse['caps']; swap_cost?: SwapCost };
 export type PendingApprovalX = PendingApproval & { taker_freezes?: number; freeze_window_secs?: number };
 

@@ -26,6 +26,7 @@ withhold_policy = "price_moved"
 withhold_move_pct = 1.5
 volatility_widen = { per_pct_move = 0.2, max_pct = 2 }
 freeze_window_hours = 24
+max_fee_bps = 3
 without_ready = "abort"
 `;
 

@@ -12,6 +12,7 @@ import { OwnerTransaction, TxNotice } from '../ui/owner-tx.js';
 import { CapsPanel, FrozenPanel, SwapWatcherStatus } from '../ui/amendment.js';
 import { freezeCounts } from '../lib/amendment.js';
 import { PricedBy, offerWanted } from './market.js';
+import { ProtocolFeeNote, SwapFee } from '../ui/fee.js';
 import { Async, Badge, Button, Card, ConfirmButton, Countdown, Empty, Id, Notice, PageHead, Stat, Time } from '../ui/kit.js';
 
 // ------------------------------------------------------------------ dashboard
@@ -90,6 +91,9 @@ export function DashboardPage() {
     <>
       <PageHead title="Dashboard">Makers and takers both judge a maker on this history. Rates are your public on-chain record, merged across both chains.</PageHead>
       <div className="stack">
+        <Card title="Protocol fee" note="Set by the protocol’s admin on-chain, read from each chain.">
+          {status ? <ProtocolFeeNote fees={status.fees} /> : <Empty title="Waiting for the daemon" />}
+        </Card>
         <Card title="Protocol beta caps" note="Set by the protocol’s admin on-chain. What is open now, and what is left." flush>
           {status ? <CapsPanel caps={status.caps} /> : <Empty title="Waiting for the daemon" />}
         </Card>
@@ -496,6 +500,10 @@ export function SwapDetailPage({ swapRef }: { swapRef: string }) {
                     <dd>{fmtXmr(s.xmr, 12)}</dd>
                     <dt>Amount</dt>
                     <dd>{fmtMarketAmount(s.market, s.amount, 9)}</dd>
+                    <dt>Protocol fee</dt>
+                    <dd>
+                      <SwapFee s={s} />
+                    </dd>
                     <dt>Taker’s wallet</dt>
                     <dd>
                       <code style={{ overflowWrap: 'anywhere' }}>{s.taker}</code>

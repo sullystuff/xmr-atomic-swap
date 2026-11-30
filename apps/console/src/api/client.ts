@@ -4,7 +4,7 @@
  * other host, and it holds no key: the bearer token only authorises this loopback API.
  */
 import { ROUTES, WS_CHANNELS, routePath, type Alert, type ApiError, type ApiRoutes, type ConfigIssue, type RegistrationTxResponse, type RouteName, type TxResult, type WsChannel, type WsClientMessage, type WsPayloads, type WsServerMessage } from '@xmrswap/protocol/daemon-api';
-import type { CapsResponse, ErrorExtras, ExtendedResponses, FreezesResponse, LinkEntry, PublishedRequest, PublishedResponse, RefillChoice, RefillViewX, ReleaseRecord, WatcherResponse, WithdrawOwedTx } from './extensions.js';
+import type { CapsResponse, ErrorExtras, ExtendedResponses, FreezesResponse, LinkEntry, PublishedRequest, PublishedResponse, RefillChoice, RefillViewX, ReleaseRecord, WatcherResponse, WithdrawOwedTx, BridgeProbe, RedeemHeldResult } from './extensions.js';
 
 export interface ResponseLike {
   ok: boolean;
@@ -131,6 +131,16 @@ export class DaemonClient {
    */
   deliverOwed(ref: string): Promise<{ txs: TxResult[] }> {
     return this.request('POST', `/api/swaps/${encodeURIComponent(ref)}/deliver-owed`, {});
+  }
+  /** The read-only check of the live wXMR bridge: each line compares what is on chain with what the adapter expects. */
+  async probeBridge(): Promise<BridgeProbe> {
+    // The rebalancer's report is camel-cased; the API's own fields are snake-cased. Either spelling is read.
+    const r = await this.request<Partial<BridgeProbe> & { checkedAt?: number; notChecked?: string[] }>('POST', '/api/rebalance/venues/wxmr_bridge/probe', {});
+    return { ok: r.ok === true, checked_at: r.checked_at ?? r.checkedAt ?? 0, wallet: r.wallet ?? '', program: r.program ?? '', checks: r.checks ?? [], not_checked: r.not_checked ?? r.notChecked ?? [] };
+  }
+  /** Send the wXMR the operator wallet is left holding to redemption again. */
+  redeemHeld(): Promise<RedeemHeldResult> {
+    return this.request('POST', '/api/rebalance/venues/wxmr_bridge/redeem', {});
   }
   /** Every swap that was ever paused, counts per taker, the on-chain counters and the maker's settings (A23). */
   freezes(): Promise<FreezesResponse> {

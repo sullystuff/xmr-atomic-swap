@@ -358,6 +358,8 @@ export function seedSwaps(now: number): SwapDetail[] {
     outcome: null,
     needs_review: false,
     extras: { payout: null, watcher: null, freeze_window_secs: 0, watching_until: null },
+    // Amendment 2: every swap carries the fee it opened with; none on a fresh deployment.
+    fee_bps: 0,
   } satisfies Partial<SwapDetail>;
   const swaps: SwapDetail[] = [
     {
@@ -874,6 +876,7 @@ export function frozenSwap(now: number): SwapDetail {
   const tFreeze = now - 20 * 60;
   const window = 24 * 3_600;
   return {
+    fee_bps: 0,
     chain: 'solana',
     ref: fakeSol('swap-frozen'),
     market: 'usdc_sol',

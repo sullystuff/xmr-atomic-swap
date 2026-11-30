@@ -6,8 +6,9 @@
  *
  * It moves no funds and holds no keys. Transaction ids it returns are synthetic.
  */
-import { CHAIN_CONSTS, MARKET_CHAIN, base58Decode, toHex, type ChainName, type Market } from '@xmrswap/protocol';
+import { CHAIN_CONSTS, MARKET_CHAIN, MAX_FEE_BPS, base58Decode, feeOfClaim, toHex, type ChainName, type Market } from '@xmrswap/protocol';
 import type { OfferOffCode, OfferState, PriceWait } from '../api/extensions.js';
+import { BRIDGE_NO_ENABLED, BRIDGE_NOT_LISTED, REBALANCE_DEFAULTS, effectiveRebalance } from '../lib/rebalance.js';
 import {
   ROUTES,
   WS_CHANNELS,
@@ -171,6 +172,9 @@ export const DAEMON_TEXT = {
   placeholderSources: 'none of its price sources can be read yet (placeholder addresses)',
   noBlobEndpoint: 'no blob endpoint is listed (an onion address or a contact of kind 5); Ethereum swaps need one for DLEQ proofs',
   windowFilling: 'the averaging window is not filled yet (',
+  feeAbove: 'fee above your limit: the protocol fee is now ',
+  feeUnreadable: 'the protocol fee could not be read',
+  feeUnreadableEnd: ': nothing is published until it can',
 } as const;
 /** The price codes that are guardrails (the daemon's `GUARDRAIL_WAITS`). */
 const GUARDRAIL_WAITS: readonly string[] = ['stale', 'disagreement', 'volatility_pause', 'price_band'];
@@ -193,6 +197,10 @@ export function offerState(code: OfferOffCode | null): OfferState {
       return 'cap_reached';
     case 'caps_unreadable':
       return 'caps_unreadable';
+    case 'fee_above_limit':
+      return 'fee_above_limit';
+    case 'fee_unreadable':
+      return 'fee_unreadable';
     default:
       return 'off';
   }
@@ -410,7 +418,7 @@ export class MockDaemon {
    */
   private validation(toml: Toml = this.parsed): ConfigValidation {
     // The mock is the judge here: what the daemon refuses about price sources is an error (the console's own run of the same checks only warns).
-    const v = validateConfig(toml, { blobEndpoint: this.registration.blob_endpoint, solUsd: this.solUsd, expectedTriggeredPerDay: 310, judge: true });
+    const v = validateConfig(toml, { blobEndpoint: this.registration.blob_endpoint, solUsd: this.solUsd, expectedTriggeredPerDay: 310, judge: true, feeBps: this.protocolFee });
     const strange = unknownKeys(toml).filter((k) => !this.daemonKnows.some((p) => k === p || k.startsWith(`${p}.`)));
     if (strange.length === 0) return v;
     const errors = strange.map((k) => {
@@ -514,6 +522,7 @@ export class MockDaemon {
       needs_review: this.swaps.filter((s) => s.needs_review).length,
       alerts: this.alerts,
       caps: this.capsList(),
+      fees: this.chainFees(),
       // Untyped additions (A18): the offers a cap stops right now, and how many swaps were ever paused.
       ...({
         cap_reached: this.offers().offers.filter((o) => (o as { cap_reached?: string | null }).cap_reached).map((o) => ({ market: o.market, direction: o.direction, code: (o as { cap_reached?: string }).cap_reached, reason: o.disabled_reason })),
@@ -536,10 +545,12 @@ export class MockDaemon {
     const toBase = (usdPerXmr: number): string => (BigInt(Math.round((usdPerXmr / assetUsd) * 1e6)) * 10n ** BigInt(decimals - 6)).toString();
     const sign = o.direction === 'sell_xmr' ? 1 : -1;
     const dev = typeof o.values.deviation_pct === 'number' ? o.values.deviation_pct : 2;
-    const tiers = [{ above_xmr: '0', price: toBase(REFERENCE_USD.xmr * (1 + (sign * dev) / 100)) }];
+    const feeForPrice = o.direction === 'sell_xmr' ? (this.protocolFee[o.chain] ?? 0) : 0;
+    const gross = (units: string): string => (feeForPrice <= 0 ? units : ((BigInt(units) * 10_000n + (10_000n - BigInt(feeForPrice)) - 1n) / (10_000n - BigInt(feeForPrice))).toString());
+    const tiers = [{ above_xmr: '0', price: gross(toBase(REFERENCE_USD.xmr * (1 + (sign * dev) / 100))) }];
     for (const t of Array.isArray(o.values.size_tiers) ? o.values.size_tiers : []) {
       if (isTable(t) && typeof t.above_xmr === 'number' && typeof t.extra_pct === 'number')
-        tiers.push({ above_xmr: xmr(t.above_xmr), price: toBase(REFERENCE_USD.xmr * (1 + (sign * (dev + t.extra_pct)) / 100)) });
+        tiers.push({ above_xmr: xmr(t.above_xmr), price: gross(toBase(REFERENCE_USD.xmr * (1 + (sign * (dev + t.extra_pct)) / 100))) });
     }
     // Which source prices it right now: the first of the offer's sources that can be read and has a price.
     const chainOfSources = [o.source, ...o.fallbacks];
@@ -564,7 +575,8 @@ export class MockDaemon {
       return this.guardrailStop ? { code: this.guardrailStop.code, source: pricedBy, message: this.guardrailStop.message } : null;
     })();
     const paused = this.paused.operator || this.paused.owner;
-    const on = o.terms.enabled && priceWait === null && !paused;
+    const feeStops = this.protocolFee[o.chain] === null || (o.direction === 'sell_xmr' && (this.protocolFee[o.chain] as number) > this.publishedLimit(o, this.protocolFee[o.chain] as number));
+    const on = o.terms.enabled && priceWait === null && !paused && !feeStops;
     const live = on && !this.dryRun;
     const eth = o.chain === 'ethereum';
     // The daemon's own words and order (`offers/engine.ts`, `config/load.ts`): the file, the pause, the price.
@@ -580,10 +592,18 @@ export class MockDaemon {
             ? pricedBy === null
               ? `${DAEMON_TEXT.noReference}: ${priceWait.source}: ${priceWait.message}`
               : `${DAEMON_TEXT.guardrail}${priceWait.code}`
-            : undefined;
+            : this.protocolFee[o.chain] === null
+              ? `${DAEMON_TEXT.feeUnreadable}${DAEMON_TEXT.feeUnreadableEnd}`
+              : o.direction === 'sell_xmr' && (this.protocolFee[o.chain] as number) > this.publishedLimit(o, this.protocolFee[o.chain] as number)
+                ? `${DAEMON_TEXT.feeAbove}${this.protocolFee[o.chain]} bps, this offer accepts up to ${this.publishedLimit(o, this.protocolFee[o.chain] as number)} bps`
+                : undefined;
     // A31: the same as a code, decided where the reason is.
     const priceCode: OfferOffCode | null = priceWait === null ? null : priceWait.code === 'averaging_window' ? 'price_waiting' : GUARDRAIL_WAITS.includes(priceWait.code) ? 'price_paused' : 'no_price';
-    const fileCode: OfferOffCode | null = !o.wanted ? 'switched_off' : o.keptOffCodes.length > 0 ? 'config' : paused ? 'operator_pause' : priceCode;
+    // Amendment 2: the fee in force bounds the limit the offer publishes; the maker's own numeric limit is never raised.
+    const feeNow = this.protocolFee[o.chain];
+    const published = feeNow === null ? null : this.publishedLimit(o, feeNow);
+    const feeCode: OfferOffCode | null = feeNow === null ? 'fee_unreadable' : o.direction === 'sell_xmr' && published !== null && feeNow > published ? 'fee_above_limit' : null;
+    const fileCode: OfferOffCode | null = !o.wanted ? 'switched_off' : o.keptOffCodes.length > 0 ? 'config' : paused ? 'operator_pause' : (priceCode ?? feeCode);
     // Capacity: the inventory, then the maker's own daily cap, then the protocol's caps at the current price (SPEC 11.1).
     const capacity = ((): { xmr: string; limit: OfferView['capacity_limit']; stop: { code: string; reason: string } | null } => {
       let best = BigInt(o.direction === 'sell_xmr' ? this.inventory.capacity_xmr : xmr(Math.min(o.maxXmr ?? 0, 120)));
@@ -645,9 +665,48 @@ export class MockDaemon {
     else if (reason !== undefined) view.disabled_reason = reason;
     // The daemon's additions (A17, A19): the file's choice, and what is pricing the offer right now.
     const solOnly = o.market === 'sol' && pricedBy !== null && isPool(pricedBy) && !chainOfSources.some((src) => !isPool(src));
-    return { ...view, ...({ source: o.source, fallbacks: o.fallbacks, cross_check: o.crossCheck, priced_by: pricedBy, price_wait: offCode !== null && offCode === priceCode ? priceWait : null, state: offerState(offCode), disabled_code: offCode, cap: offCode === 'cap_reached' && capacity.stop && capsNow ? { code: capacity.stop.code, max_swap: capsNow.max_swap, max_open: capsNow.max_open, open_value: capsNow.open_value, headroom: capsNow.headroom, frozen: capsNow.frozen } : null, price_unit: solOnly ? 'asset' : 'usd', cap_reached: stopped && capacity.stop ? capacity.stop.code : null, freeze_window_secs: o.terms.freeze_window_secs } as object) };
+    return { ...view, ...({ source: o.source, fallbacks: o.fallbacks, cross_check: o.crossCheck, priced_by: pricedBy, max_fee_bps: published, max_fee_setting: this.feeLimit(o) ?? 'current', fee_bps: feeNow, fee_limit: offCode === 'fee_above_limit' && feeNow !== null && published !== null ? { fee_bps: feeNow, max_fee_bps: published } : null, price_wait: offCode !== null && offCode === priceCode ? priceWait : null, state: offerState(offCode), disabled_code: offCode, cap: offCode === 'cap_reached' && capacity.stop && capsNow ? { code: capacity.stop.code, max_swap: capsNow.max_swap, max_open: capsNow.max_open, open_value: capsNow.open_value, headroom: capsNow.headroom, frozen: capsNow.frozen } : null, price_unit: solOnly ? 'asset' : 'usd', cap_reached: stopped && capacity.stop ? capacity.stop.code : null, freeze_window_secs: o.terms.freeze_window_secs } as object) };
   }
 
+  /** Amendment 2: the protocol fee in force per chain, basis points (`null` = the chain could not be read). Zero on a fresh deployment. */
+  private readonly protocolFee: Record<ChainName, number | null> = { solana: 0, ethereum: 0 };
+  private readonly feeChange: Partial<Record<ChainName, { at: number; from: number }>> = {};
+  /** Test seam: the admin sets the fee on one chain (never above the ceiling), or the chain cannot be read (`null`). */
+  setProtocolFee(chain: ChainName, bps: number | null): void {
+    if (bps !== null && (!Number.isInteger(bps) || bps < 0 || bps > MAX_FEE_BPS)) throw new Error('FeeTooHigh');
+    const before = this.protocolFee[chain];
+    if (bps !== null && before !== null && bps !== before) this.feeChange[chain] = { at: this.now(), from: before };
+    this.protocolFee[chain] = bps;
+    this.push('status');
+    this.push('offers');
+  }
+  /** The maker's own limit for an offer, or `null` when it follows the fee in force (`"current"`, the default). */
+  private feeLimit(o: ResolvedOffer): number | null {
+    return typeof o.values.max_fee_bps === 'number' ? o.values.max_fee_bps : null;
+  }
+  /** The daemon's `Fees.limit`: what the offer publishes at this fee. */
+  private publishedLimit(o: ResolvedOffer, fee: number): number {
+    return Math.min(this.feeLimit(o) ?? fee, MAX_FEE_BPS);
+  }
+  private chainFees(): StatusResponse['fees'] {
+    const offers = resolveOffers(this.parsed, { blobEndpoint: this.registration.blob_endpoint }).filter((o) => o.direction === 'sell_xmr' && o.wanted);
+    // Connected chains only, as the daemon lists them.
+    return (['solana', 'ethereum'] as const)
+      .filter((chain) => this.disconnected[chain] === undefined)
+      .map((chain) => {
+        const now = this.protocolFee[chain];
+        // What the daemon's own offers accept: the highest of their limits; one that follows accepts the fee in force.
+        const limits = offers.filter((o) => o.chain === chain).map((o) => (now === null ? (this.feeLimit(o) ?? 0) : this.publishedLimit(o, now)));
+        const change = this.feeChange[chain];
+        return {
+          chain,
+          fee_bps: now,
+          max_fee_bps: MAX_FEE_BPS,
+          accepted_max_fee_bps: limits.length > 0 ? Math.max(...limits) : (now ?? 0),
+          ...({ seen_changed_at: change?.at ?? null, previous_fee_bps: change?.from ?? null, ...(now === null ? { reason: 'the read failed: account not found' } : {}) } as object),
+        };
+      });
+  }
   private readonly windowFilling = new Map<string, { have: number; of: number }>();
   private readonly sourceFaults = new Map<string, SourceWait>();
   private guardrailStop: { code: 'disagreement' | 'volatility_pause' | 'price_band'; message: string } | null = null;
@@ -723,6 +782,8 @@ export class MockDaemon {
       ...({
         instruction: this.instructionOf(s.ref),
         parked: this.parkedOf(s),
+        // Amendment 2: what a claim of this swap pays, from the fee it opened with.
+        fee: { payer: s.direction === 'A' ? 'maker' : 'taker', amount: feeOfClaim(BigInt(s.amount), s.fee_bps).toString(), claim_pays: (BigInt(s.amount) - feeOfClaim(BigInt(s.amount), s.fee_bps) + (s.direction === 'A' ? 0n : BigInt(s.deposit))).toString() },
         // A32: the transactions `needs_review` is about.
         stuck: s.intents.filter((i) => i.status === 'needs_review').map((i) => ({ intent_id: i.id, call: i.kind, tx: i.tx, since: i.at, reason: s.last_error })),
         frozen,
@@ -961,8 +1022,9 @@ export class MockDaemon {
 
   private rebalance(): RebalanceResponse {
     const now = this.now();
-    const global = getPath(this.parsed, 'rebalance.mode');
-    const mode = global === 'auto' || global === 'approve' ? global : 'alert';
+    // The rebalancer's defaults apply where the file names nothing: the bridge alone, approve, the caps.
+    const eff = effectiveRebalance(this.parsed);
+    const mode = eff.mode;
     const balances: Record<string, string> = {
       xmr: this.inventory.xmr.balance,
       ...Object.fromEntries(this.inventory.paying.map((p) => [p.asset, p.balance])),
@@ -987,7 +1049,7 @@ export class MockDaemon {
       venues: VENUES.map((id) => {
         const v = getPath(this.parsed, `rebalance.venues.${id}`);
         const t = isTable(v) ? v : {};
-        const enabled = t.enabled === true;
+        const enabled = eff.enabled.includes(id);
         const venueMode = t.mode === 'auto' || t.mode === 'approve' || t.mode === 'alert' ? t.mode : mode;
         const unnamed = id === 'exchange' && enabled && (typeof t.name !== 'string' || /^<.*>$/.test(t.name));
         const cooling = id === 'fixedfloat' && enabled && this.refills.some((r) => r.venue === 'fixedfloat' && r.state === 'held');
@@ -1001,9 +1063,25 @@ export class MockDaemon {
         };
       }),
       in_transit_usd: inTransit.reduce((sum, r) => sum + usdValue(r), 0),
-      max_in_transit_usd: typeof cap === 'number' ? cap : null,
+      max_in_transit_usd: typeof cap === 'number' ? cap : REBALANCE_DEFAULTS.max_in_transit_usd,
+      ...({ allowlist: this.allowlist(), wxmr_held: this.wxmrHeld, warnings: [...(eff.bridgeNotListed ? [BRIDGE_NOT_LISTED] : []), ...(eff.bridgeNoEnabled ? [BRIDGE_NO_ENABLED] : [])] } as object),
       refills: [...this.refills].sort((a, b) => b.started_at - a.started_at).map((r) => this.refillView(r)),
     };
+  }
+  /** Test seam: the daemon has none of the maker's own addresses to supply (nothing registered yet). */
+  noOwnAddresses = false;
+  /** Test seam: wXMR left in the operator wallet, atomic units. */
+  wxmrHeld = '0';
+  /** Test seam: what the bridge probe finds; `null` = the built-in clean report. A string = the probe cannot run, for that reason. */
+  bridgeProbe: { checks: { id: string; status: string; expected: string | null; found: string }[] } | string | null = null;
+  /** The allow-list in effect: the file's addresses, or the maker's own. */
+  private allowlist(): { xmr: string[]; sol: string[]; eth: string[] } {
+    const listed = (k: string): string[] => {
+      const v = getPath(this.parsed, `rebalance.allowlist.${k}`);
+      return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+    };
+    const own = this.noOwnAddresses ? { xmr: [], sol: [], eth: [] } : { xmr: [ADDR.inventory], sol: [ADDR.solOperator, ADDR.solPayout], eth: [ADDR.ethOperator, ADDR.ethPayout] };
+    return { xmr: listed('xmr').length ? listed('xmr') : own.xmr, sol: listed('sol').length ? listed('sol') : own.sol, eth: listed('eth').length ? listed('eth') : own.eth };
   }
   private refillView(r: RefillView): RefillView {
     const acknowledged = r.state === 'failed' && this.acknowledged.has(r.id);
@@ -1449,6 +1527,30 @@ export class MockDaemon {
     });
 
     this.route('rebalance', () => this.rebalance());
+    // The bridge probe: read-only, so it also runs in dry run. Each line is expected against found.
+    this.routeAt('bridgeProbe', 'POST', '/api/rebalance/venues/wxmr_bridge/probe', () => {
+      if (!this.rebalance().venues.some((v) => v.id === 'wxmr_bridge' && v.enabled)) return fail(409, 'venue_off', 'The wXMR bridge is not an enabled venue.');
+      if (typeof this.bridgeProbe === 'string') return fail(502, 'probe_failed', this.bridgeProbe);
+      const checks = this.bridgeProbe?.checks ?? [
+        { id: 'idl', status: 'ok', expected: 'the vendored IDL is for the bridge program', found: 'the vendored IDL is for the bridge program' },
+        { id: 'program', status: 'ok', expected: 'owned by the upgradeable BPF loader', found: 'owned by BPFLoaderUpgradeab1e11111111111111111111111' },
+        { id: 'upgrade_authority', status: 'warn', expected: 'shown to the maker before first use', found: `${ADDR.upgradeAuthoritySol} can replace the program's code at any time` },
+        { id: 'fee', status: 'ok', expected: '50 bps', found: '50 bps' },
+        { id: 'fee_override', status: 'info', expected: null, found: 'none for this wallet: the config fee applies' },
+        { id: 'heartbeat', status: 'ok', expected: 'younger than 600 s', found: '41 s old' },
+      ];
+      return { ok: !checks.some((c) => c.status === 'fail'), checkedAt: this.now(), wallet: ADDR.solOperator, program: fakeSol('wxmr-bridge'), checks, notChecked: ['whether a redemption is paid: only a real, small refill shows that'] };
+    });
+    // wXMR the wallet is left holding (a cancelled or stalled redemption) goes to redemption again.
+    this.routeAt('redeemHeld', 'POST', '/api/rebalance/venues/wxmr_bridge/redeem', () => {
+      if (BigInt(this.wxmrHeld) === 0n) return fail(409, 'nothing_held', 'The operator wallet holds no wXMR.');
+      this.requireLive('the redemption');
+      if (this.allowlist().xmr.length === 0) return fail(409, 'refill_refused', 'No XMR address is on the allow-list: the redemption has nowhere to pay out.');
+      const redeemed = this.wxmrHeld;
+      this.wxmrHeld = '0';
+      this.push('rebalance');
+      return { redeemed, txs: [this.tx('solana', 'request_withdrawal')], detail: 'The bridge pays the XMR to the inventory wallet; a redemption can be cancelled only while it is pending.' };
+    });
     this.route('rebalanceRun', ({ body }) => {
       const b = body as RebalanceRunRequest;
       if (!isTable(body) || typeof b.from !== 'string' || typeof b.to !== 'string' || b.from === b.to) return fail(400, 'bad_request', 'from and to must be two different assets.');
@@ -1582,6 +1684,7 @@ function summary(s: SwapDetail): SwapSummary {
     chain: s.chain,
     ref: s.ref,
     market: s.market,
+    fee_bps: s.fee_bps,
     direction: s.direction,
     state: s.state,
     phase: s.phase,

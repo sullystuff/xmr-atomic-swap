@@ -3,7 +3,7 @@
  * table, every bound of SPEC 3.1 for each enabled offer on its chain, and the cross-key rules.
  * Runs in the console before anything is sent, and inside the mock daemon.
  */
-import { CHAIN_CONSTS, MARKET_CHAIN, MIN_APPROVAL_SECS, type ChainName, type Market } from '@xmrswap/protocol';
+import { CHAIN_CONSTS, MARKET_CHAIN, MIN_APPROVAL_SECS, type ChainName, type Market, MAX_FEE_BPS } from '@xmrswap/protocol';
 import type { ConfigIssue, ConfigValidation, EffectiveOfferTerms, MarketDirection, UpdateCostEstimate } from '@xmrswap/protocol/daemon-api';
 import { BASE_FEE_LAMPORTS, dailyCostLamports, lamportsToUsd, priorityFeeLamports, updatesPerDay } from '../cost.js';
 import {
@@ -29,6 +29,8 @@ import {
 } from './schema.js';
 import { getPath, isPlaceholder, isTable, type Toml } from './toml.js';
 
+import { BRIDGE_NO_ENABLED, BRIDGE_NOT_LISTED, effectiveRebalance } from '../rebalance.js';
+
 export interface ValidateContext {
   /** Whether the registry lists a blob endpoint (required for Ethereum markets); `null` = unknown. */
   blobEndpoint: boolean | null;
@@ -40,6 +42,8 @@ export interface ValidateContext {
    * own findings about price sources are warnings and the daemon's answer decides.
    */
   judge?: boolean;
+  /** Amendment 2: the protocol fee in force per chain, basis points, when the daemon reports it. */
+  feeBps?: Partial<Record<ChainName, number | null>>;
 }
 
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -222,6 +226,7 @@ function checkNumber(issues: Issues, path: string, v: unknown, o: { int?: boolea
 }
 
 function checkField(issues: Issues, path: string, f: FieldDef, v: unknown): void {
+  if (typeof v === 'string' && f.also?.includes(v)) return;
   const t = f.type;
   switch (t.t) {
     case 'bool':
@@ -537,6 +542,8 @@ function checkGuardrails(issues: Issues, cfg: Toml): void {
   }
 }
 
+export const AUTO_MODE_WARNING = 'mode "auto" is on: refills move funds without the maker approving each one';
+
 function checkRebalance(issues: Issues, cfg: Toml): void {
   const levels = getPath(cfg, 'rebalance.levels');
   if (isTable(levels)) {
@@ -558,7 +565,11 @@ function checkRebalance(issues: Issues, cfg: Toml): void {
     }
   }
   const venues = getPath(cfg, 'rebalance.venues');
-  const enabled = new Set<string>();
+  // The wXMR bridge is the default venue only while the file lists no venue at all (the rebalancer's words).
+  const eff = effectiveRebalance(cfg);
+  if (eff.bridgeNotListed) issues.warn('rebalance.venues', BRIDGE_NOT_LISTED);
+  else if (eff.bridgeNoEnabled) issues.warn('rebalance.venues.wxmr_bridge.enabled', BRIDGE_NO_ENABLED);
+  const enabled = new Set<string>(eff.noVenueTables ? ['wxmr_bridge'] : []);
   if (isTable(venues)) {
     for (const [id, v] of Object.entries(venues)) {
       if (!(VENUES as readonly string[]).includes(id)) {
@@ -591,10 +602,8 @@ function checkRebalance(issues: Issues, cfg: Toml): void {
     else if (!enabled.has(cross.venue)) issues.error('rebalance.cross_chain.venue', `Cross-chain moves name "${cross.venue}", which is not an enabled venue.`);
   }
   const mode = getPath(cfg, 'rebalance.mode');
-  if (mode === 'auto') {
-    if (getPath(cfg, 'rebalance.max_in_transit_usd') === undefined) issues.warn('rebalance.max_in_transit_usd', 'Automatic refills run without an in-transit cap. Set one to bound the loss if a venue fails or holds a transfer.');
-    if (getPath(cfg, 'rebalance.max_cost_pct') === undefined) issues.warn('rebalance.max_cost_pct', 'Automatic refills run without a cost limit.');
-  }
+  // The rebalancer's own warning: automatic is opt-in. (Limits the file does not name take the defaults, so none is ever absent.)
+  if (mode === 'auto' || (isTable(venues) && Object.entries(venues).some(([id, v]) => enabled.has(id) && isTable(v) && v.mode === 'auto'))) issues.warn('rebalance.mode', AUTO_MODE_WARNING);
 }
 
 function checkOperation(issues: Issues, cfg: Toml): void {
@@ -633,13 +642,13 @@ function checkMarkets(issues: Issues, cfg: Toml, ctx: ValidateContext): Resolved
       const o = resolveOffer(cfg, market, direction, ctx);
       offers.push(o);
       if (!o.wanted) continue;
-      checkOffer(issues, cfg, base, o, typeof perTaker === 'number', ctx.judge === true);
+      checkOffer(issues, cfg, base, o, typeof perTaker === 'number', ctx.judge === true, ctx.feeBps);
     }
   }
   return offers;
 }
 
-function checkOffer(issues: Issues, cfg: Toml, base: string, o: ResolvedOffer, perTakerSet: boolean, judge: boolean): void {
+function checkOffer(issues: Issues, cfg: Toml, base: string, o: ResolvedOffer, perTakerSet: boolean, judge: boolean, feeBps?: ValidateContext['feeBps']): void {
   const { chain, values } = o;
   const c = CHAIN_CONSTS[chain];
   const where = `${o.market} ${o.direction}`;
@@ -722,6 +731,17 @@ function checkOffer(issues: Issues, cfg: Toml, base: string, o: ResolvedOffer, p
 
   // Freeze window: 0, or MIN_FREEZE..MAX_FREEZE (1 to 72 hours).
   const wz = o.terms.freeze_window_secs;
+  // Amendment 2: the highest protocol fee the offer accepts. Absent = it follows the fee in force.
+  const maxFee = o.values.max_fee_bps;
+  if (maxFee !== undefined && maxFee !== 'current' && !issues.errors.some((e) => e.path === `${base}.max_fee_bps`)) {
+    if (typeof maxFee !== 'number' || !Number.isInteger(maxFee) || maxFee < 0 || maxFee > MAX_FEE_BPS)
+      issues.error(`${base}.max_fee_bps`, `${where}: the highest protocol fee accepted is a whole number of basis points from 0 to ${MAX_FEE_BPS} (${MAX_FEE_BPS} = ${(MAX_FEE_BPS / 100).toFixed(2)}%, the most the protocol can ever charge), or "current" to follow the fee in force.`);
+    else {
+      const now = feeBps?.[chain];
+      if (o.direction === 'sell_xmr' && typeof now === 'number' && now > maxFee)
+        issues.warn(`${base}.max_fee_bps`, `${where}: the protocol fee in force is ${(now / 100).toFixed(2)}%, above this limit of ${(maxFee / 100).toFixed(2)}%: takers’ locks against this offer are refused until the limit is raised or removed.`);
+    }
+  }
   if (wz !== 0 && (wz < c.minFreezeSecs || wz > c.maxFreezeSecs) && !issues.errors.some((e) => e.path === `${base}.freeze_window_hours`))
     issues.error(`${base}.freeze_window_hours`, `${where}: the freeze window is 0 (no watcher accepted) or between ${c.minFreezeSecs / 3_600} and ${c.maxFreezeSecs / 3_600} hours.`);
   if (wz > 0 && o.direction === 'sell_xmr' && o.terms.deposit_bps === 0)

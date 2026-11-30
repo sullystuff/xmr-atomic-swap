@@ -3,7 +3,7 @@
  * words the console shows beside it. The same table drives the form, the local validation and
  * the mock daemon's `config check`, so they cannot drift apart.
  */
-import { CHAIN_CONSTS, MARKET_CHAIN, type ChainName, type Market } from '@xmrswap/protocol';
+import { CHAIN_CONSTS, MARKET_CHAIN, MAX_FEE_BPS, type ChainName, type Market } from '@xmrswap/protocol';
 import type { AssetId, MarketDirection, VenueId } from '@xmrswap/protocol/daemon-api';
 
 export const MARKETS: readonly Market[] = ['usdc_sol', 'sol', 'usdc_eth', 'eth'];
@@ -81,6 +81,8 @@ export interface FieldDef {
   defText?: string;
   unit?: string;
   help?: string;
+  /** Words the key also accepts besides its type (for example `"current"`). */
+  also?: readonly string[];
 }
 export interface SectionDef {
   /** Dotted path of the table. */
@@ -265,6 +267,15 @@ export function offerFields(market: Market): FieldDef[] {
       help: 'Extra deviation as the reference price moves. Off unless set.',
     },
     {
+      key: 'max_fee_bps',
+      label: 'Highest protocol fee accepted',
+      type: int({ min: 0, max: MAX_FEE_BPS }),
+      also: ['current'],
+      defText: 'follow the current fee',
+      unit: 'basis points (1 = 0.01%)',
+      help: `Leave empty (or write "current") to follow the protocol fee in force: the default. Or name a limit from 0 to ${MAX_FEE_BPS} basis points: if the protocol raises its fee above it, takers’ locks against this offer are refused until you accept the new fee. A limit you set is never raised for you.`,
+    },
+    {
       key: 'freeze_window_hours',
       label: 'Freeze window',
       type: num({ min: 0, max: 72 }),
@@ -423,10 +434,10 @@ export const REBALANCE: SectionDef = {
   title: 'Rebalancing',
   children: ['levels', 'routing', 'allowlist', 'cross_chain', 'venues'],
   fields: [
-    { key: 'mode', label: 'Mode', type: { t: 'select', options: MODE_OPTIONS }, def: 'alert' },
-    { key: 'max_cost_pct', label: 'Largest total cost', type: num({ min: 0 }), unit: '%', defText: 'none', help: 'Against the reference price. A refill is skipped if every venue exceeds it.' },
-    { key: 'max_in_transit_usd', label: 'In-transit cap', type: num({ min: 0 }), unit: 'USD', defText: 'none', help: 'Limit on the total value sitting with third parties at once.' },
-    { key: 'test_transfer_usd', label: 'Test transfer', type: num({ min: 0 }), def: 0, unit: 'USD', help: 'A small first transfer for any new venue or address.' },
+    { key: 'mode', label: 'Mode', type: { t: 'select', options: MODE_OPTIONS }, def: 'approve', help: 'Approve: each refill waits for you on the Rebalancing page (the default). Automatic moves funds without asking. Alert only moves nothing.' },
+    { key: 'max_cost_pct', label: 'Largest total cost', type: num({ min: 0 }), unit: '%', def: 1.5, help: 'Against the reference price. A refill is skipped if every venue exceeds it.' },
+    { key: 'max_in_transit_usd', label: 'In-transit cap', type: num({ min: 0 }), unit: 'USD', def: 2000, help: 'Limit on the total value sitting with third parties at once.' },
+    { key: 'test_transfer_usd', label: 'Test transfer', type: num({ min: 0 }), def: 50, unit: 'USD', help: 'A small first transfer for any new venue or address.' },
   ],
 };
 export const levelSection = (asset: AssetId): SectionDef => ({
@@ -439,9 +450,9 @@ export const ROUTING: SectionDef = {
   title: 'Venue choice',
   fields: [
     { key: 'choose', label: 'Choose by', type: sel({ value: 'priority', label: 'Fixed priority order' }, { value: 'best_quote', label: 'Best net quote' }), def: 'priority' },
-    { key: 'priority', label: 'Priority order', type: { t: 'list', options: venueOptions }, def: [] },
-    { key: 'max_per_tx_usd', label: 'Cap per transaction', type: num({ min: 0 }), unit: 'USD', defText: 'none' },
-    { key: 'max_per_day_usd', label: 'Cap per day', type: num({ min: 0 }), unit: 'USD', defText: 'none' },
+    { key: 'priority', label: 'Priority order', type: { t: 'list', options: venueOptions }, defText: 'the wXMR bridge, when no venue is listed below', help: 'With no venue table in the file the wXMR bridge is the only venue and the whole order.' },
+    { key: 'max_per_tx_usd', label: 'Cap per transaction', type: num({ min: 0 }), unit: 'USD', def: 1000 },
+    { key: 'max_per_day_usd', label: 'Cap per day', type: num({ min: 0 }), unit: 'USD', def: 10000 },
     { key: 'max_share_pct', label: 'Cap on each venue’s share', type: num({ min: 0, max: 100 }), unit: '% of the daily cap', defText: 'none' },
     { key: 'cooldown_minutes', label: 'Cooldown after a failure', type: num({ min: 0 }), def: 30, unit: 'min' },
     { key: 'venue_timeout_minutes', label: 'Venue timeout', type: num({ min: 0, exclusiveMin: true }), def: 120, unit: 'min' },
@@ -455,7 +466,7 @@ export const ALLOWLIST: SectionDef = {
     key: k,
     label: `${k.toUpperCase()} addresses`,
     type: { t: 'list' } as FieldType,
-    defText: 'the inventory wallet and the operator and payout addresses',
+    defText: 'your own addresses as the daemon supplies them; with none, nothing is paid out',
   })),
 };
 export const CROSS_CHAIN: SectionDef = {
@@ -489,7 +500,7 @@ export function venueSection(venue: VenueId): SectionDef {
           fields: [
         ...VENUE_COMMON,
         { key: 'max_piece_pct_of_pool', label: 'Piece size', type: num({ min: 0, max: 100 }), def: 2.0, unit: '% of pool depth' },
-        { key: 'max_wxmr_held', label: 'Most wXMR held at once', type: num({ min: 0 }), unit: 'wXMR' },
+        { key: 'max_wxmr_held', label: 'Most wXMR held at once', type: num({ min: 0 }), unit: 'wXMR', def: 5 },
         { key: 'redeem_immediately', label: 'Redeem at once', type: { t: 'bool' }, def: true },
         { key: 'require_heartbeat', label: 'Check the heartbeat before each refill', type: { t: 'bool' }, def: true },
         { key: 'reserve_proof_check_above_xmr', label: 'Check the reserve proof above', type: num({ min: 0 }), unit: 'XMR', defText: 'never' },

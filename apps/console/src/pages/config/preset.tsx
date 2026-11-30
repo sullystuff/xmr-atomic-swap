@@ -63,8 +63,10 @@ export function WxmrOnlyPreset({ blobEndpoint, onApply }: { blobEndpoint: boolea
                   Leaves {plan.untouched.map((u) => `${offer(u)} (needs ${u.missing.lacks} from another source)`).join(', ')} on the sources they have.
                 </li>
               ) : null}
-              <li>
-                Refills through the wXMR bridge only{plan.venuesSwitchedOff.length > 0 ? `: switches off ${plan.venuesSwitchedOff.map((v) => VENUE_LABEL[v as keyof typeof VENUE_LABEL]).join(', ')}` : ''}, and makes the bridge the whole routing priority.
+              <li data-testid="preset-venues">
+                {plan.venueDefault && !plan.priorityChanged
+                  ? 'Refills already go through the wXMR bridge only: your file lists no venue, and the bridge alone is the default. Nothing is changed there.'
+                  : `Refills through the wXMR bridge only${plan.bridgeSwitchedOn ? ': switches the bridge on' : ''}${plan.venuesSwitchedOff.length > 0 ? `${plan.bridgeSwitchedOn ? ',' : ':'} switches off ${plan.venuesSwitchedOff.map((v) => VENUE_LABEL[v as keyof typeof VENUE_LABEL]).join(', ')}` : ''}${plan.priorityChanged ? `${plan.bridgeSwitchedOn || plan.venuesSwitchedOff.length > 0 ? ', and' : ':'} makes the bridge the whole routing priority` : ''}.`}
                 {plan.crossChainSwitchedOff ? ' Cross-chain USDC moves are switched off, because they need another venue.' : ''}
               </li>
             </ul>

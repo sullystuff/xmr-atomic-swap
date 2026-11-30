@@ -13,8 +13,8 @@
  *    key, a missing one, a wrong type or a value outside an enumeration fails the suite.
  */
 import { COUNTER_NAMES, MARKETS, SWAP_STATE_NAMES } from '@xmrswap/protocol';
-import type { ChainConnection, EffectiveOfferTerms, InboxItem, MarketCaps, SwapDeadlines, SwapExtras } from '@xmrswap/protocol/daemon-api';
-import { OFFER_OFF_CODES, OFFER_STATES, PRICE_WAIT_CODES, type ChainConnectionX, type OfferViewX, type ParkedEntry, type PriceWait, type StatusX, type SwapDetailX, type SwapSummaryX } from '../api/extensions.js';
+import type { ChainConnection, ChainFee, EffectiveOfferTerms, InboxItem, MarketCaps, SwapDeadlines, SwapExtras } from '@xmrswap/protocol/daemon-api';
+import { OFFER_OFF_CODES, OFFER_STATES, PRICE_WAIT_CODES, type ChainFeeX, type ChainConnectionX, type OfferViewX, type ParkedEntry, type PriceWait, type StatusX, type SwapDetailX, type SwapSummaryX } from '../api/extensions.js';
 
 // ------------------------------------------------------------------ a small schema kit
 
@@ -152,6 +152,10 @@ export const offerView = obj({
   price_wait: opt(nullable(priceWait)),
   state: opt(oneOf(OFFER_STATES)),
   disabled_code: opt(nullable(oneOf(OFFER_OFF_CODES))),
+  max_fee_bps: opt(nullable(num)),
+  max_fee_setting: opt(either(oneOf(['current']), num)),
+  fee_bps: opt(nullable(num)),
+  fee_limit: opt(nullable(obj({ fee_bps: num, max_fee_bps: num }))),
   cap: opt(nullable(obj({ code: capCode, max_swap: str, max_open: str, open_value: str, headroom: str, frozen: bool }))),
 });
 
@@ -179,6 +183,7 @@ export const marketCaps = obj({
   caps: nullable(obj({ on: bool, max_swap: str, max_open: str, open_value: str, headroom: str, frozen: bool })),
   reason: opt(str),
 });
+export const chainFee = obj({ chain, fee_bps: nullable(num), max_fee_bps: num, accepted_max_fee_bps: num, seen_changed_at: opt(nullable(num)), previous_fee_bps: opt(nullable(num)), reason: opt(str) });
 const alert = obj({ id: str, at: num, level: oneOf(['info', 'warning', 'critical']), kind: str, message: str, swap_ref: opt(str), acknowledged: bool });
 export const statusView = obj({
   version: str,
@@ -194,6 +199,7 @@ export const statusView = obj({
   needs_review: num,
   alerts: arr(alert),
   caps: arr(marketCaps),
+  fees: arr(chainFee),
   program_build: obj({ program_id: str, expected_hash: nullable(str), on_chain_hash: nullable(str), matches: nullable(bool) }),
   watcher: obj({
     url: nullable(str),
@@ -253,11 +259,13 @@ const summaryShape = {
   needs_review: bool,
   actions: arr(swapAction),
   extras: swapExtras,
+  fee_bps: num,
   // The daemon's additions.
   instruction: opt(nullable(instruction)),
   frozen: opt(nullable(frozenInfo)),
   parked: opt(arr(parkedEntry)),
   stuck: opt(arr(obj({ intent_id: str, call: str, tx: nullable(str), since: num, reason: nullable(str) }))),
+  fee: opt(nullable(obj({ payer: oneOf(['maker', 'taker']), amount: str, claim_pays: str }))),
 };
 export const swapSummary = obj({ ...summaryShape, mode: opt(num) });
 export const swapDeadlines = obj({
@@ -325,6 +333,8 @@ export type ContractMatchesProtocol = [
   Holds<Same<Infer<typeof chainConnection>, ChainConnectionX>>,
   Holds<Same<Omit<Infer<typeof chainConnection>, `upgrade_${'status' | 'reason' | 'pending_authority' | 'implementation' | 'checked_at'}`>, ChainConnection>>,
   Holds<Same<Infer<typeof marketCaps>, MarketCaps & { reason?: string }>>,
+  Holds<Same<Infer<typeof chainFee>, ChainFeeX>>,
+  Holds<Same<Omit<Infer<typeof chainFee>, 'seen_changed_at' | 'previous_fee_bps' | 'reason'>, ChainFee>>,
   Holds<Same<Infer<typeof swapSummary>, SwapSummaryX>>,
   Holds<Same<Infer<typeof swapDetail>, SwapDetailX>>,
   Holds<Same<Infer<typeof swapExtras>, SwapExtras>>,

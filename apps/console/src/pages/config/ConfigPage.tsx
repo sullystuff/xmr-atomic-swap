@@ -6,7 +6,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { ConfigIssue, ConfigLogEntry, ConfigResponse, ConfigValidation, FeesResponse, OffersResponse } from '@xmrswap/protocol/daemon-api';
 import { ApiFailure, describeError } from '../../api/client.js';
-import { useClient, useQuery, useToasts } from '../../api/hooks.js';
+import { useClient, useLive, useQuery, useToasts } from '../../api/hooks.js';
 import {
   ALLOWLIST,
   ASSETS,
@@ -142,9 +142,12 @@ function Editor({
   const [basisFromValidate, setBasisFromValidate] = useState<{ sol_usd?: number | null; compute_units_per_update?: number } | null>(null);
   const { solUsd, cuLimit } = costBasis(basisFromValidate, fees, offers, { update_cost: base.validation.update_cost });
   const expected = base.validation.update_cost?.triggered_per_day.expected;
+  const chainFees = useLive().status?.fees;
+  const feeKey = chainFees?.map((f) => `${f.chain}:${f.fee_bps}`).join(',') ?? '';
+  const feeBps = useMemo(() => (chainFees ? Object.fromEntries(chainFees.map((f) => [f.chain, f.fee_bps])) : undefined), [feeKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const local = useMemo(
-    () => validateConfig(draft, { blobEndpoint, solUsd, ...(expected !== undefined ? { expectedTriggeredPerDay: expected } : {}) }),
-    [draft, blobEndpoint, solUsd, expected],
+    () => validateConfig(draft, { blobEndpoint, solUsd, ...(expected !== undefined ? { expectedTriggeredPerDay: expected } : {}), ...(feeBps ? { feeBps } : {}) }),
+    [draft, blobEndpoint, solUsd, expected, feeBps],
   );
   const changes = useMemo(() => diffConfig(saved, draft), [saved, draft]);
   const dirty = changes.length > 0;

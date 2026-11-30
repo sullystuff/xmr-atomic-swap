@@ -8,11 +8,15 @@ import { capacityLimitText, capsState } from '../lib/amendment.js';
 import { CapsPanel, SwapCostTable } from '../ui/amendment.js';
 import { ASSETS, DIRECTION_LABEL, MODE_OPTIONS, VENUE_LABEL, chainLabel } from '../lib/config/schema.js';
 import { patchConfig } from '../lib/config/patch.js';
-import { getPath, isTable, setPath, type Toml } from '../lib/config/toml.js';
+import { getPath, isTable, parseToml, setPath, type Toml } from '../lib/config/toml.js';
 import { allowlisted, withdrawKeyProblems, withdrawKeys } from '../lib/config/validate.js';
 import { BASE_FEE_LAMPORTS, costBasis, estimateCost } from '../lib/cost.js';
 import { ASSET_DECIMALS, ASSET_LABEL, ASSET_UNIT, MARKET_LABEL, MARKET_ORDER, fmtAsset, fmtDuration, fmtMarketAmount, fmtPct, fmtTime, fmtUnits, fmtUsd, fmtXmr, parseUnits } from '../lib/format.js';
 import { CostPanel } from '../ui/cost-panel.js';
+import { effectiveRebalance } from '../lib/rebalance.js';
+import { BridgeCard, EffectiveSettings, RebalanceWarnings } from '../ui/rebalance.js';
+import { offerFee } from '../lib/fee.js';
+import { FeeAboveLimit, OfferFeeLimit, OfferNetLine, ProtocolFeeNote } from '../ui/fee.js';
 import { SwapLink } from '../ui/domain.js';
 import { Async, Badge, Button, Card, ConfirmButton, Countdown, Empty, Id, Meter, Notice, PageHead, Stat, Time } from '../ui/kit.js';
 
@@ -180,6 +184,10 @@ export function offerBadge(o: OfferViewX, status: StatusX | null): { tone?: 'ok'
       return { tone: 'warn', label: 'Stopped by a protocol cap' };
     case 'caps_unreadable':
       return { tone: 'warn', label: 'Not published: caps unreadable' };
+    case 'fee_above_limit':
+      return { tone: 'warn', label: 'Fee above your limit' };
+    case 'fee_unreadable':
+      return { tone: 'warn', label: 'Not published: fee unreadable' };
     case 'off':
       return o.disabled_code === 'config' ? { tone: 'warn', label: 'Kept off by the configuration' } : { label: 'Off' };
     default:
@@ -187,6 +195,7 @@ export function offerBadge(o: OfferViewX, status: StatusX | null): { tone?: 'ok'
   }
   // A daemon that sends no `state`: other fields and codes only, and its reason beside the badge.
   if (!o.terms.enabled) return { label: 'Off' };
+  if (offerFee(o, status?.fees).above) return { tone: 'warn', label: 'Fee above your limit' };
   if (o.price_wait) return { tone: 'warn', label: priceWaitBadge(o.price_wait) };
   if (o.cap_reached) return { tone: 'warn', label: 'Stopped by a protocol cap' };
   if (o.enabled) return notYet;
@@ -227,6 +236,9 @@ export function OffersPage() {
         <Card title="Protocol beta caps" note="What the protocol allows to be open, per asset. Your offers cannot fill beyond it." flush>
           {status ? <CapsPanel caps={status.caps} /> : <Empty title="Waiting for the daemon" />}
         </Card>
+        <Card title="Protocol fee" note="Set by the protocol’s admin on-chain, read from each chain. A swap keeps the fee it opened with.">
+          {status ? <ProtocolFeeNote fees={status.fees} /> : <Empty title="Waiting for the daemon" />}
+        </Card>
         <Card title="Offers by market and direction" flush>
           <Async query={offers} what="the offers">
             {(r) => {
@@ -263,6 +275,7 @@ export function OffersPage() {
                           <td>
                             <OfferStatus o={o} status={status} />
                             {o.disabled_reason ? <div className="muted">{o.disabled_reason}</div> : null}
+                            {offerWanted(o) ? <FeeAboveLimit o={o} fees={status?.fees} onSaved={offers.reload} /> : null}
                           </td>
                           <td>
                             <PricedBy o={o} />
@@ -281,6 +294,7 @@ export function OffersPage() {
                                 <div className="muted">
                                   reference {o.reference_price ? fmtMarketAmount(o.market, o.reference_price, 4) : 'n/a'} {o.direction === 'sell_xmr' ? '+' : '−'} {fmtPct(o.deviation_pct, 2)}
                                 </div>
+                                <OfferNetLine o={o} fees={status?.fees} />
                               </>
                             )}
                           </td>
@@ -313,6 +327,7 @@ export function OffersPage() {
                             <div className="muted">
                               claim delay {Math.round(o.terms.claim_delay_secs / 60)} min · deposit {fmtPct(o.terms.deposit_bps / 100, 2)} · depth up to {Math.max(...o.terms.depth_tiers.map((t) => t.depth), 0)} · {o.terms.freeze_window_secs > 0 ? `freeze window ${fmtDuration(o.terms.freeze_window_secs)}` : 'no watcher accepted'}
                             </div>
+                            <OfferFeeLimit o={o} fees={status?.fees} />
                           </td>
                           <td>
                             {o.updated_at ? (
@@ -642,7 +657,7 @@ export function RebalancingPage() {
   return (
     <>
       <PageHead title="Rebalancing" actions={<a href="#/config">Edit rebalancing settings</a>}>
-        Refills XMR and rebalances SOL, ETH and USDC through the venues you enable. Each venue can run automatically, wait for your approval, or only raise an alert. Adapters hold no keys; nothing here runs in this browser.
+        Refills XMR and rebalances SOL, ETH and USDC. The wXMR bridge is the default venue, and by default each refill waits for your approval here. Adapters hold no keys; nothing here runs in this browser.
       </PageHead>
       <Async query={reb} what="the rebalancer">
         {(r) => {
@@ -652,7 +667,14 @@ export function RebalancingPage() {
           const cap = r.max_in_transit_usd;
           const parsed = config.data?.parsed;
           const allow = parsed ? getPath(parsed, 'rebalance.allowlist') : undefined;
-          const setting = (p: string): unknown => (parsed ? getPath(parsed, p) : undefined);
+          // From the file as written, not the daemon's view with defaults filled in: what matters is what the file names.
+          const eff = config.data ? effectiveRebalance(parseToml(config.data.toml)) : null;
+          const inEffect = (key: string): { value: number; fromDefault: boolean } | null => {
+            const s = eff?.settings.find((x) => x.key === key);
+            return s && typeof s.value === 'number' ? { value: s.value, fromDefault: s.fromDefault } : null;
+          };
+          const maxCost = inEffect('rebalance.max_cost_pct');
+          const testTransfer = inEffect('rebalance.test_transfer_usd');
           const done = history.filter((x) => x.state === 'done' && x.cost_pct !== null);
           const avgCost = done.length > 0 ? done.reduce((s, x) => s + (x.cost_pct ?? 0), 0) / done.length : null;
           const totalFees = done.reduce((s, x) => s + (x.fees_usd ?? 0), 0);
@@ -662,8 +684,29 @@ export function RebalancingPage() {
           const cancel = (id: string) => run(`cancel:${id}`, () => client.call('rebalanceCancel', { params: { id } }), 'Refill cancelled.').then(reb.reload);
           return (
             <div className="stack">
+              {awaiting.length > 0 ? (
+                <div data-testid="approval-queue">
+                  <Notice tone="warn" alert title={awaiting.length === 1 ? 'One refill is waiting for your approval.' : `${awaiting.length} refills are waiting for your approval.`}>
+                    Nothing moves until you approve it below. Declining leaves your balances as they are.
+                  </Notice>
+                </div>
+              ) : null}
+              {eff ? <RebalanceWarnings eff={eff} r={r} /> : null}
               <dl className="stats">
-                <Stat label="Mode" value={modeLabel(r.mode)} hint="venues may override it" />
+                <Stat
+                  label="Mode"
+                  value={modeLabel(r.mode)}
+                  hint={
+                    <span data-testid="mode-explained">
+                      {r.mode === 'approve'
+                        ? 'each refill waits for you here: it is proposed, and moves only when you approve it'
+                        : r.mode === 'auto'
+                          ? 'refills move funds without asking you first'
+                          : 'the rebalancer raises alerts and moves nothing'}
+                      {eff && eff.settings.find((x) => x.key === 'rebalance.mode')?.fromDefault ? ' (the default)' : ''}; venues may override it
+                    </span>
+                  }
+                />
                 <Stat
                   label="In transit with third parties"
                   tone={cap !== null && r.in_transit_usd > cap ? 'bad' : undefined}
@@ -679,8 +722,8 @@ export function RebalancingPage() {
                     )
                   }
                 />
-                <Stat label="Largest cost allowed" value={typeof setting('rebalance.max_cost_pct') === 'number' ? fmtPct(setting('rebalance.max_cost_pct') as number, 2) : 'not set'} hint="against the reference price" />
-                <Stat label="Test transfer" value={typeof setting('rebalance.test_transfer_usd') === 'number' ? fmtUsd(setting('rebalance.test_transfer_usd') as number, 0) : 'not set'} hint="first transfer to a new venue or address" />
+                <Stat label="Largest cost allowed" value={maxCost ? fmtPct(maxCost.value, 2) : 'n/a'} hint={`against the reference price${maxCost?.fromDefault ? ' (the default)' : ''}`} />
+                <Stat label="Test transfer" value={testTransfer ? fmtUsd(testTransfer.value, 0) : 'n/a'} hint={`first transfer to a new venue or address${testTransfer?.fromDefault ? ' (the default)' : ''}`} />
               </dl>
               {cap === null ? (
                 <Notice tone="warn" title="No in-transit cap.">
@@ -690,7 +733,7 @@ export function RebalancingPage() {
 
               <Card title="Waiting for your approval" flush>
                 {awaiting.length === 0 ? (
-                  <Empty title="No refills are waiting">{r.mode === 'approve' ? 'A refill the levels call for appears here first.' : r.mode === 'alert' ? 'In alert-only mode the rebalancer raises alerts and moves nothing by itself.' : 'In automatic mode refills run without asking.'}</Empty>
+                  <Empty title="No refills are waiting">{r.mode === 'approve' ? 'A refill the levels call for appears here first, and waits for you: nothing is sent until you approve it.' : r.mode === 'alert' ? 'In alert-only mode the rebalancer raises alerts and moves nothing by itself.' : 'In automatic mode refills run without asking.'}</Empty>
                 ) : (
                   <RefillTable
                     label="Refills awaiting approval"
@@ -754,7 +797,7 @@ export function RebalancingPage() {
                   title="Venues"
                   note={
                     r.venues.filter((v) => v.enabled).length === 1 && r.venues.some((v) => v.enabled && v.id === 'wxmr_bridge')
-                      ? 'Only the wXMR bridge is enabled. That is a complete setup: every refill goes through the bridge, and waits when the bridge is offline or too costly.'
+                      ? (eff?.noVenueTables ? 'Your file lists no venue, so the default applies: the wXMR bridge alone. ' : 'Only the wXMR bridge is enabled. ') + 'That is a complete setup: every refill goes through the bridge, and waits when the bridge is offline or too costly.'
                       : r.venues.every((v) => !v.enabled)
                         ? 'No venue is enabled, so nothing can be refilled from here. One venue is enough.'
                         : 'One venue is enough; several let a refill fall through to the next.'
@@ -797,6 +840,9 @@ export function RebalancingPage() {
                   </table>
                 </Card>
               </div>
+
+              {eff ? <EffectiveSettings eff={eff} /> : null}
+              {r.venues.some((v) => v.id === 'wxmr_bridge' && v.enabled) || (eff?.bridgeOn ?? false) ? <BridgeCard r={r} onDone={reb.reload} /> : null}
 
               <Card title="In transit" note="Funds with a venue right now. A held or failed refill keeps counting against the cap until it is resolved." flush>
                 {moving.length === 0 ? (
@@ -861,9 +907,28 @@ export function RebalancingPage() {
                         </div>
                       ))}
                     </dl>
+                  ) : r.allowlist ? (
+                    <dl className="kv" data-testid="allowlist-effective">
+                      {(['xmr', 'sol', 'eth'] as const).map((k) => (
+                        <div key={k} style={{ display: 'contents' }}>
+                          <dt>{k.toUpperCase()}</dt>
+                          <dd>
+                            {(r.allowlist?.[k] ?? []).length > 0 ? (
+                              (r.allowlist?.[k] ?? []).map((a) => (
+                                <div key={a}>
+                                  <code style={{ overflowWrap: 'anywhere' }}>{a}</code> <span className="muted">your own, supplied by the daemon</span>
+                                </div>
+                              ))
+                            ) : (
+                              <Badge tone="bad">None: nothing can be paid out</Badge>
+                            )}
+                          </dd>
+                        </div>
+                      ))}
+                    </dl>
                   ) : (
-                    <p>
-                      No addresses are listed in the configuration, so the daemon allows only its defaults: the inventory wallet and your operator and payout addresses. A payout to any other address is refused.
+                    <p data-testid="allowlist-unreported">
+                      No addresses are listed in the configuration. An empty allow-list pays out nowhere, so the daemon supplies your own addresses (the inventory wallet and your operator and payout addresses) and refuses a payout to any other. This daemon does not report the list it ended up with.
                     </p>
                   )}
                 </Card>

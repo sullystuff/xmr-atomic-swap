@@ -1,11 +1,13 @@
 /**
  * The "wXMR only" setup as a change to a configuration: quote from the wXMR pool and refill
- * through the wXMR bridge alone. It only computes the change; nothing is applied or saved here.
+ * through the wXMR bridge alone. The bridge alone is the rebalancer's default, so for a file that
+ * lists no venue the preset only has to set the price sources. It only computes the change; nothing is applied or saved here.
  */
 import type { Market } from '@xmrswap/protocol';
 import type { MarketDirection } from '@xmrswap/protocol/daemon-api';
 import { DIRECTIONS, MARKETS, POOL_SOURCES, VENUES, type PoolSource } from './schema.js';
 import { getPath, setPath, type Toml } from './toml.js';
+import { effectiveRebalance } from '../rebalance.js';
 import { missingPrice, poolQuote, poolState, resolveOffer, type MissingPrice } from './validate.js';
 
 export const WXMR_ONLY_LABEL = 'Quote from the wXMR pool and refill through the wXMR bridge only';
@@ -18,6 +20,11 @@ export interface WxmrOnlyPlan {
   /** Enabled offers left as they are, because no pool alone can price their market. */
   untouched: { market: Market; direction: MarketDirection; missing: MissingPrice }[];
   venuesSwitchedOff: string[];
+  /** The file lists venues and the bridge is not on among them: the preset switches it on. */
+  bridgeSwitchedOn: boolean;
+  /** The file lists no venue: the bridge alone is already the rebalancer's default, and nothing is written. */
+  venueDefault: boolean;
+  priorityChanged: boolean;
   crossChainSwitchedOff: boolean;
   /** No pool section is in the file at all: its addresses have to be entered before a pool can price anything. */
   noPool: boolean;
@@ -53,19 +60,27 @@ export function wxmrOnlyPlan(cfg: Toml): WxmrOnlyPlan {
     }
   }
 
+  // Refills. A file with no venue table already gets the bridge alone (the rebalancer's default):
+  // nothing is written then. A file that lists venues is read as written, so it is changed.
+  const eff = effectiveRebalance(cfg);
   const venuesSwitchedOff: string[] = [];
-  for (const v of VENUES) {
-    const on = getPath(cfg, `rebalance.venues.${v}.enabled`) === true;
-    if (v === 'wxmr_bridge') {
-      if (!on) next = setPath(next, `rebalance.venues.${v}.enabled`, true);
-    } else if (on) {
-      venuesSwitchedOff.push(v);
-      next = setPath(next, `rebalance.venues.${v}.enabled`, false);
+  const bridgeSwitchedOn = !eff.bridgeOn;
+  if (!eff.noVenueTables) {
+    for (const v of VENUES) {
+      const on = getPath(cfg, `rebalance.venues.${v}.enabled`) === true;
+      if (v === 'wxmr_bridge') {
+        if (!on) next = setPath(next, `rebalance.venues.${v}.enabled`, true);
+      } else if (on) {
+        venuesSwitchedOff.push(v);
+        next = setPath(next, `rebalance.venues.${v}.enabled`, false);
+      }
     }
   }
-  next = setPath(next, 'rebalance.routing.priority', ['wxmr_bridge']);
+  const priority = getPath(cfg, 'rebalance.routing.priority');
+  const priorityIsBridge = Array.isArray(priority) ? priority.length === 1 && priority[0] === 'wxmr_bridge' : eff.noVenueTables;
+  if (!priorityIsBridge) next = setPath(next, 'rebalance.routing.priority', ['wxmr_bridge']);
   // Cross-chain USDC moves need another venue; with the bridge alone they cannot run.
   const crossChainSwitchedOff = getPath(cfg, 'rebalance.cross_chain.enabled') === true;
   if (crossChainSwitchedOff) next = setPath(next, 'rebalance.cross_chain.enabled', false);
-  return { next, priced, untouched, venuesSwitchedOff, crossChainSwitchedOff, noPool: POOL_SOURCES.every((p) => poolState(cfg, p) === 'absent') };
+  return { next, priced, untouched, venuesSwitchedOff, bridgeSwitchedOn, venueDefault: eff.noVenueTables, priorityChanged: !priorityIsBridge, crossChainSwitchedOff, noPool: POOL_SOURCES.every((p) => poolState(cfg, p) === 'absent') };
 }

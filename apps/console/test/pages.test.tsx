@@ -1,7 +1,7 @@
 import { act, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getPath, parseToml } from '../src/lib/config/toml.js';
-import { REF, fakeSol } from '../src/mock/fixtures.js';
+import { REF, fakeSol, ADDR } from '../src/mock/fixtures.js';
 import { groupThreads } from '../src/pages/monitor.js';
 import { keyState } from '../src/pages/setup.js';
 import { DESIGN_BOTH_TOML } from './design.js';
@@ -464,7 +464,7 @@ describe('rebalancing', () => {
   it('shows mode, in-transit total against the cap, levels and venues with their modes', async () => {
     mount('#/rebalancing');
     await screen.findByTestId('in-transit');
-    expect(stat('Mode')).toBe('ModeApprove each refillvenues may override it');
+    expect(stat('Mode')).toBe('ModeApprove each refilleach refill waits for you here: it is proposed, and moves only when you approve it; venues may override it');
     // 8,000 USDC processing at ChangeNOW + 60 SOL held at FixedFloat.
     expect(text(screen.getByTestId('in-transit').closest('.stat'))).toContain('$19,245of a $50,000 cap');
     expect(screen.getByRole('meter', { name: 'In-transit value against the cap' }).getAttribute('aria-valuemax')).toBe('50000');
@@ -546,7 +546,8 @@ describe('rebalancing', () => {
   it('shows the allow-list: the daemon defaults, or the addresses in the configuration', async () => {
     const m = mount('#/rebalancing');
     const card = await screen.findByRole('region', { name: 'Address allow-list' });
-    expect(text(card)).toContain('the daemon allows only its defaults: the inventory wallet and your operator and payout addresses. A payout to any other address is refused.');
+    // Nothing in the file: the daemon supplies the maker's own addresses, and says which.
+    expect(text(within(card).getByTestId('allowlist-effective'))).toBe(`XMR${ADDR.inventory} your own, supplied by the daemonSOL${ADDR.solOperator} your own, supplied by the daemon${ADDR.solPayout} your own, supplied by the daemonETH${ADDR.ethOperator} your own, supplied by the daemon${ADDR.ethPayout} your own, supplied by the daemon`);
     const toml = `${(await m.client.call('configGet')).toml}\n[rebalance.allowlist]\nxmr = ["4OwnInventoryAddressExample"]\n`;
     await m.client.call('configImport', { body: { toml } });
     window.location.hash = '#/status';
@@ -558,10 +559,13 @@ describe('rebalancing', () => {
     expect(text(again)).toContain('SOLdaemon default');
   });
 
-  it('warns when no in-transit cap is set and explains alert-only mode', async () => {
+  it('has an in-transit cap by default and explains alert-only mode', async () => {
     mount('#/rebalancing', { toml: '[rebalance]\nmode = "alert"\n', empty: true });
-    await screen.findByText('No in-transit cap.');
-    expect(screen.getAllByRole('note').map(text).join(' ')).toContain('No in-transit cap. Nothing bounds the value sitting with third parties at once.');
+    await screen.findByTestId('in-transit');
+    // The rebalancer's default cap applies when the file names none.
+    expect(text(screen.getByTestId('in-transit').closest('.stat'))).toContain('$0of a $2,000 cap');
+    expect(screen.queryByText('No in-transit cap.')).toBeNull();
+    expect(text(screen.getByTestId('mode-explained'))).toBe('the rebalancer raises alerts and moves nothing; venues may override it');
     expect(screen.getByText('In alert-only mode the rebalancer raises alerts and moves nothing by itself.')).toBeTruthy();
     expect(screen.getByText('Nothing is in transit')).toBeTruthy();
     expect(screen.getByText('No refills yet')).toBeTruthy();
