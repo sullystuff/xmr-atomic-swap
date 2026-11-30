@@ -341,7 +341,8 @@ fn every_sequence_replays_from_the_json_alone() {
 fn every_multi_sequence_replays_from_the_json_alone() {
   let t = load("transitions.json");
   let multi = t["multi_sequences"].as_array().unwrap();
-  assert_eq!(multi.len(), 4);
+  // Two per chain for the caps (Amendment 1) and two per chain for the pinned fee (Amendment 2).
+  assert_eq!(multi.len(), 8);
   for seq in multi {
     let chain = chain_of(&seq["chain"]);
     let n = seq["swaps"].as_u64().unwrap() as usize;
@@ -367,7 +368,9 @@ fn every_multi_sequence_replays_from_the_json_alone() {
         None => {
           // Only opens are ever refused here: no cap touches an existing swap.
           assert!(matches!(step["call"].as_str(), Some("lock" | "take")), "{ctx}: a cap refused an exit");
-          assert_eq!(step["expect"]["error"], "OpenCapExceeded", "{ctx}");
+          // The caps sequences refuse by the cap; the fee sequences (Amendment 2) by the payer's limit.
+          let fee_sequence = seq["name"].as_str().unwrap().starts_with("fee/");
+          assert_eq!(step["expect"]["error"], if fee_sequence { "FeeAboveMax" } else { "OpenCapExceeded" }, "{ctx}");
           refused_opens += 1;
         }
       }
@@ -378,7 +381,12 @@ fn every_multi_sequence_replays_from_the_json_alone() {
         .sum();
       assert_eq!(open_value, sum, "{ctx}: open value is the sum of the counted values of the open swaps");
     }
-    assert_eq!(refused_opens, 4, "{}", seq["name"]);
+    let fee_sequence = seq["name"].as_str().unwrap().starts_with("fee/");
+    assert_eq!(refused_opens, if fee_sequence { 1 } else { 4 }, "{}", seq["name"]);
+    if fee_sequence {
+      // Each swap settled with the fee it opened with, whatever the fee was afterwards.
+      assert_eq!(states.iter().map(|s| (s.state, s.fee_bps)).collect::<Vec<_>>(), vec![(State::Done, 0), (State::Done, 5), (State::Done, 3)], "{}", seq["name"]);
+    }
     for (k, s) in states.iter().enumerate() {
       let want = &seq["final"]["swaps"][k];
       if want.is_null() {
@@ -458,7 +466,24 @@ fn required_sequences_are_present() {
     }
     assert_eq!(names.contains(&"deposit/A/split-with-the-other-treasury-slot"), chain == "solana");
     let multi: Vec<&str> = t["multi_sequences"].as_array().unwrap().iter().filter(|s| s["chain"] == chain).map(|s| s["name"].as_str().unwrap()).collect();
-    assert_eq!(multi, vec!["caps/A/lowered-below-the-open-value", "caps/B/lowered-below-the-open-value"]);
+    assert_eq!(
+      multi,
+      vec![
+        "caps/A/lowered-below-the-open-value",
+        "caps/B/lowered-below-the-open-value",
+        "fee/A/each-swap-keeps-the-fee-it-opened-with",
+        "fee/B/each-swap-keeps-the-fee-it-opened-with"
+      ]
+    );
+    // Amendment 2: the pinned fee, and every exit with the fee changed after the open.
+    for dir in ["A", "B"] {
+      for n in ["opened-at-zero-claims-with-no-fee", "raised-while-open", "lowered-while-open", "opened-at-2-bps"] {
+        has(&format!("fee/{dir}/{n}"));
+      }
+    }
+    for e in exits {
+      has(&format!("fee/{}/changed-after-open/{}", &e[..1], &e[2..]));
+    }
   }
   // The parked sequences really park and then withdraw; the saturation sequence really saturates.
   let seq = |name: &str, chain: &str| t["sequences"].as_array().unwrap().iter().find(|s| s["name"] == name && s["chain"] == chain).unwrap().clone();
