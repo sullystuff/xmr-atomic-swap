@@ -2712,7 +2712,7 @@
           "type": {
             "array": [
               "u8",
-              255
+              257
             ]
           }
         },
@@ -2724,6 +2724,53 @@
               65
             ]
           }
+        }
+      ]
+    },
+    {
+      "name": "set_fee",
+      "docs": [
+        "Amendment 2. Admin: the protocol fee in force, in basis points. `Unauthorized` unless the signer is `Config.admin`; `ConfigFrozen` after `freeze_config`; `FeeTooHigh` above `MAX_FEE_BPS` (5). Raising and lowering are both allowed. `lock` and `take` copy the fee in force into `Swap.fee_bps`; no open swap is affected. Emits `FeeChanged`."
+      ],
+      "discriminator": [
+        18,
+        154,
+        24,
+        18,
+        237,
+        214,
+        19,
+        80
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "signer": true
+        },
+        {
+          "name": "config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "args": [
+        {
+          "name": "fee_bps",
+          "type": "u16"
         }
       ]
     },
@@ -4072,6 +4119,19 @@
       ]
     },
     {
+      "name": "FeeChanged",
+      "discriminator": [
+        103,
+        252,
+        132,
+        250,
+        1,
+        49,
+        116,
+        145
+      ]
+    },
+    {
       "name": "Frozen",
       "discriminator": [
         115,
@@ -4630,6 +4690,14 @@
     {
       "code": 6054,
       "name": "FreezeWindowOutOfRange"
+    },
+    {
+      "code": 6055,
+      "name": "FeeTooHigh"
+    },
+    {
+      "code": 6056,
+      "name": "FeeAboveMax"
     }
   ],
   "types": [
@@ -4835,11 +4903,18 @@
             }
           },
           {
+            "name": "fee_bps",
+            "docs": [
+              "Amendment 2: the protocol fee in force, in basis points, at most `MAX_FEE_BPS` (5). Zero after `initialize`. Offset 188."
+            ],
+            "type": "u16"
+          },
+          {
             "name": "reserved",
             "type": {
               "array": [
                 "u8",
-                68
+                66
               ]
             }
           }
@@ -5206,13 +5281,13 @@
           {
             "name": "quote",
             "docs": [
-              "The compact form of SPEC 2.10. Dynamic fields: `tierPrice` at 102..150, `validUntil` at",
-              "199..207, `quoteId` at 243..251."
+              "The compact form of SPEC 2.10 (257 bytes since Amendment 2). Dynamic fields: `tierPrice` at 102..150, `validUntil` at",
+              "199..207, `quoteId` at 243..251; `freezeWindow` at 251..255, `maxFeeBps` at 255..257."
             ],
             "type": {
               "array": [
                 "u8",
-                255
+                257
               ]
             }
           },
@@ -5315,6 +5390,29 @@
           {
             "name": "counter",
             "type": "u8"
+          },
+          {
+            "name": "at",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "FeeChanged",
+      "docs": [
+        "Amendment 2: `set_fee`."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "old",
+            "type": "u16"
+          },
+          {
+            "name": "new",
+            "type": "u16"
           },
           {
             "name": "at",
@@ -6036,11 +6134,18 @@
             "type": "u32"
           },
           {
+            "name": "max_fee_bps",
+            "docs": [
+              "Amendment 2: the highest protocol fee the maker accepts. Checked by `lock` (direction A, where the maker pays the fee): `Config.fee_bps > max_fee_bps` is `FeeAboveMax`. It is the fee field of the terms hash. Offset 738."
+            ],
+            "type": "u16"
+          },
+          {
             "name": "reserved",
             "type": {
               "array": [
                 "u8",
-                30
+                28
               ]
             }
           }
@@ -6194,6 +6299,13 @@
               "Amendment 1 (SPEC 11.6). Freeze window: 0, or 3,600 to 259,200."
             ],
             "type": "u32"
+          },
+          {
+            "name": "max_fee_bps",
+            "docs": [
+              "Amendment 2: the highest protocol fee the maker accepts (it pays the fee in direction A). Stored in `Offer.max_fee_bps` and hashed into the terms hash where the constant 5 was."
+            ],
+            "type": "u16"
           }
         ]
       }
@@ -6518,11 +6630,18 @@
             "type": "u32"
           },
           {
+            "name": "max_fee_bps",
+            "docs": [
+              "Amendment 2: as `Offer.max_fee_bps`, for a taker-bound quote. Offset 166."
+            ],
+            "type": "u16"
+          },
+          {
             "name": "reserved",
             "type": {
               "array": [
                 "u8",
-                26
+                24
               ]
             }
           }
@@ -6655,6 +6774,13 @@
               "Amendment 1 (SPEC 11.6). Freeze window: 0, or 3,600 to 259,200."
             ],
             "type": "u32"
+          },
+          {
+            "name": "max_fee_bps",
+            "docs": [
+              "Amendment 2: the highest protocol fee the maker accepts for this quote."
+            ],
+            "type": "u16"
           }
         ]
       }
@@ -7369,6 +7495,13 @@
               "Amendment 1 (SPEC 11.2). Where the claim pays; the taker's own address by default. `PayoutInvalid` for the default key, the program id or a token account."
             ],
             "type": "pubkey"
+          },
+          {
+            "name": "max_fee_bps",
+            "docs": [
+              "Amendment 2: the highest protocol fee the taker accepts (it pays the fee in direction B). `Config.fee_bps > max_fee_bps` is `FeeAboveMax`."
+            ],
+            "type": "u16"
           }
         ]
       }
@@ -7417,6 +7550,16 @@
           }
         ]
       }
+    }
+  ],
+  "constants": [
+    {
+      "name": "MAX_FEE_BPS",
+      "docs": [
+        "Amendment 2: the ceiling of the protocol fee, in basis points. No `set_fee` can exceed it."
+      ],
+      "type": "u16",
+      "value": "5"
     }
   ]
 }

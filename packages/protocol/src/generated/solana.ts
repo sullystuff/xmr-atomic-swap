@@ -70,6 +70,8 @@ export interface Config {
   maxOpen: bigint[];
   /** Sum of the counted values (A: amount; B: amount + deposit) of the swaps in an open state, per asset. */
   openValue: bigint[];
+  /** Amendment 2: the protocol fee in force, in basis points, at most `MAX_FEE_BPS` (5). Zero after `initialize`. Offset 188. */
+  feeBps: number;
   reserved: Uint8Array;
 }
 export const ConfigCodec: StructCodec<Config> = struct<Config>('Config', [
@@ -84,7 +86,8 @@ export const ConfigCodec: StructCodec<Config> = struct<Config>('Config', [
   ['maxSwap', 'max_swap', array(u64, 2)],
   ['maxOpen', 'max_open', array(u64, 2)],
   ['openValue', 'open_value', array(u64, 2)],
-  ['reserved', 'reserved', fixedBytes(68)],
+  ['feeBps', 'fee_bps', u16],
+  ['reserved', 'reserved', fixedBytes(66)],
 ]);
 
 /** Emitted by `set_treasury_authority`, `set_split_mode`, `transfer_admin` and `freeze_config` with the values after the change (`admin` is the default key once frozen). */
@@ -215,14 +218,14 @@ export const EpochsBumpedCodec: StructCodec<EpochsBumped> = struct<EpochsBumped>
 export interface EthQuoteSlot {
   used: number;
   updatedAt: bigint;
-  /** The compact form of SPEC 2.10. Dynamic fields: `tierPrice` at 102..150, `validUntil` at 199..207, `quoteId` at 243..251. */
+  /** The compact form of SPEC 2.10 (257 bytes since Amendment 2). Dynamic fields: `tierPrice` at 102..150, `validUntil` at 199..207, `quoteId` at 243..251; `freezeWindow` at 251..255, `maxFeeBps` at 255..257. */
   quote: Uint8Array;
   sig: Uint8Array;
 }
 export const EthQuoteSlotCodec: StructCodec<EthQuoteSlot> = struct<EthQuoteSlot>('EthQuoteSlot', [
   ['used', 'used', u8],
   ['updatedAt', 'updated_at', i64],
-  ['quote', 'quote', fixedBytes(255)],
+  ['quote', 'quote', fixedBytes(257)],
   ['sig', 'sig', fixedBytes(65)],
 ]);
 
@@ -299,6 +302,18 @@ export const ExpiredUnnoticedCodec: StructCodec<ExpiredUnnoticed> = struct<Expir
   ['swap', 'swap', pubkey],
   ['maker', 'maker', pubkey],
   ['counter', 'counter', u8],
+  ['at', 'at', i64],
+]);
+
+/** Amendment 2: `set_fee`. */
+export interface FeeChanged {
+  old: number;
+  new: number;
+  at: bigint;
+}
+export const FeeChangedCodec: StructCodec<FeeChanged> = struct<FeeChanged>('FeeChanged', [
+  ['old', 'old', u16],
+  ['new', 'new', u16],
   ['at', 'at', i64],
 ]);
 
@@ -550,6 +565,8 @@ export interface Offer {
   pool: Uint8Array[];
   /** Amendment 1 (SPEC 11.6). Freeze window; 0 = this offer accepts no watcher. */
   wZ: number;
+  /** Amendment 2: the highest protocol fee the maker accepts. Checked by `lock` (direction A, where the maker pays the fee): `Config.fee_bps > max_fee_bps` is `FeeAboveMax`. It is the fee field of the terms hash. Offset 738. */
+  maxFeeBps: number;
   reserved: Uint8Array;
 }
 export const OfferCodec: StructCodec<Offer> = struct<Offer>('Offer', [
@@ -580,7 +597,8 @@ export const OfferCodec: StructCodec<Offer> = struct<Offer>('Offer', [
   ['poolUsed', 'pool_used', u16],
   ['pool', 'pool', array(fixedBytes(32), 16)],
   ['wZ', 'w_z', u32],
-  ['reserved', 'reserved', fixedBytes(30)],
+  ['maxFeeBps', 'max_fee_bps', u16],
+  ['reserved', 'reserved', fixedBytes(28)],
 ]);
 
 export interface OfferRefresh {
@@ -630,6 +648,8 @@ export interface OfferTerms {
   wF: number;
   /** Amendment 1 (SPEC 11.6). Freeze window: 0, or 3,600 to 259,200. */
   wZ: number;
+  /** Amendment 2: the highest protocol fee the maker accepts (it pays the fee in direction A). Stored in `Offer.max_fee_bps` and hashed into the terms hash where the constant 5 was. */
+  maxFeeBps: number;
 }
 export const OfferTermsCodec: StructCodec<OfferTerms> = struct<OfferTerms>('OfferTerms', [
   ['mode', 'mode', u8],
@@ -646,6 +666,7 @@ export const OfferTermsCodec: StructCodec<OfferTerms> = struct<OfferTerms>('Offe
   ['wC', 'w_c', u32],
   ['wF', 'w_f', u32],
   ['wZ', 'w_z', u32],
+  ['maxFeeBps', 'max_fee_bps', u16],
 ]);
 
 export interface OffersRefreshed {
@@ -790,6 +811,8 @@ export interface Quote {
   quoteId: bigint;
   /** Amendment 1 (SPEC 11.6). Freeze window; 0 = no watcher accepted. */
   wZ: number;
+  /** Amendment 2: as `Offer.max_fee_bps`, for a taker-bound quote. Offset 166. */
+  maxFeeBps: number;
   reserved: Uint8Array;
 }
 export const QuoteCodec: StructCodec<Quote> = struct<Quote>('Quote', [
@@ -811,7 +834,8 @@ export const QuoteCodec: StructCodec<Quote> = struct<Quote>('Quote', [
   ['epoch', 'epoch', u32],
   ['quoteId', 'quote_id', u64],
   ['wZ', 'w_z', u32],
-  ['reserved', 'reserved', fixedBytes(26)],
+  ['maxFeeBps', 'max_fee_bps', u16],
+  ['reserved', 'reserved', fixedBytes(24)],
 ]);
 
 export interface QuoteCancelled {
@@ -855,6 +879,8 @@ export interface QuoteTerms {
   expiresAt: bigint;
   /** Amendment 1 (SPEC 11.6). Freeze window: 0, or 3,600 to 259,200. */
   wZ: number;
+  /** Amendment 2: the highest protocol fee the maker accepts for this quote. */
+  maxFeeBps: number;
 }
 export const QuoteTermsCodec: StructCodec<QuoteTerms> = struct<QuoteTerms>('QuoteTerms', [
   ['quoteId', 'quote_id', u64],
@@ -873,6 +899,7 @@ export const QuoteTermsCodec: StructCodec<QuoteTerms> = struct<QuoteTerms>('Quot
   ['makerPok', 'maker_pok', fixedBytes(64)],
   ['expiresAt', 'expires_at', i64],
   ['wZ', 'w_z', u32],
+  ['maxFeeBps', 'max_fee_bps', u16],
 ]);
 
 export interface ReadySet {
@@ -1158,6 +1185,8 @@ export interface TakeArgs {
   approvalIx: number | null;
   /** Amendment 1 (SPEC 11.2). Where the claim pays; the taker's own address by default. `PayoutInvalid` for the default key, the program id or a token account. */
   payout: string;
+  /** Amendment 2: the highest protocol fee the taker accepts (it pays the fee in direction B). `Config.fee_bps > max_fee_bps` is `FeeAboveMax`. */
+  maxFeeBps: number;
 }
 export const TakeArgsCodec: StructCodec<TakeArgs> = struct<TakeArgs>('TakeArgs', [
   ['swapNonce', 'swap_nonce', fixedBytes(16)],
@@ -1173,6 +1202,7 @@ export const TakeArgsCodec: StructCodec<TakeArgs> = struct<TakeArgs>('TakeArgs',
   ['makerEncVersion', 'maker_enc_version', u32],
   ['approvalIx', 'approval_ix', option(u8)],
   ['payout', 'payout', pubkey],
+  ['maxFeeBps', 'max_fee_bps', u16],
 ]);
 
 /** PDA `["treasury"]`, 16 bytes. Holds SOL fees as lamports above rent; authority of the treasury token vault. */
@@ -1235,6 +1265,7 @@ export const EVENTS = {
   EthQuoteSet: { discriminator: Uint8Array.of(164, 172, 233, 151, 147, 69, 128, 32), codec: EthQuoteSetCodec },
   EvidencePublished: { discriminator: Uint8Array.of(23, 174, 187, 16, 70, 197, 36, 174), codec: EvidencePublishedCodec },
   ExpiredUnnoticed: { discriminator: Uint8Array.of(66, 248, 141, 17, 103, 171, 178, 38), codec: ExpiredUnnoticedCodec },
+  FeeChanged: { discriminator: Uint8Array.of(103, 252, 132, 250, 1, 49, 116, 145), codec: FeeChangedCodec },
   Frozen: { discriminator: Uint8Array.of(115, 77, 189, 83, 81, 71, 245, 232), codec: FrozenCodec },
   InboxPolicyChanged: { discriminator: Uint8Array.of(250, 91, 100, 134, 242, 102, 135, 84), codec: InboxPolicyChangedCodec },
   KeysRefilled: { discriminator: Uint8Array.of(77, 86, 173, 113, 28, 96, 223, 172), codec: KeysRefilledCodec },
@@ -1278,6 +1309,7 @@ export interface EventTypes {
   EthQuoteSet: EthQuoteSet;
   EvidencePublished: EvidencePublished;
   ExpiredUnnoticed: ExpiredUnnoticed;
+  FeeChanged: FeeChanged;
   Frozen: Frozen;
   InboxPolicyChanged: InboxPolicyChanged;
   KeysRefilled: KeysRefilled;
@@ -1566,8 +1598,16 @@ export interface SetEthQuoteIxArgs {
 }
 export const SetEthQuoteIxArgsCodec: StructCodec<SetEthQuoteIxArgs> = struct<SetEthQuoteIxArgs>('set_eth_quote', [
   ['slot', 'slot', u8],
-  ['quote', 'quote', fixedBytes(255)],
+  ['quote', 'quote', fixedBytes(257)],
   ['sig', 'sig', fixedBytes(65)],
+]);
+
+/** Amendment 2. Admin: the protocol fee in force, in basis points. `Unauthorized` unless the signer is `Config.admin`; `ConfigFrozen` after `freeze_config`; `FeeTooHigh` above `MAX_FEE_BPS` (5). Raising and lowering are both allowed. `lock` and `take` copy the fee in force into `Swap.fee_bps`; no open swap is affected. Emits `FeeChanged`. */
+export interface SetFeeIxArgs {
+  feeBps: number;
+}
+export const SetFeeIxArgsCodec: StructCodec<SetFeeIxArgs> = struct<SetFeeIxArgs>('set_fee', [
+  ['feeBps', 'fee_bps', u16],
 ]);
 
 export interface SetInboxPolicyIxArgs {
@@ -2122,6 +2162,15 @@ export const INSTRUCTIONS = {
       { name: 'system_program', writable: false, signer: false, optional: false },
     ] as readonly AccountMeta[],
   },
+  setFee: {
+    name: 'set_fee',
+    discriminator: Uint8Array.of(18, 154, 24, 18, 237, 214, 19, 80),
+    args: SetFeeIxArgsCodec,
+    accounts: [
+      { name: 'admin', writable: false, signer: true, optional: false },
+      { name: 'config', writable: true, signer: false, optional: false },
+    ] as readonly AccountMeta[],
+  },
   setInboxPolicy: {
     name: 'set_inbox_policy',
     discriminator: Uint8Array.of(79, 85, 207, 170, 69, 37, 160, 143),
@@ -2340,6 +2389,7 @@ export interface InstructionArgs {
   setContacts: SetContactsIxArgs;
   setEthLink: SetEthLinkIxArgs;
   setEthQuote: SetEthQuoteIxArgs;
+  setFee: SetFeeIxArgs;
   setInboxPolicy: SetInboxPolicyIxArgs;
   setOffer: SetOfferIxArgs;
   setOnion: SetOnionIxArgs;
@@ -2416,6 +2466,8 @@ export const ERROR_NAMES = [
   'PayoutInvalid',
   'WatcherNotAllowed',
   'FreezeWindowOutOfRange',
+  'FeeTooHigh',
+  'FeeAboveMax',
 ] as const;
 export type ProgramErrorName = (typeof ERROR_NAMES)[number];
 export const ERROR_CODE_BASE = 6000;

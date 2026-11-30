@@ -5,7 +5,8 @@
 //   node interfaces/tools/check-idl.mjs solana/program/target/idl/xmr_swap.json
 //
 // Compared: instruction names and discriminators; argument names and types; account order with
-// signer, writable and optional flags; account, event and type layouts; error codes and order.
+// signer, writable and optional flags; account, event and type layouts; error codes and order;
+// `#[constant]` values.
 // Ignored: doc strings, PDA seed metadata, fixed addresses, account relations, the `address` and
 // `metadata` blocks, and key order.
 import { readFileSync } from 'node:fs';
@@ -53,6 +54,8 @@ export function normalize(idl) {
     // Order matters: the code is 6000 + index.
     errors: (idl.errors ?? []).map((e) => ({ code: e.code, name: e.name })),
     types: byName((idl.types ?? []).map((t) => clean({ ...t, docs: undefined }))),
+    // Amendment 2: program constants clients read (`MAX_FEE_BPS`), by name, type and value.
+    constants: byName((idl.constants ?? []).map((c) => ({ name: c.name, type: clean(c.type), value: String(c.value) }))),
   };
 }
 

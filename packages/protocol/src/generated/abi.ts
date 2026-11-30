@@ -4,6 +4,19 @@
 export const IXmrSwapAbi = [
   {
     "type": "function",
+    "name": "MAX_FEE_BPS",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint16",
+        "internalType": "uint16"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "abort",
     "inputs": [
       {
@@ -186,6 +199,19 @@ export const IXmrSwapAbi = [
     ],
     "outputs": [],
     "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "feeBps",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint16",
+        "internalType": "uint16"
+      }
+    ],
+    "stateMutability": "view"
   },
   {
     "type": "function",
@@ -604,6 +630,11 @@ export const IXmrSwapAbi = [
             "name": "tFreeze",
             "type": "uint64",
             "internalType": "uint64"
+          },
+          {
+            "name": "feeBps",
+            "type": "uint16",
+            "internalType": "uint16"
           }
         ]
       }
@@ -794,6 +825,11 @@ export const IXmrSwapAbi = [
             "name": "freezeWindow",
             "type": "uint32",
             "internalType": "uint32"
+          },
+          {
+            "name": "maxFeeBps",
+            "type": "uint16",
+            "internalType": "uint16"
           }
         ]
       }
@@ -997,6 +1033,11 @@ export const IXmrSwapAbi = [
             "name": "freezeWindow",
             "type": "uint32",
             "internalType": "uint32"
+          },
+          {
+            "name": "maxFeeBps",
+            "type": "uint16",
+            "internalType": "uint16"
           }
         ]
       },
@@ -1428,6 +1469,19 @@ export const IXmrSwapAbi = [
   },
   {
     "type": "function",
+    "name": "setFeeBps",
+    "inputs": [
+      {
+        "name": "newFeeBps",
+        "type": "uint16",
+        "internalType": "uint16"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
     "name": "setOperator",
     "inputs": [
       {
@@ -1651,6 +1705,11 @@ export const IXmrSwapAbi = [
             "name": "freezeWindow",
             "type": "uint32",
             "internalType": "uint32"
+          },
+          {
+            "name": "maxFeeBps",
+            "type": "uint16",
+            "internalType": "uint16"
           }
         ]
       },
@@ -1787,6 +1846,11 @@ export const IXmrSwapAbi = [
         "name": "payout",
         "type": "address",
         "internalType": "address"
+      },
+      {
+        "name": "maxFeeBps",
+        "type": "uint16",
+        "internalType": "uint16"
       }
     ],
     "outputs": [
@@ -2294,6 +2358,25 @@ export const IXmrSwapAbi = [
         "type": "uint8",
         "indexed": false,
         "internalType": "uint8"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "FeeChanged",
+    "inputs": [
+      {
+        "name": "oldFeeBps",
+        "type": "uint16",
+        "indexed": false,
+        "internalType": "uint16"
+      },
+      {
+        "name": "newFeeBps",
+        "type": "uint16",
+        "indexed": false,
+        "internalType": "uint16"
       }
     ],
     "anonymous": false
@@ -3036,6 +3119,16 @@ export const IXmrSwapAbi = [
   {
     "type": "error",
     "name": "Expired",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "FeeAboveMax",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "FeeTooHigh",
     "inputs": []
   },
   {

@@ -13,7 +13,8 @@ import { vector } from './helpers.js';
 describe('deadlines.json mirrors the constants of this package', () => {
   const d = vector('deadlines');
   const names: [string, keyof p.ChainConsts][] = [
-    ['FEE_BPS', 'feeBps'], ['MAX_DEPOSIT_BPS', 'maxDepositBps'], ['HOLD_SECS', 'holdSecs'], ['SPLIT_SECS', 'splitSecs'],
+    // Amendment 2: the fee in force is configuration; the constant is its ceiling.
+    ['MAX_FEE_BPS', 'maxFeeBps'], ['MAX_DEPOSIT_BPS', 'maxDepositBps'], ['HOLD_SECS', 'holdSecs'], ['SPLIT_SECS', 'splitSecs'],
     ['EXPIRY_SECS', 'expirySecs'], ['BLOCK_ALLOWANCE_SECS', 'blockAllowanceSecs'], ['CUT_MARGIN_SECS', 'cutMarginSecs'],
     ['MARGIN_SECS', 'marginSecs'], ['FINALITY_SECS', 'finalitySecs'], ['MIN_NOTICE_SECS', 'minNoticeSecs'],
     ['MAX_NOTICE_SECS', 'maxNoticeSecs'], ['MIN_CLAIM_DELAY_SECS', 'minClaimDelaySecs'], ['MAX_APPROVAL_SECS', 'maxApprovalSecs'],
@@ -30,8 +31,38 @@ describe('deadlines.json mirrors the constants of this package', () => {
       expect(Object.keys(fromVector).sort()).toEqual([...names.map(([n]) => n), 'MIN_APPROVAL_SECS'].sort());
       expect(Object.keys(p.CHAIN_CONSTS[chain]).sort()).toEqual(names.map(([, k]) => k).sort());
       expect(fromVector.MIN_APPROVAL_SECS).toBe(p.MIN_APPROVAL_SECS);
+      // No fixed fee is left anywhere: callers read it from the chain.
+      expect('feeBps' in p.CHAIN_CONSTS[chain]).toBe(false);
+      expect(fromVector.FEE_BPS).toBeUndefined();
     });
   }
+
+  it('fee.json mirrors the fee constants and helpers (Amendment 2)', () => {
+    const f = vector('fee');
+    expect(f.max_fee_bps).toBe(p.MAX_FEE_BPS);
+    expect(f.initial_fee_bps).toBe(p.INITIAL_FEE_BPS);
+    expect([p.MAX_FEE_BPS, p.INITIAL_FEE_BPS]).toEqual([5, 0]);
+    let fees = 0;
+    let accepts = 0;
+    for (const c of f.cases) {
+      if (c.input.op === 'fee') {
+        fees++;
+        expect(p.feeOfClaim(BigInt(c.input.amount), c.input.fee_bps).toString(), c.name).toBe(c.output.fee);
+      } else if (c.input.op === 'accept') {
+        accepts++;
+        expect(p.feeRefusal(c.input.fee_bps, c.input.max_fee_bps), c.name).toBe(c.valid ? null : 'FeeAboveMax');
+      } else if (c.valid) {
+        expect(c.output.fee_bps <= p.MAX_FEE_BPS, c.name).toBe(true);
+      } else {
+        expect(['Unauthorized', 'FeeTooHigh'], c.name).toContain(c.error);
+        expect(p.ERROR_NAMES, c.name).toContain(c.error);
+        expect(p.ETH_ERROR_NAMES, c.name).toContain(c.error);
+      }
+    }
+    expect([fees, accepts]).toEqual([11, 7]);
+    expect(p.feeOfClaim(123_456_789_012n, 0)).toBe(0n);
+    expect([p.feePayer(p.DIRECTION.A), p.feePayer(p.DIRECTION.B)]).toEqual(['maker', 'taker']);
+  });
 });
 
 describe('transitions.json uses the names of this package', () => {

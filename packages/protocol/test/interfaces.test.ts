@@ -66,7 +66,11 @@ describe('check-idl.mjs', () => {
     ['an event removed', (d) => (d.events = d.events.filter((e: any) => e.name !== 'PayoutParked')), /events\.PayoutParked/],
     ['an account type renamed', (d) => (d.accounts.find((a: any) => a.name === 'Maker').name = 'MakerV2'), /accounts\.Maker/],
     ['errors reordered', (d) => ([d.errors[1].name, d.errors[2].name] = [d.errors[2].name, d.errors[1].name]), /errors\[1:Paused\]/],
-    ['an error appended', (d) => d.errors.push({ code: 6055, name: 'Extra' }), /errors: length 56/],
+    ['an error appended', (d) => d.errors.push({ code: 6057, name: 'Extra' }), /errors: length 58/],
+    ['the fee ceiling changed', (d) => (d.constants.find((c: any) => c.name === 'MAX_FEE_BPS').value = '6'), /constants\.MAX_FEE_BPS/],
+    ['the fee ceiling dropped', (d) => (d.constants = []), /constants\.MAX_FEE_BPS/],
+    ['set_fee without its admin signer', (d) => (d.instructions.find((i: any) => i.name === 'set_fee').accounts[0].signer = false), /instructions\.set_fee\.accounts/],
+    ['Config.fee_bps moved', (d) => d.types.find((t: any) => t.name === 'Config').type.fields.reverse(), /types\.Config/],
     ['a discriminator changed', (d) => (d.instructions[0].discriminator[0] ^= 1), /discriminator/],
     ['another program id', (d) => (d.address = '11111111111111111111111111111111'), /program-id\.txt/],
   ];
@@ -147,9 +151,10 @@ describe('the frozen ABI', () => {
   it('has exactly the errors of SPEC 5.5, without parameters', () => {
     expect(names('error').sort()).toEqual([...p.ETH_ERROR_NAMES].sort());
     expect(abi.filter((e) => e.type === 'error').every((e) => e.inputs.length === 0)).toBe(true);
-    // 37 of SPEC 5.5 and the four of Amendment 1, appended.
-    expect(p.ETH_ERROR_NAMES.length).toBe(41);
-    expect(p.ETH_ERROR_NAMES.slice(37)).toEqual(['SwapCapExceeded', 'OpenCapExceeded', 'WatcherNotAllowed', 'FreezeWindowOutOfRange']);
+    // 37 of SPEC 5.5, the four of Amendment 1 and the two of Amendment 2, appended.
+    expect(p.ETH_ERROR_NAMES.length).toBe(43);
+    expect(p.ETH_ERROR_NAMES.slice(41)).toEqual(['FeeTooHigh', 'FeeAboveMax']);
+    expect(p.ETH_ERROR_NAMES.slice(37, 41)).toEqual(['SwapCapExceeded', 'OpenCapExceeded', 'WatcherNotAllowed', 'FreezeWindowOutOfRange']);
   });
 
   it('has every function of SPEC 5.3', () => {
@@ -172,7 +177,16 @@ describe('the frozen ABI', () => {
     expect(fn('counters').outputs[0].type).toBe('uint32[40]');
     // Amendment 1: `watcher` appended to lock and fund, `payout` to take.
     expect(fn('lock').inputs.map((i: any) => i.name)).toEqual(['q', 'sig', 'xmr', 'maxPay', 'swapNonce', 'sessionKey', 'sessionBudget', 'tk', 'leaf', 'a', 'approvalSig', 'watcher']);
-    expect(fn('take').inputs.map((i: any) => i.name)).toEqual(['q', 'sig', 'xmr', 'minReceive', 'swapNonce', 'sessionKey', 'sessionBudget', 'tk', 'a', 'approvalSig', 'payout']);
+    expect(fn('take').inputs.map((i: any) => i.name)).toEqual(['q', 'sig', 'xmr', 'minReceive', 'swapNonce', 'sessionKey', 'sessionBudget', 'tk', 'a', 'approvalSig', 'payout', 'maxFeeBps']);
+    // Amendment 2: the taker's fee limit is the last argument of take; lock is unchanged (the maker's is in the quote).
+    expect(fn('take').inputs.at(-1)).toMatchObject({ name: 'maxFeeBps', type: 'uint16' });
+    expect(fn('setFeeBps').inputs.map((i: any) => [i.name, i.type])).toEqual([['newFeeBps', 'uint16']]);
+    expect(fn('setFeeBps').stateMutability).toBe('nonpayable');
+    for (const view of ['feeBps', 'MAX_FEE_BPS']) {
+      expect(fn(view).stateMutability, view).toBe('view');
+      expect(fn(view).inputs, view).toEqual([]);
+      expect(fn(view).outputs.map((i: any) => i.type), view).toEqual(['uint16']);
+    }
     expect(fn('fund').inputs.map((i: any) => [i.name, i.type])).toEqual([['swapId', 'bytes32'], ['expectedOpen', 'bytes32'], ['key', 'address'], ['key2', 'address'], ['spendPub', 'bytes32'], ['viewShare', 'bytes32'], ['watcher', 'address']]);
     expect(fn('freeze').inputs.map((i: any) => i.type)).toEqual(['bytes32']);
     expect(fn('setCaps').inputs.map((i: any) => [i.name, i.type])).toEqual([['token', 'address'], ['maxSwap', 'uint128'], ['maxOpen', 'uint128']]);
@@ -180,13 +194,13 @@ describe('the frozen ABI', () => {
     expect(fn('capsOf').stateMutability).toBe('view');
     expect(fn('capsOf').outputs.map((i: any) => [i.name, i.type])).toEqual([['on', 'bool'], ['maxSwap', 'uint128'], ['maxOpen', 'uint128'], ['openValue', 'uint128']]);
     expect(fn('pushOwed').inputs.map((i: any) => [i.name, i.type])).toEqual([['token', 'address'], ['account', 'address']]);
-    // 45 functions before the amendment, five added.
-    expect(names('function').length).toBe(50);
+    // 45 functions before Amendment 1, five added by it, three by Amendment 2.
+    expect(names('function').length).toBe(53);
   });
 
   it('every swap event indexes swapId and maker and carries the counter', () => {
     expect(names('event').sort()).toEqual(
-      [...p.ETH_SWAP_EVENT_NAMES, 'PayoutDeferred', 'MakerRegistered', 'OperatorChanged', 'PayoutChanged', 'LinkChanged', 'PausedChanged', 'EpochsBumped', 'QuoteCancelled', 'ApprovalRevoked', 'Message', 'CapsChanged', 'CapsSwitched'].sort(),
+      [...p.ETH_SWAP_EVENT_NAMES, 'PayoutDeferred', 'MakerRegistered', 'OperatorChanged', 'PayoutChanged', 'LinkChanged', 'PausedChanged', 'EpochsBumped', 'QuoteCancelled', 'ApprovalRevoked', 'Message', 'CapsChanged', 'CapsSwitched', 'FeeChanged'].sort(),
     );
     for (const name of p.ETH_SWAP_EVENT_NAMES) {
       const e = abi.find((x) => x.type === 'event' && x.name === name);
@@ -206,6 +220,10 @@ describe('the frozen ABI', () => {
     expect(ev('Funded').at(-1)).toEqual(['watcher', 'address', false]);
     expect(ev('CapsChanged')).toEqual([['token', 'address', true], ['maxSwap', 'uint128', false], ['maxOpen', 'uint128', false]]);
     expect(ev('CapsSwitched')).toEqual([['on', 'bool', false]]);
+    // Amendment 2.
+    expect(ev('FeeChanged')).toEqual([['oldFeeBps', 'uint16', false], ['newFeeBps', 'uint16', false]]);
+    // No existing event changed: a claim still reports its fee, which is 0 at a fee of zero.
+    expect(ev('Claimed').slice(-2)).toEqual([['paid', 'uint256', false], ['fee', 'uint256', false]]);
   });
 
   it('the Quote and Approval structs match the EIP-712 type definitions', () => {
@@ -220,11 +238,12 @@ describe('the frozen ABI', () => {
     expect(swap.slice(0, 5)).toEqual(['taker', 'maker', 'token', 'sessionKey', 'swapNonce']);
     expect(swap).toContain('noticeCiphertext');
     expect(swap).toContain('revealed');
-    // Amendment 1 appended four fields; the twelve times of SPEC 5.2 are still where they were.
-    expect(swap.slice(-16, -4)).toEqual(['tLock', 'tPendingDeadline', 'tActive', 'tNoteDeadline', 'tNotice', 'tCut', 'tClaimOpen', 'tReady', 'tClaimDeadline', 'tFinal', 'tRefund', 'tSettled']);
-    const swapTail = abi.find((e) => e.name === 'getSwap').outputs[0].components.slice(-4).map((c: any) => [c.name, c.type]);
-    expect(swapTail).toEqual([['payout', 'address'], ['watcher', 'address'], ['freezeSecs', 'uint32'], ['tFreeze', 'uint64']]);
-    expect(p.EIP712_TYPES.Quote.at(-1)).toEqual({ name: 'freezeWindow', type: 'uint32' });
+    // Amendment 1 appended four fields and Amendment 2 one; the twelve times of SPEC 5.2 are still where they were.
+    expect(swap.slice(-17, -5)).toEqual(['tLock', 'tPendingDeadline', 'tActive', 'tNoteDeadline', 'tNotice', 'tCut', 'tClaimOpen', 'tReady', 'tClaimDeadline', 'tFinal', 'tRefund', 'tSettled']);
+    const swapTail = abi.find((e) => e.name === 'getSwap').outputs[0].components.slice(-5).map((c: any) => [c.name, c.type]);
+    expect(swapTail).toEqual([['payout', 'address'], ['watcher', 'address'], ['freezeSecs', 'uint32'], ['tFreeze', 'uint64'], ['feeBps', 'uint16']]);
+    expect(p.EIP712_TYPES.Quote.at(-2)).toEqual({ name: 'freezeWindow', type: 'uint32' });
+    expect(p.EIP712_TYPES.Quote.at(-1)).toEqual({ name: 'maxFeeBps', type: 'uint16' });
     expect(`WalletKey(${p.EIP712_TYPES.WalletKey.map((f) => `${f.type} ${f.name}`).join(',')})`).toBe(p.EIP712_TYPE_STRINGS.WalletKey);
     const maker = abi.find((e) => e.name === 'getMaker').outputs[0].components;
     expect(maker.map((c: any) => c.name)).toEqual(['operator', 'payout', 'quoteEpoch', 'approvalEpoch', 'paused', 'registeredAt', 'solanaOwner', 'solanaOwnerNext', 'solanaOwnerNextAt', 'openPending', 'responseSecsSum', 'counters']);

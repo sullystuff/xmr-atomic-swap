@@ -36,6 +36,7 @@ export const EIP712_TYPES = {
     { name: 'keyRoot', type: 'bytes32' },
     { name: 'quoteId', type: 'uint64' },
     { name: 'freezeWindow', type: 'uint32' },
+    { name: 'maxFeeBps', type: 'uint16' },
   ],
   Approval: [
     { name: 'maker', type: 'address' },
@@ -60,7 +61,7 @@ export const EIP712_TYPES = {
 /** The type strings whose keccak256 are the type hashes. */
 export const EIP712_TYPE_STRINGS = {
   Quote:
-    'Quote(address maker,address taker,address token,uint8 direction,uint8 approvalMode,uint64 minXmr,uint64 maxXmr,uint64[3] tierXmr,uint256[3] tierPrice,uint64[3] depthXmr,uint8[3] depth,uint16 depositBps,uint32 approvalWindow,uint32 noticeWindow,uint32 claimDelay,uint32 claimWindow,uint32 finalWindow,uint64 validUntil,uint32 epoch,bytes32 keyRoot,uint64 quoteId,uint32 freezeWindow)',
+    'Quote(address maker,address taker,address token,uint8 direction,uint8 approvalMode,uint64 minXmr,uint64 maxXmr,uint64[3] tierXmr,uint256[3] tierPrice,uint64[3] depthXmr,uint8[3] depth,uint16 depositBps,uint32 approvalWindow,uint32 noticeWindow,uint32 claimDelay,uint32 claimWindow,uint32 finalWindow,uint64 validUntil,uint32 epoch,bytes32 keyRoot,uint64 quoteId,uint32 freezeWindow,uint16 maxFeeBps)',
   Approval:
     'Approval(address maker,address taker,address token,uint8 direction,uint64 maxXmr,uint64 notBefore,uint64 validUntil,uint32 epoch,bytes32 approvalId)',
   WalletKey: 'WalletKey(string notice,string site,uint32 keyVersion,address wallet)',
@@ -105,6 +106,12 @@ export interface EthQuoteMessage {
   quoteId: bigint;
   /** `W_z` (Amendment 1, SPEC 11.6): 0 = no watcher accepted; else 3,600 to 259,200. */
   freezeWindow: number;
+  /**
+   * Amendment 2: the highest protocol fee the maker accepts. `lock` (direction A, where the maker
+   * pays the fee) reverts `FeeAboveMax` when `feeBps()` is higher. Not checked by `take`, where
+   * the taker pays and passes its own `maxFeeBps`.
+   */
+  maxFeeBps: number;
 }
 
 /** The EIP-712 `WalletKey` message (Amendment 1, SPEC 11.3), signed under the contract's own domain. */
@@ -187,6 +194,8 @@ export const ETH_ERROR_NAMES = [
   'OpenCapExceeded',
   'WatcherNotAllowed',
   'FreezeWindowOutOfRange',
+  'FeeTooHigh',
+  'FeeAboveMax',
 ] as const;
 export type EthErrorName = (typeof ETH_ERROR_NAMES)[number];
 

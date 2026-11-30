@@ -31,9 +31,52 @@ export const MIN_APPROVAL_SECS = 30;
 export const MIN_FREEZE_SECS = 3_600;
 export const MAX_FREEZE_SECS = 259_200;
 
+// ------------------------------------------------------------------ protocol fee (Amendment 2)
+
+/**
+ * The hard ceiling of the protocol fee, in basis points (0.05%). A constant of the code on both
+ * chains: no admin call can set a higher fee (`FeeTooHigh`).
+ */
+export const MAX_FEE_BPS = 5;
+/** The fee of a fresh deployment: no protocol fee while the protocol is in beta. */
+export const INITIAL_FEE_BPS = 0;
+
+/**
+ * The protocol fee as a client reads it from one chain. Solana: `Config.fee_bps` (offset
+ * {@link OFFSET}`.config.feeBps`) and the program constant `MAX_FEE_BPS`. Ethereum: `feeBps()` and
+ * `MAX_FEE_BPS()`. It applies to swaps opened from now on; an open swap keeps `Swap.fee_bps`.
+ */
+export interface ProtocolFee {
+  /** The fee in force, basis points, `0..=maxFeeBps`. */
+  readonly feeBps: number;
+  /** The ceiling, basis points. */
+  readonly maxFeeBps: number;
+}
+
+/**
+ * Who pays the protocol fee: the claimer. Direction A: the maker (it receives `amount − fee`).
+ * Direction B: the taker (it receives `amount − fee + deposit`).
+ */
+export const feePayer = (direction: Direction): 'maker' | 'taker' => (direction === DIRECTION.A ? 'maker' : 'taker');
+
+/**
+ * Why an open at `feeBps` in force would be refused, or `null`. `maxFeeBps` is the highest fee the
+ * paying party accepts: in direction A the maker's (`Offer.max_fee_bps`, `Quote.max_fee_bps`,
+ * Ethereum `Quote.maxFeeBps`), in direction B the taker's argument of `take`.
+ */
+export const feeRefusal = (feeBps: number, maxFeeBps: number): 'FeeAboveMax' | null => (feeBps > maxFeeBps ? 'FeeAboveMax' : null);
+
+/** `floor(amount × feeBps / 10^4)`: the fee of a claim. Exactly zero at 0 bps. */
+export const feeOfClaim = (amount: bigint, feeBps: number): bigint => (amount * BigInt(feeBps)) / 10_000n;
+
 /** Every constant of SPEC 3.1 for one chain, plus the three behavioural switches. Seconds are numbers. */
 export interface ChainConsts {
-  readonly feeBps: number;
+  /**
+   * Amendment 2: the **ceiling** of the protocol fee ({@link MAX_FEE_BPS}). The fee in force is
+   * not a constant any more: read it from the chain (Solana: `Config.fee_bps`; Ethereum:
+   * `feeBps()`), and read a swap's own fee from the swap (`Swap.fee_bps` / `Swap.feeBps`).
+   */
+  readonly maxFeeBps: number;
   readonly maxDepositBps: number;
   readonly holdSecs: number;
   readonly splitSecs: number;
@@ -68,7 +111,7 @@ export interface ChainConsts {
 }
 
 export const SOLANA_CONSTS: ChainConsts = {
-  feeBps: 5,
+  maxFeeBps: MAX_FEE_BPS,
   maxDepositBps: 500,
   holdSecs: 1_800,
   splitSecs: 5_184_000,
@@ -94,7 +137,7 @@ export const SOLANA_CONSTS: ChainConsts = {
 };
 
 export const ETHEREUM_CONSTS: ChainConsts = {
-  feeBps: 5,
+  maxFeeBps: MAX_FEE_BPS,
   maxDepositBps: 500,
   holdSecs: 1_800,
   splitSecs: 5_184_000,
@@ -357,11 +400,13 @@ export const ACCOUNT_SIZE = { Config: 256, Treasury: 16, Maker: 1_280, Offer: 76
 export const OFFSET = {
   discriminator: 0,
   maker: { owner: 8, operator: 40, payout: 72 },
-  offer: { maker: 8, asset: 40, direction: 41, enabled: 42, mode: 43 },
-  quote: { maker: 8, taker: 40 },
+  /** Amendment 2: `maxFeeBps` (u16) is the first two bytes of what was `reserved`. */
+  offer: { maker: 8, asset: 40, direction: 41, enabled: 42, mode: 43, maxFeeBps: 738 },
+  quote: { maker: 8, taker: 40, maxFeeBps: 166 },
   swap: { taker: 8, maker: 40, state: 72, direction: 73, asset: 74, payout: 694, watcher: 726, wZ: 758, tFreeze: 762 },
   /** Amendment 1: the caps live in `Config`, per asset (0 SOL, 1 USDC), 8 bytes each. */
-  config: { capsOn: 139, maxSwap: 140, maxOpen: 156, openValue: 172 },
+  /** Amendment 2: `feeBps` (u16), the fee in force, is the first two bytes of what was `reserved`. */
+  config: { capsOn: 139, maxSwap: 140, maxOpen: 156, openValue: 172, feeBps: 188 },
 } as const;
 
 /** Base58 of the `Maker` and `Swap` account discriminators, for `memcmp.bytes`. */
@@ -395,9 +440,12 @@ export const ETH_ANY_TOKEN = '0xFFfFfFffFFfffFFfFFfFFFFFffFFFffffFfFFFfF';
 export const ETH_ANY_DIRECTION = 255;
 /** ETH as a token address. */
 export const ETH_NATIVE = '0x0000000000000000000000000000000000000000';
-/** Amendment 1 appended `freezeWindow` (u32) at 251..255; no earlier offset moved. */
-export const COMPACT_QUOTE_LEN = 255;
-export const COMPACT_QUOTE_SIGNED_LEN = 320;
+/**
+ * Amendment 1 appended `freezeWindow` (u32) at 251..255; Amendment 2 appended `maxFeeBps` (u16) at
+ * 255..257. No earlier offset moved.
+ */
+export const COMPACT_QUOTE_LEN = 257;
+export const COMPACT_QUOTE_SIGNED_LEN = 322;
 /** The UI refuses to submit an Ethereum quote with less than this left. */
 export const ETH_QUOTE_MIN_LEFT_SECS = 36;
 export const MERKLE_MIN_LEAVES = 2;

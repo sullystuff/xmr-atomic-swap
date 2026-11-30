@@ -36,6 +36,7 @@ interface IXmrSwap {
         bytes32 keyRoot; // Merkle root of the key pool (direction A); zero for direction B
         uint64 quoteId; // cancel handle
         uint32 freezeWindow; // W_z (Amendment 1, SPEC 11.6): 0 = no watcher accepted; else 3,600 to 259,200
+        uint16 maxFeeBps; // Amendment 2: the highest protocol fee the maker accepts; checked by `lock` (direction A)
     }
 
     /// @notice EIP-712 advance approval signed by the maker's operator key.
@@ -145,6 +146,8 @@ interface IXmrSwap {
         address watcher; // the key that may freeze; zero = none
         uint32 freezeSecs; // W_z copied from the quote
         uint64 tFreeze; // when the swap was frozen; 0 = never
+        // Amendment 2, appended.
+        uint16 feeBps; // the protocol fee in force when the swap opened; a claim takes this and nothing else
     }
 
     // ------------------------------------------------------------------ swap events (SPEC 5.5)
@@ -210,6 +213,8 @@ interface IXmrSwap {
     event CapsChanged(address indexed token, uint128 maxSwap, uint128 maxOpen);
     /// @notice Amendment 1 (SPEC 11.1): the owner switched the caps on or off.
     event CapsSwitched(bool on);
+    /// @notice Amendment 2: the owner set the protocol fee. Swaps already open keep `Swap.feeBps`.
+    event FeeChanged(uint16 oldFeeBps, uint16 newFeeBps);
 
     // ------------------------------------------------------------------ registry events
 
@@ -269,6 +274,11 @@ interface IXmrSwap {
     error OpenCapExceeded();
     error WatcherNotAllowed();
     error FreezeWindowOutOfRange();
+    /// @notice Amendment 2: `setFeeBps` above `MAX_FEE_BPS`.
+    error FeeTooHigh();
+    /// @notice Amendment 2: the fee in force is above the highest fee the paying party accepts
+    /// (`lock`: the quote's `maxFeeBps`; `take`: the taker's `maxFeeBps`).
+    error FeeAboveMax();
 
     // ------------------------------------------------------------------ registry (SPEC 5.3)
 
@@ -302,6 +312,7 @@ interface IXmrSwap {
     /// ETH: msg.value == amount + sessionBudget. USDC: msg.value == sessionBudget.
     /// `watcher` (Amendment 1): the key that may freeze the swap; zero = none; `WatcherNotAllowed`
     /// against a quote with `freezeWindow == 0`.
+    /// Amendment 2: `FeeAboveMax` when `feeBps() > q.maxFeeBps` (the maker pays the fee here).
     function lock(
         Quote calldata q,
         bytes calldata sig,
@@ -319,7 +330,8 @@ interface IXmrSwap {
 
     /// @notice B1: the taker posts the take deposit. `payout` (Amendment 1): where the claim
     /// pays `amount - fee + deposit`; the taker passes its own address for the default; zero is
-    /// `BadValue`.
+    /// `BadValue`. `maxFeeBps` (Amendment 2): the highest protocol fee the taker accepts (it pays
+    /// the fee here); `FeeAboveMax` when `feeBps() > maxFeeBps`. `q.maxFeeBps` is not checked.
     function take(
         Quote calldata q,
         bytes calldata sig,
@@ -331,7 +343,8 @@ interface IXmrSwap {
         TakerKeys calldata tk,
         Approval calldata a,
         bytes calldata approvalSig,
-        address payout
+        address payout,
+        uint16 maxFeeBps
     ) external payable returns (bytes32 swapId);
 
     /// @notice A2. Operator. Consumes the named pool leaf.
@@ -416,6 +429,17 @@ interface IXmrSwap {
     /// @notice The switch, the caps of `token` and its open value: the sum of `amount` (A) or
     /// `amount + deposit` (B) over the swaps in an open state.
     function capsOf(address token) external view returns (bool on, uint128 maxSwap, uint128 maxOpen, uint128 openValue);
+
+    /// @notice Amendment 2. Owner: the protocol fee in force, in basis points; `FeeTooHigh` above
+    /// `MAX_FEE_BPS`. Zero after `initialize`. `lock` and `take` copy it into the swap: no open swap
+    /// is affected. A claim at a fee of zero accrues nothing to the treasury. Emits `FeeChanged`.
+    function setFeeBps(uint16 newFeeBps) external;
+
+    /// @notice Amendment 2: the protocol fee in force.
+    function feeBps() external view returns (uint16);
+
+    /// @notice Amendment 2: the ceiling of the protocol fee (5): a constant of the code.
+    function MAX_FEE_BPS() external view returns (uint16);
 
     /// @notice The treasury address only.
     function withdrawTreasury(address token, address to) external;

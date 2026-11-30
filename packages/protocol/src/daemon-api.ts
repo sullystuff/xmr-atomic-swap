@@ -72,10 +72,28 @@ export interface StatusResponse {
   alerts: Alert[];
   /** Amendment 1 (SPEC 11.1): the on-chain beta caps and open value of every market. */
   caps: MarketCaps[];
+  /** Amendment 2: the protocol fee in force and its ceiling on every chain the daemon serves. */
+  fees: ChainFee[];
   /** Amendment 1 (SPEC 11.5): the Solana program build this daemon expects and the one deployed. */
   program_build: ProgramBuildStatus;
   /** Amendment 1 (SPEC 11.6): the watcher the daemon hands its direction-B swaps to (`[watcher] url`). */
   watcher: WatcherStatus;
+}
+/**
+ * The protocol fee of one chain as read from it (Amendment 2). It is pinned into a swap when the
+ * swap opens; a change affects later opens only. The daemon pays it on direction-A claims.
+ */
+export interface ChainFee {
+  chain: ChainName;
+  /** The fee in force, basis points (Solana `Config.fee_bps`, Ethereum `feeBps()`); `null` when the chain could not be read. */
+  fee_bps: number | null;
+  /** The ceiling, basis points (`MAX_FEE_BPS`, 5): no admin call can exceed it. */
+  max_fee_bps: number;
+  /**
+   * The highest fee the daemon's own offers and quotes accept (`Offer.max_fee_bps` / `Quote.maxFeeBps`).
+   * Direction-A opens are refused on chain (`FeeAboveMax`) while `fee_bps` is higher.
+   */
+  accepted_max_fee_bps: number;
 }
 /** The caps of one market's escrowed asset as read from the chain (SPEC 11.1). */
 export interface MarketCaps {
@@ -370,6 +388,8 @@ export interface SwapSummary {
   xmr: Amount;
   amount: Amount;
   deposit: Amount;
+  /** Amendment 2: the protocol fee this swap opened with (`Swap.fee_bps`), basis points; a claim takes this whatever the fee is now. */
+  fee_bps: number;
   depth: number;
   opened_at: Timestamp;
   /** The next deadline that matters and what happens at it. */

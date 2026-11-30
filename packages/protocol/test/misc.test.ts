@@ -35,8 +35,9 @@ describe('constants', () => {
     expect(p.DEPOSIT_STATE).toEqual({ NONE: 0, HELD: 1, WITHHELD: 2, RETURNED: 3, RELEASED: 4, SPLIT: 5 });
     const s = p.SOLANA_CONSTS;
     const e = p.ETHEREUM_CONSTS;
-    expect([s.feeBps, s.maxDepositBps, s.holdSecs, s.splitSecs, s.expirySecs, s.blockAllowanceSecs, s.cutMarginSecs]).toEqual([5, 500, 1800, 5184000, 2592000, 180, 900]);
-    expect([e.feeBps, e.maxDepositBps, e.holdSecs, e.splitSecs, e.expirySecs, e.blockAllowanceSecs, e.cutMarginSecs]).toEqual([5, 500, 1800, 5184000, 2592000, 180, 900]);
+    // Amendment 2: 5 bps is the ceiling of the fee, not the fee.
+    expect([s.maxFeeBps, s.maxDepositBps, s.holdSecs, s.splitSecs, s.expirySecs, s.blockAllowanceSecs, s.cutMarginSecs]).toEqual([5, 500, 1800, 5184000, 2592000, 180, 900]);
+    expect([e.maxFeeBps, e.maxDepositBps, e.holdSecs, e.splitSecs, e.expirySecs, e.blockAllowanceSecs, e.cutMarginSecs]).toEqual([5, 500, 1800, 5184000, 2592000, 180, 900]);
     expect([s.marginSecs, s.finalitySecs, s.minNoticeSecs, s.maxNoticeSecs, s.minClaimDelaySecs]).toEqual([300, 15, 300, 3600, 3600]);
     expect([e.marginSecs, e.finalitySecs, e.minNoticeSecs, e.maxNoticeSecs, e.minClaimDelaySecs]).toEqual([1800, 1200, 1500, 3600, 7200]);
     expect([s.maxApprovalSecs, s.maxFinalSecs, s.readyMinSecsPerConf, s.closeGraceSecs, s.linkDelaySecs, s.maxOpenPending]).toEqual([3600, 2592000, 60, 2592000, 604800, 64]);

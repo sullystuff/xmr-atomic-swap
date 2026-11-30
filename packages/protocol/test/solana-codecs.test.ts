@@ -54,9 +54,12 @@ describe('codecs against the frozen IDL', () => {
     expect(p.errorName(6000)).toBe('Unauthorized');
     expect(p.errorName(6009)).toBe('ScalarMismatch');
     expect(p.errorCode('MathOverflow')).toBe(6049);
-    // Amendment 1 appended five errors; no existing code moved.
-    expect(p.ERROR_NAMES.length).toBe(55);
-    expect(p.ERROR_NAMES.slice(50)).toEqual(['SwapCapExceeded', 'OpenCapExceeded', 'PayoutInvalid', 'WatcherNotAllowed', 'FreezeWindowOutOfRange']);
+    // Amendment 1 appended five errors and Amendment 2 two; no existing code moved.
+    expect(p.ERROR_NAMES.length).toBe(57);
+    expect(p.ERROR_NAMES.slice(55)).toEqual(['FeeTooHigh', 'FeeAboveMax']);
+    expect([p.errorCode('FeeTooHigh'), p.errorCode('FeeAboveMax')]).toEqual([6055, 6056]);
+    expect(idl.constants).toEqual([expect.objectContaining({ name: 'MAX_FEE_BPS', type: 'u16', value: String(p.MAX_FEE_BPS) })]);
+    expect(p.ERROR_NAMES.slice(50, 55)).toEqual(['SwapCapExceeded', 'OpenCapExceeded', 'PayoutInvalid', 'WatcherNotAllowed', 'FreezeWindowOutOfRange']);
     expect(p.errorCode('SwapCapExceeded')).toBe(6050);
     expect(p.errorName(6054)).toBe('FreezeWindowOutOfRange');
     expect(p.errorName(5999)).toBeNull();
@@ -72,18 +75,26 @@ describe('layouts of SPEC 4.1 and 4.2', () => {
     expect(8 + p.QuoteCodec.size!).toBe(192);
     // Amendment 1 (SPEC 11.8): Swap grows from 736 to 800; Config, Offer and Quote keep their sizes.
     expect(8 + p.SwapCodec.size!).toBe(800);
-    // EthBoard uses 1,357 of its 1,408 bytes; a slot is 329 (the compact quote is 255 bytes).
-    expect(p.EthQuoteSlotCodec.size).toBe(1 + 8 + 255 + 65);
-    expect(8 + p.EthBoardCodec.size!).toBe(1357);
+    // EthBoard uses 1,365 of its 1,408 bytes; a slot is 331 (the compact quote is 257 bytes since Amendment 2).
+    expect(p.EthQuoteSlotCodec.size).toBe(1 + 8 + 257 + 65);
+    expect(p.COMPACT_QUOTE_LEN).toBe(257);
+    expect(p.COMPACT_QUOTE_SIGNED_LEN).toBe(257 + 65);
+    expect(8 + p.EthBoardCodec.size!).toBe(1365);
+    expect(8 + p.EthBoardCodec.size!).toBeLessThanOrEqual(p.ACCOUNT_SIZE.EthBoard);
     expect(p.ACCOUNT_SIZE).toEqual({ Config: 256, Treasury: 16, Maker: 1280, Offer: 768, EthBoard: 1408, Quote: 192, Swap: 800 });
     // The caps live in Config's former reserved bytes; the freeze window in Offer's and Quote's.
     const cfg = (f: string) => 8 + p.ConfigCodec.offsetOf(f);
-    expect([cfg('splitMode'), cfg('bump'), cfg('treasuryBump'), cfg('capsOn'), cfg('maxSwap'), cfg('maxOpen'), cfg('openValue'), cfg('reserved')]).toEqual([136, 137, 138, 139, 140, 156, 172, 188]);
-    expect(p.OFFSET.config).toEqual({ capsOn: 139, maxSwap: 140, maxOpen: 156, openValue: 172 });
+    expect([cfg('splitMode'), cfg('bump'), cfg('treasuryBump'), cfg('capsOn'), cfg('maxSwap'), cfg('maxOpen'), cfg('openValue'), cfg('feeBps'), cfg('reserved')]).toEqual([136, 137, 138, 139, 140, 156, 172, 188, 190]);
+    // Amendment 2: the fee in force takes the first two reserved bytes; nothing before it moved.
+    expect(p.OFFSET.config).toEqual({ capsOn: 139, maxSwap: 140, maxOpen: 156, openValue: 172, feeBps: 188 });
     expect(8 + p.OfferCodec.offsetOf('wZ')).toBe(734);
-    expect(8 + p.OfferCodec.offsetOf('reserved')).toBe(738);
+    expect(8 + p.OfferCodec.offsetOf('maxFeeBps')).toBe(738);
+    expect(8 + p.OfferCodec.offsetOf('reserved')).toBe(740);
+    expect(p.OFFSET.offer.maxFeeBps).toBe(738);
     expect(8 + p.QuoteCodec.offsetOf('wZ')).toBe(162);
-    expect(8 + p.QuoteCodec.offsetOf('reserved')).toBe(166);
+    expect(8 + p.QuoteCodec.offsetOf('maxFeeBps')).toBe(166);
+    expect(8 + p.QuoteCodec.offsetOf('reserved')).toBe(168);
+    expect(p.OFFSET.quote.maxFeeBps).toBe(166);
     // Maker: the fixed part ends at 457; a full onion and six full contacts fit in 1,280.
     expect(p.MakerCodec.size).toBeNull();
     expect(8 + p.MakerCodec.offsetOf('onion')).toBe(457);
@@ -139,14 +150,17 @@ describe('layouts of SPEC 4.1 and 4.2', () => {
     expect(encode(p.LockArgsCodec, { ...lock, approvalIx: 1, watcher: null } as p.LockArgs).length).toBe(249);
     expect(encode(p.LockArgsCodec, { ...lock, approvalIx: 1, watcher: p.PROGRAM_ID } as p.LockArgs).length).toBe(249 + 32);
     const take = sampleStruct(p.TakeArgsCodec as StructCodec<unknown>, structs, r);
-    // Amendment 1: `payout: Pubkey` adds 32 bytes (SPEC 11.2).
-    expect(encode(p.TakeArgsCodec, { ...take, approvalIx: null } as p.TakeArgs).length).toBe(214 + 32);
-    expect(encode(p.TakeArgsCodec, { ...take, approvalIx: 0 } as p.TakeArgs).length).toBe(215 + 32);
-    // fund gains `watcher: Option<Pubkey>`; set_eth_quote takes the 255-byte compact quote.
+    // Amendment 1: `payout: Pubkey` adds 32 bytes (SPEC 11.2). Amendment 2: `max_fee_bps: u16` adds 2, at the end.
+    expect(encode(p.TakeArgsCodec, { ...take, approvalIx: null } as p.TakeArgs).length).toBe(214 + 32 + 2);
+    expect(encode(p.TakeArgsCodec, { ...take, approvalIx: 0 } as p.TakeArgs).length).toBe(215 + 32 + 2);
+    const takeBytes = encode(p.TakeArgsCodec, { ...take, approvalIx: null, maxFeeBps: 0x0403 } as p.TakeArgs);
+    expect([...takeBytes.slice(-2)]).toEqual([3, 4]);
+    expect(p.encodeInstructionData('setFee', { feeBps: 5 })).toEqual(new Uint8Array([...p.INSTRUCTIONS.setFee.discriminator, 5, 0]));
+    // fund gains `watcher: Option<Pubkey>`; set_eth_quote takes the 257-byte compact quote.
     const fund = { expectedOpen: r.bytes(32), makerSpendPub: r.bytes(32), makerPok: r.bytes(64), makerView: r.bytes(32) };
     expect(p.encodeInstructionData('fund', { ...fund, watcher: null }).length).toBe(8 + 160 + 1);
     expect(p.encodeInstructionData('fund', { ...fund, watcher: p.PROGRAM_ID }).length).toBe(8 + 160 + 33);
-    expect(p.encodeInstructionData('setEthQuote', { slot: 0, quote: new Uint8Array(255), sig: new Uint8Array(65) }).length).toBe(8 + 1 + 255 + 65);
+    expect(p.encodeInstructionData('setEthQuote', { slot: 0, quote: new Uint8Array(257), sig: new Uint8Array(65) }).length).toBe(8 + 1 + 257 + 65);
     expect(p.encodeInstructionData('freeze', {}).length).toBe(8);
     expect(p.encodeInstructionData('setCaps', { capsOn: true, maxSwap: [1n, 2n], maxOpen: [3n, 4n] }).length).toBe(8 + 1 + 16 + 16);
     // refill_keys with eight slots: 8 + 1 + 4 + 8 × 97 bytes of data.
