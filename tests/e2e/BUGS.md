@@ -4,7 +4,11 @@ Each confirmed bug has: the package, the symptom, the reproduction command and a
 
 ## Confirmed, open
 
-### BUG-7 · `packages/sdk` (`src/ethereum/client.ts`, `ETH_GAS_ESTIMATE`, since `430fe5c`) · the gas caps of `reject` and `releaseDeposit` are below what those calls need on a USDC swap, so `send` refuses them
+None.
+
+## Fixed
+
+### BUG-7 (FIXED) · `packages/sdk` (`src/ethereum/client.ts`, `ETH_GAS_ESTIMATE`, since `430fe5c`) · the gas caps of `reject` and `releaseDeposit` are below what those calls need on a USDC swap, so `send` refuses them
 
 **Symptom.** Two things stopped working on Ethereum USDC swaps after the SDK's gas limits were re-derived:
 
@@ -13,13 +17,12 @@ Each confirmed bug has: the package, the symptom, the reproduction command and a
 
 Both worked on the commit before (`3827ea1` run of this suite: 74 of 74).
 
-**Reproduce.** `pnpm --filter @xmrswap/e2e test -- scenarios/05-faults-maker.test.ts` (the two tests marked `[known failure BUG-7]`, last in the file) and `pnpm --filter @xmrswap/e2e test -- scenarios/02-refunds.test.ts` (the one marked `[known failure BUG-7]`, last in the file).
+**Reproduce** (at the time, with the three scenarios marked as known failures in `5a83ead`). `pnpm --filter @xmrswap/e2e test -- scenarios/05-faults-maker.test.ts` (the two tests marked `[known failure BUG-7]`, last in the file) and `pnpm --filter @xmrswap/e2e test -- scenarios/02-refunds.test.ts` (the one marked `[known failure BUG-7]`, last in the file).
 
 **Diagnosis.** `send` signs for `eth_estimateGas × 12/10` and refuses when that is above `ETH_GAS_CAP[fn] = ethGasLimit(fn) = ETH_GAS_ESTIMATE[fn] × 12/10 × 1.15`. The table's figures are said to be the estimate "in its dearest state", but for these two calls a dearer state exists than the one measured: `reject: 100_900` against 118,509 to 118,566 estimated here (a USDC lock with a session budget, refunded in full to a taker), and `releaseDeposit: 86_600` against 105,302 (USDC, deposit returned to a taker after a keyed refund; the USDC here is the test token with a blacklist check, as in `P-1`). The 15% margin does not cover a 17% and a 22% gap. The other calls this suite sends on Ethereum pass under their caps. Suggested fix for the owner: re-measure `reject` and `releaseDeposit` (and, to be safe, `expirePending`, `refundUnnoticed`, `splitDeposit`, which share the pay-out-USDC path) with USDC paying a taker that the token has to write a fresh balance for, and let the integration suite's drift check cover those states.
 
-**Test.** The three scenarios existed and passed before; they are now in groups named "KNOWN FAILURES (BUGS.md BUG-7)" at the end of `05-faults-maker` and `02-refunds`, unchanged in what they assert, reported under "known failures" by `scripts/run.mjs`, and they fail the run when the bug stops reproducing.
+**Fixed** by `63ba68e` (SDK: the per-call gas cap is a sanity ceiling, twice the worst measured request and at least 400,000; the estimates re-measured over a matrix of states, `reject` 118,800 and `releaseDeposit` 105,600). The three scenarios are back where they were, unchanged: E-1 reasons 1 and 2 in `05-faults-maker`, row 4 on Ethereum USDC in `02-refunds`.
 
-## Fixed
 
 ### BUG-6 (FIXED) · `packages/daemon` (`src/offers/price.ts`, `blocked: 'no reference price'`) with `apps/console` (`src/pages/market.tsx`, `noPriceText`, `OfferStatus`) · the console never says that a pool's averaging window is still filling
 

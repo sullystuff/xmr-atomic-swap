@@ -12,7 +12,6 @@ import { NODE_A, NODE_B, REGTEST_MAX_FEE, isMined, nodeOther, nodeRpc, poolTxids
 import { type Opened, SdkTaker } from '../src/taker.js';
 import { XMR, e2eRoot, stateRoot, waitFor } from '../src/util.js';
 import { type World, startWorld, stopShared } from '../src/world.js';
-import { knownFailure } from './known.js';
 import { balances, counterDelta, counters, deadlines, expectClean, holdings, scenario, stateName, untilPhase, untilState } from './helpers.js';
 
 let w: World;
@@ -366,6 +365,35 @@ describe('K-1: the maker rotates its encryption key while a swap is in flight', 
   }));
 });
 
+describe('E-1: Ethereum specifics the daemon enforces', () => {
+  it('a lock whose taker never uploaded a valid DLEQ proof is rejected with reason 1; it does not count against the approval rate', scenario(() => w, async () => {
+    const c0 = await counters(w.maker, 'ethereum');
+    const b0 = await balances(w, 'usdc_eth');
+    const o = await taker.open('usdc_eth', 0, HALF, { withoutProof: true });
+    await waitFor('the rejection', async () => counterDelta(c0, await counters(w.maker, 'ethereum'))['rejections_no_fault'] === 1, { timeoutMs: 90_000, context: () => w.maker.swapDetail(o.ref).catch((e: Error) => e.message) });
+    expect(counterDelta(c0, await counters(w.maker, 'ethereum'))).toEqual({ locks: 1, rejections_no_fault: 1 });
+    expect((await balances(w, 'usdc_eth')).taker).toBe(b0.taker);
+  }));
+
+  it('two takers name the same pool leaf: the first lock is approved, the second is rejected with reason 2 and fully refunded', scenario(() => w, async () => {
+    const eth = w.eth!;
+    const c0 = await counters(w.maker, 'ethereum');
+    const other = new SdkTaker(w, new Uint8Array(32).fill(46), w.sol.taker2, eth.taker2);
+    const u0 = await eth.usdcBalance(eth.taker2.address);
+    const first = await taker.open('usdc_eth', 0, HALF, { leafRandom: () => 0 });
+    const second = await other.open('usdc_eth', 0, HALF, { leafRandom: () => 0 });
+    expect((await taker.must(first)).makerSpendPub).toEqual((await other.must(second)).makerSpendPub);
+    await untilState(w, first.ref, ['ACTIVE', 'NOTICED']);
+    await waitFor('the second lock rejected', async () => counterDelta(c0, await counters(w.maker, 'ethereum'))['rejections_no_fault'] === 1, { timeoutMs: 90_000, context: () => w.maker.swapDetail(second.ref).catch((e: Error) => e.message) });
+    expect(await eth.usdcBalance(eth.taker2.address)).toBe(u0);
+    expect(counterDelta(c0, await counters(w.maker, 'ethereum'))).toMatchObject({ locks: 2, approvals: 1, rejections_no_fault: 1 });
+    // The first swap is a normal swap.
+    await untilPhase(w, first.ref, 'xmr_relayed');
+    await w.mine(2);
+    await finishA(first);
+  }));
+});
+
 describe('regressions for bugs this suite found in the daemon (BUGS.md BUG-3, BUG-4; both fixed)', () => {
   it('an operator instruction that arrives while the daemon\'s own pass over the swap is in flight is carried out, not refused', scenario(() => w, async () => {
     const c0 = await counters(w.maker, 'solana');
@@ -473,37 +501,5 @@ describe('after every fault', () => {
       w.secrets.delete('canary');
     }
     expect(w.secrets.size).toBeGreaterThan(20);
-  });
-});
-
-// ------------------------------------------------------------------ known failures (tests/e2e/BUGS.md)
-// Kept apart from the scenarios above, last in the file (they leave swaps unfinished), and reported separately by
-// scripts/run.mjs: each states the correct behaviour at full strength and is expected to fail until its owner fixes the bug.
-describe('KNOWN FAILURES (BUGS.md BUG-7): E-1, Ethereum specifics the daemon enforces', () => {
-  knownFailure('BUG-7', 'packages/sdk (gas cap of `reject` below what a USDC rejection needs): a lock whose taker never uploaded a valid DLEQ proof is rejected with reason 1; it does not count against the approval rate', async () => {
-    const c0 = await counters(w.maker, 'ethereum');
-    const b0 = await balances(w, 'usdc_eth');
-    const o = await taker.open('usdc_eth', 0, HALF, { withoutProof: true });
-    await waitFor('the rejection', async () => counterDelta(c0, await counters(w.maker, 'ethereum'))['rejections_no_fault'] === 1, { timeoutMs: 90_000, context: () => w.maker.swapDetail(o.ref).catch((e: Error) => e.message) });
-    expect(counterDelta(c0, await counters(w.maker, 'ethereum'))).toEqual({ locks: 1, rejections_no_fault: 1 });
-    expect((await balances(w, 'usdc_eth')).taker).toBe(b0.taker);
-  });
-
-  knownFailure('BUG-7', 'packages/sdk (gas cap of `reject` below what a USDC rejection needs): two takers name the same pool leaf: the first lock is approved, the second is rejected with reason 2 and fully refunded', async () => {
-    const eth = w.eth!;
-    const c0 = await counters(w.maker, 'ethereum');
-    const other = new SdkTaker(w, new Uint8Array(32).fill(46), w.sol.taker2, eth.taker2);
-    const u0 = await eth.usdcBalance(eth.taker2.address);
-    const first = await taker.open('usdc_eth', 0, HALF, { leafRandom: () => 0 });
-    const second = await other.open('usdc_eth', 0, HALF, { leafRandom: () => 0 });
-    expect((await taker.must(first)).makerSpendPub).toEqual((await other.must(second)).makerSpendPub);
-    await untilState(w, first.ref, ['ACTIVE', 'NOTICED']);
-    await waitFor('the second lock rejected', async () => counterDelta(c0, await counters(w.maker, 'ethereum'))['rejections_no_fault'] === 1, { timeoutMs: 90_000, context: () => w.maker.swapDetail(second.ref).catch((e: Error) => e.message) });
-    expect(await eth.usdcBalance(eth.taker2.address)).toBe(u0);
-    expect(counterDelta(c0, await counters(w.maker, 'ethereum'))).toMatchObject({ locks: 2, approvals: 1, rejections_no_fault: 1 });
-    // The first swap is a normal swap.
-    await untilPhase(w, first.ref, 'xmr_relayed');
-    await w.mine(2);
-    await finishA(first);
   });
 });
