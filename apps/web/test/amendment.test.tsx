@@ -9,7 +9,9 @@ import { swapRefOf } from '../src/lib/ports.js';
 import { BACKUP_BLOCKER } from '../src/lib/gates.js';
 import { PROGRAM_MISMATCH, type PayoutVerdict } from '../src/lib/app.js';
 import { NOT_OPEN_TITLE, capErrorText, capRefusalText, capsLine, capsState } from '../src/lib/caps.js';
-import { formatTime } from '../src/lib/format.js';
+import { permanentFailure } from '../src/lib/errors.js';
+import { formatAsset, formatTime, shorten } from '../src/lib/format.js';
+import { proceedsOf, proceedsSummary } from '../src/lib/outcome.js';
 import { offerWarnings, solanaRow } from '../src/lib/market.js';
 import { REFUSALS, refusalText } from '../src/lib/refusal.js';
 import { parseServedRelease } from '../src/lib/release.js';
@@ -399,6 +401,139 @@ describe('11.2 fresh payout address when selling XMR', () => {
     await user.click(within(box as HTMLElement).getByRole('button', { name: 'Deliver to the payout address' }));
     await waitFor(() => expect(rig.chain.swaps.get(ref)!.owedTaker).toBe(0n));
     expect(rig.chain.calls.at(-1)).toEqual([ref, 'withdraw_owed', 'anyone']);
+    // Delivered: the page now says where the money is, and it is not "your wallet".
+    await waitFor(() => expect(document.getElementById('sold-outcome')!.textContent).toMatch(/^Complete: paid to the payout address/));
+    expect(document.getElementById('sold-outcome')!.textContent).toMatch(/1\.50 SOL, less the 0\.05% protocol fee, and your deposit were paid to the payout address .*, not to the wallet that took the offer\. On a completed sale the deposit goes with the proceeds\./);
+    expect(within(document.getElementById('sold-outcome')!).getByTitle(FRESH)).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/are in your wallet/);
+  });
+
+  /** A sell that the maker completed while the payout address could not receive: the proceeds are parked. */
+  async function parked(payout: string | undefined = FRESH) {
+    const rig = makeRig({ rows: [row(1, { direction: 1 })] });
+    const { ref } = rig.chain.open({ direction: 1, ...(payout ? { payout } : {}) });
+    rig.chain.maker.fund(ref);
+    rig.monero.deposits = [{ txid: TXID, inPool: true, blockHeight: null, amount: XMR }];
+    await mount(rig, `#/swap/${ref}`);
+    rig.backup();
+    await rig.pass();
+    rig.chain.advance(200);
+    rig.chain.maker.ready(ref);
+    rig.chain.payoutBlocked = true;
+    rig.chain.sessionEmpty = true;
+    await rig.pass();
+    rig.chain.payoutBlocked = false;
+    return { rig, ref };
+  }
+
+  it('while the proceeds are parked the page says so, with the amount and the address, and never "in your wallet"', async () => {
+    const { rig, ref } = await parked();
+    const owed = rig.chain.swaps.get(ref)!.owedTaker;
+    const box = document.getElementById('sold-outcome')!;
+    expect(box.textContent).toMatch(/^Sold, but the proceeds are not delivered yet/);
+    expect(box.textContent).toContain(`${formatAsset(owed, 'sol')} SOL is parked for the payout address`);
+    expect(box.textContent).toMatch(/It is not in that address yet, and it is not in your wallet\./);
+    expect(within(box).getByTitle(FRESH)).toBeTruthy();
+    expect(screen.queryByText('Complete')).toBeNull();
+    expect(document.body.textContent).not.toMatch(/are in your wallet/);
+    // The same in the activity list.
+    expect(proceedsSummary(proceedsOf(rig.chain.swaps.get(ref)!))).toBe(`Claimed, but not delivered: the proceeds are parked for the payout address ${shorten(FRESH)}. Open the swap to deliver them.`);
+    cleanup();
+    await mount(rig, '#/activity');
+    await rig.pass();
+    expect(document.body.textContent).toContain(`Claimed, but not delivered: the proceeds are parked for the payout address ${shorten(FRESH)}.`);
+  });
+
+  it('every outcome of a claimed sale names where the funds are', () => {
+    const chain = new ModelChain();
+    const base = chain.open({ direction: 1 }).view;
+    const other = { ...base, payout: 'other' as const, payoutAddress: FRESH };
+    expect(proceedsOf({ ...base, payout: 'taker', payoutAddress: TAKER, owedTaker: 0n })).toEqual({ where: 'wallet' });
+    expect(proceedsOf({ ...base, payout: 'taker', payoutAddress: TAKER, owedTaker: 7n })).toEqual({ where: 'parked-wallet', amount: 7n });
+    expect(proceedsOf({ ...other, owedTaker: 0n })).toEqual({ where: 'payout', address: FRESH });
+    expect(proceedsOf({ ...other, owedTaker: 7n })).toEqual({ where: 'parked-payout', address: FRESH, amount: 7n });
+    // The swap account is closed: what this browser noted at the take decides.
+    expect(proceedsOf(null, FRESH)).toEqual({ where: 'payout', address: FRESH });
+    expect(proceedsOf(null)).toEqual({ where: 'wallet' });
+    expect(proceedsSummary({ where: 'wallet' })).toBe('Complete. The proceeds and your deposit are in your wallet.');
+    expect(proceedsSummary({ where: 'payout', address: FRESH })).toBe(`Complete. The proceeds and your deposit were paid to the payout address ${shorten(FRESH)}, not to your wallet.`);
+    expect(proceedsSummary({ where: 'parked-wallet', amount: 7n })).toMatch(/parked for your wallet\. Open the swap to withdraw them\./);
+  });
+
+  it('a sale paid to the taking wallet still reads "in your wallet"; a refund returns the deposit to the wallet, never to the payout address', async () => {
+    const rig = makeRig({ rows: [row(1, { direction: 1 })] });
+    const { ref } = rig.chain.open({ direction: 1 });
+    rig.chain.maker.fund(ref);
+    rig.monero.deposits = [{ txid: TXID, inPool: true, blockHeight: null, amount: XMR }];
+    await mount(rig, `#/swap/${ref}`);
+    rig.backup();
+    await rig.pass();
+    rig.chain.advance(200);
+    rig.chain.maker.ready(ref);
+    await rig.pass();
+    await waitFor(() => expect(document.getElementById('sold-outcome')!.textContent).toMatch(/^Complete1\.50 SOL, less the 0\.05% protocol fee, and your deposit are in your wallet\./));
+    cleanup();
+
+    const two = makeRig({ rows: [row(1, { direction: 1 })] });
+    const b = two.chain.open({ direction: 1, payout: FRESH });
+    two.chain.maker.fund(b.ref);
+    await mount(two, `#/swap/${b.ref}`);
+    two.backup();
+    await two.pass();
+    two.chain.advance(60);
+    two.chain.maker.refund(b.ref);
+    await two.pass();
+    await waitFor(() => expect(document.body.textContent).toMatch(/Your deposit is back in your wallet\. A refund always returns the deposit to the wallet that took the offer, never to the payout address\./));
+    expect(document.getElementById('sold-outcome')).toBeNull();
+  });
+
+  it('a refusal no retry can change (Unauthorized) is shown as a failure and not sent again; "Try again" offers the step once more', async () => {
+    const user = userEvent.setup();
+    const { rig, ref } = await parked();
+    rig.chain.failAlways = Object.assign(new Error('Unauthorized'), { name: 'ProgramError', program: 'Unauthorized', code: 'Unauthorized' });
+    const before = rig.chain.attempts;
+    await user.click(await screen.findByRole('button', { name: 'Deliver to the payout address' }));
+    const box = await waitFor(() => document.getElementById('step-failed')!);
+    await waitFor(() => expect(document.getElementById('step-failed')).not.toBeNull());
+    void box;
+    expect(document.getElementById('step-failed')!.textContent).toMatch(/This step failed, and the tab has stopped retrying it.*Withdrawing a parked payout: the program refused it because this signer is not allowed to do it \(Unauthorized\)\. Sending the same transaction again would fail the same way, so the tab does not\./);
+    expect(rig.chain.attempts).toBe(before + 1);
+    // Pass after pass: nothing more is sent, the wallet is not asked, and nothing says "retries".
+    for (let i = 0; i < 4; i++) await rig.pass();
+    expect(rig.chain.attempts).toBe(before + 1);
+    expect(document.body.textContent).not.toMatch(/The tab retries in a few seconds/);
+    expect(screen.queryByRole('button', { name: 'Deliver to the payout address' })).toBeNull();
+    expect(rig.chain.swaps.get(ref)!.owedTaker > 0n).toBe(true);
+    // Asking again brings the button back (one click, one signature), and with the cause gone it delivers.
+    rig.chain.failAlways = null;
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(rig.chain.attempts).toBe(before + 1);
+    await user.click(await screen.findByRole('button', { name: 'Deliver to the payout address' }));
+    await waitFor(() => expect(rig.chain.swaps.get(ref)!.owedTaker).toBe(0n));
+    expect(document.getElementById('step-failed')).toBeNull();
+  });
+
+  it('a transient failure is still retried by the tab', async () => {
+    const { rig, ref } = await parked();
+    rig.chain.sessionEmpty = false;
+    rig.chain.failAlways = new Error('fetch failed');
+    const before = rig.chain.attempts;
+    await rig.pass();
+    await rig.pass();
+    await rig.pass();
+    expect(rig.chain.attempts).toBe(before + 3);
+    expect(document.getElementById('step-failed')).toBeNull();
+    expect(document.body.textContent).toMatch(/fetch failed The tab retries in a few seconds/);
+    rig.chain.failAlways = null;
+    await rig.pass();
+    expect(rig.chain.swaps.get(ref)!.owedTaker).toBe(0n);
+  });
+
+  it('only refusals that cannot change are permanent', () => {
+    expect(permanentFailure(Object.assign(new Error('Unauthorized'), { program: 'Unauthorized' }))?.code).toBe('Unauthorized');
+    expect(permanentFailure(Object.assign(new Error('x'), { code: 'WrongParty' }))?.code).toBe('WrongParty');
+    for (const code of ['BadState', 'TooEarly', 'TooLate', 'NothingOwed', 'FeeTooHigh', 'TransactionExpired', 'TransactionFailed']) expect(permanentFailure(Object.assign(new Error(code), { code, program: code }))).toBeNull();
+    expect(permanentFailure(new Error('fetch failed'))).toBeNull();
   });
 
   it('the exported key file names the swap and its bound payout', async () => {

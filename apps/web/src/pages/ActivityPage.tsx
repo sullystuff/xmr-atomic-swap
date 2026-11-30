@@ -8,6 +8,7 @@ import { BackupStep } from '../ui/Backup.js';
 import { href, useApp, useChainNow, useEngine, useObs, useVault } from '../ui/hooks.js';
 import { Countdown, Empty, SkeletonRows } from '../ui/kit.js';
 
+import { proceedsOf, proceedsSummary, soldAndClaimed } from '../lib/outcome.js';
 function describe(t: Tracked): string {
   if (t.pending) return `A newer state is in a block; waiting for it to be final on ${t.chain === 'ethereum' ? 'Ethereum' : 'Solana'}${t.pending.etaSecs ? ` (about ${Math.ceil(t.pending.etaSecs / 60)} min)` : ''}.`;
   if (t.proof.phase === 'checking') return "Verifying the maker's key proof.";
@@ -16,9 +17,13 @@ function describe(t: Tracked): string {
   if (t.keys === null) return 'Opened with another recovery file: this tab cannot act for it.';
   if (t.lost) return t.lost;
   if (t.busy) return `${t.busy}…`;
+  if (t.failed) return `Stopped: ${t.failed.what.toLowerCase()} failed and will not be retried (${t.failed.code}). Open the swap.`;
   if (t.error) return `Retrying: ${t.error}`;
   const d = t.decision;
   if (!d) return '';
+  // Sold and claimed: say where the money is for this swap (the payout address, parked for it, or the wallet).
+  if (soldAndClaimed(t.view) && (d.do === 'done' || (d.do === 'call' && (d.call.name === 'withdraw_owed' || d.call.name === 'push_owed')))) return proceedsSummary(proceedsOf(t.view, t.note.payout));
+  if (d.do === 'call' && t.needsWallet) return 'Your wallet is needed for the next step. Open the swap.';
   if (d.do === 'done') return d.outcome === 'completed' ? 'Complete.' : d.outcome === 'refunded' ? 'Refunded.' : 'Closed.';
   if (d.do === 'offchain') return d.action === 'sweep' ? (t.sweep.phase === 'waiting' ? `The XMR is yours, spendable in ${t.sweep.blocksLeft} blocks.` : t.sweep.phase === 'failed' ? 'The sweep is being retried; nothing was spent.' : 'Sweeping the XMR.') : 'Waiting for your XMR payment.';
   if (d.do === 'wait')

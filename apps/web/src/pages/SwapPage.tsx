@@ -3,6 +3,7 @@ import { B_ADDRESS_MIN_LEFT_SECS, MONERO_LOCK_WINDOW, type Market, SWAP_STATE } 
 import { type Refusal, deadlinesOf, endedInClaim, endedInRefund, hex } from '@xmrswap/sdk';
 import { useState } from 'react';
 import type { Tracked } from '../lib/engine.js';
+import { type Proceeds, proceedsOf } from '../lib/outcome.js';
 import { ASSET_LABEL, CHAIN_LABEL, formatAsset, formatDuration, formatTime, formatXmrAmount, looksLikeXmrAddress } from '../lib/format.js';
 import { marketOf } from '../lib/market.js';
 import { LEG_LABEL } from '../lib/orders.js';
@@ -18,6 +19,36 @@ interface Step {
   title: string;
   state: StepState;
   detail?: React.ReactNode;
+}
+
+/** Where the proceeds of a claimed sell-XMR swap are, for this swap: never "in your wallet" unless they are. */
+function SoldOutcome({ p, amount, market }: { p: Proceeds; amount: bigint; market: Market }) {
+  const asset = ASSET_LABEL[market];
+  const sum = `${formatAsset(amount, market)} ${asset}, less the 0.05% protocol fee, and your deposit`;
+  if (p.where === 'wallet')
+    return (
+      <Notice kind="safe" title="Complete" id="sold-outcome">
+        {sum} are in your wallet.
+      </Notice>
+    );
+  if (p.where === 'payout')
+    return (
+      <Notice kind="safe" title="Complete: paid to the payout address" id="sold-outcome">
+        {sum} were paid to the payout address <Copyable value={p.address} label="payout address" />, not to the wallet that took the offer. On a completed sale the deposit goes with the proceeds.
+      </Notice>
+    );
+  if (p.where === 'parked-payout')
+    return (
+      <Notice kind="warn" title="Sold, but the proceeds are not delivered yet" id="sold-outcome">
+        {formatAsset(p.amount, market)} {asset} is parked for the payout address <Copyable value={p.address} label="payout address" />: it is held by the escrow for that address and no other. It is not in that address yet, and it is not in your wallet.
+        Anyone can deliver it; this page offers to.
+      </Notice>
+    );
+  return (
+    <Notice kind="warn" title="Sold, but the proceeds are not paid out yet" id="sold-outcome">
+      {formatAsset(p.amount, market)} {asset} could not be paid into your wallet and is held by the escrow for it, and for no other address. Withdraw it with your wallet.
+    </Notice>
+  );
 }
 
 function Steps({ steps }: { steps: Step[] }) {
@@ -533,6 +564,17 @@ export function SwapPage({ swapRef }: { swapRef: string }) {
       </section>
 
       {t.busy ? <Spinner label={`${t.busy}…`} /> : null}
+      {t.failed ? (
+        <Notice kind="danger" title="This step failed, and the tab has stopped retrying it" role="alert" id="step-failed">
+          <p>
+            {t.failed.what}: {t.failed.reason}. Sending the same transaction again would fail the same way, so the tab does not. Nothing was moved by the failed attempt.
+            {t.atRisk ? ' Your funds in this swap are still at risk: keep this tab open.' : ''}
+          </p>
+          <button type="button" className="btn mt-3" onClick={() => void app.engine.retryFailed(t.ref)}>
+            Try again
+          </button>
+        </Notice>
+      ) : null}
       {t.error ? (
         <Notice kind="warn" title="The last transaction did not go through" role="alert">
           {t.error} The tab retries in a few seconds. Keep it open.
@@ -567,7 +609,12 @@ export function SwapPage({ swapRef }: { swapRef: string }) {
         <section className="grid gap-3" aria-label="Refund">
           <Notice kind="info" title={t.note.autoRefunded ? 'This tab refunded by itself' : s && state === SWAP_STATE.DONE && !s.deposit ? 'Refunded' : 'Refunded'} role="status">
             {t.note.autoRefunded ? (t.note.wasFrozen ? 'The swap was paused, and when this tab checked the lock itself it did not check out, so the tab refunded inside the pause rather than risk your payment. ' : 'The Monero lock had not reached the required depth by the safety cutoff, so the tab refunded rather than risk your payment. ') : ''}
-            {s && (state === SWAP_STATE.HOLD || state === SWAP_STATE.WITHHELD) ? `${formatAsset(s.amount - s.deposit, market)} ${asset} is back in your wallet.` : `Your ${buying ? `${formatAsset(amount, market)} ${asset}` : 'deposit'} is back in your wallet.`}
+            {s && s.owedTaker > 0n
+              ? `${formatAsset(s.owedTaker, market)} ${asset} could not be paid into your wallet and is held by the ${s.chain === 'ethereum' ? 'contract' : 'program'} for it, and for no other address. Withdraw it with your wallet.`
+              : s && (state === SWAP_STATE.HOLD || state === SWAP_STATE.WITHHELD)
+                ? `${formatAsset(s.amount - s.deposit, market)} ${asset} is back in your wallet.`
+                : `Your ${buying ? `${formatAsset(amount, market)} ${asset}` : 'deposit'} is back in your wallet.`}
+            {!buying && shown?.payout === 'other' ? ' A refund always returns the deposit to the wallet that took the offer, never to the payout address.' : ''}
           </Notice>
           {s && state === SWAP_STATE.HOLD && d ? (
             <Notice kind="info" title={`Deposit of ${formatAsset(s.deposit, market)} ${asset} is on hold`}>
@@ -588,11 +635,7 @@ export function SwapPage({ swapRef }: { swapRef: string }) {
           <SweepStatus t={t} />
         </section>
       ) : null}
-      {!buying && claimed ? (
-        <Notice kind="safe" title="Complete">
-          {formatAsset(amount, market)} {asset}, less the 0.05% protocol fee, and your deposit are in your wallet.
-        </Notice>
-      ) : null}
+      {!buying && claimed ? <SoldOutcome p={proceedsOf(s, t.note.payout)} amount={amount} market={market} /> : null}
 
       {asked ? (
         <section className="grid gap-3" aria-label="Your request" data-testid="request-outcome" data-refused={refusal ?? ''}>

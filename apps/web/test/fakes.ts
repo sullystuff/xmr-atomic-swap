@@ -77,6 +77,8 @@ export class ModelChain implements ChainPort {
   payoutBlocked = false;
   /** Make every `exec` fail until cleared. */
   failAlways: Error | null = null;
+  /** Transactions the page actually tried to send (after any wallet gate), failed or not. */
+  attempts = 0;
   private counter = 0;
 
   constructor(readonly chain: ChainName = 'solana') {}
@@ -223,6 +225,7 @@ export class ModelChain implements ChainPort {
   async exec(s: SwapView, d: CallDecision, keys: DerivedKeys, m: CallMaterial, opts: { wallet?: boolean } = {}): Promise<string> {
     this.check();
     if ((d.caller === 'taker' || (d.caller === 'anyone' && this.sessionEmpty)) && !opts.wallet) throw new WalletNeeded(this.chain);
+    this.attempts++;
     if (this.failAlways) throw this.failAlways;
     if (this.failNext) {
       const e = this.failNext;

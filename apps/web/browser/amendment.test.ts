@@ -117,6 +117,74 @@ describe('selling XMR to a fresh payout address (11.2)', () => {
     expect(errors).toEqual([]);
     await context.close();
   });
+
+  it('BUG-5: proceeds parked for a payout address that could not receive are delivered from the page, to that address, with one wallet signature', async () => {
+    const context = await browser.newContext({ acceptDownloads: true });
+    const wallet = await injectWallet(context, w.taker);
+    const page = await context.newPage();
+    const errors = watchErrors(page);
+    // A payout address whose USDC account is frozen when the claim pays: the proceeds get parked for it.
+    const payout = seedSigner(new Uint8Array(32).fill(124)).publicKey;
+    const account = await w.svm.mintTo(w.usdc, payout, 1n);
+    await w.svm.setTokenAccountFrozen(account, true);
+    const takerBefore = (await usdcOf(w.taker.publicKey))!;
+
+    await page.goto(w.url);
+    await connectWallet(page);
+    await page.getByRole('group', { name: 'Direction' }).getByRole('button', { name: 'Sell XMR' }).click();
+    await page.getByRole('button', { name: 'USDC · Solana' }).click();
+    await page.getByTestId('offer').getByRole('link', { name: 'Sell XMR' }).click();
+    await page.getByLabel('XMR to sell').fill('0.25');
+    await page.getByLabel('Your XMR refund address').fill(await xmr.walletAddress());
+    await page.getByLabel('Pay the USDC to another address (optional)').fill(payout);
+    await expect.poll(() => page.getByTestId('paid-to').innerText()).toContain(payout.slice(0, 8));
+    await saveRecoveryFile(page);
+    // The address may pass its on-chain check only after the file was saved: the payout is then written into the
+    // file afterwards, and the page asks for the updated file before it enables the take.
+    await expect.poll(async () => (await page.locator('#backup-stale').count()) > 0 || !(await page.getByTestId('lock-button').isDisabled()), { timeout: 30_000 }).toBe(true);
+    if ((await page.locator('#backup-stale').count()) > 0) {
+      expect(await page.getByTestId('lock-button').isDisabled()).toBe(true);
+      await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Download updated recovery file' }).click()]);
+      await page.getByRole('checkbox', { name: /I saved the recovery file/ }).click();
+      await page.locator('[data-testid="backup"][data-state="saved"]').waitFor();
+    }
+    await confirmAndLock(page, /^Post deposit/);
+    await page.getByTestId('swap-page').waitFor();
+    const ref = refOf(page);
+    const view = (await w.client.getSwap(ref))!;
+    const proceeds = view.amount - (view.amount * 5n) / 10_000n + view.deposit;
+
+    expect(await w.stepMakers()).toEqual(['1: funded']);
+    const pay = page.getByTestId('pay-xmr');
+    await pay.waitFor({ timeout: 60_000 });
+    await xmr.pay((await pay.locator('code').first().getAttribute('title'))!, XMR / 4n);
+    await expect.poll(async () => (await w.client.getSwap(ref))!.state, { timeout: 60_000 }).toBe(SWAP_STATE.NOTICED);
+    await xmr.settle(2);
+    await w.warpTo(deadlinesOf('solana', (await w.client.getSwap(ref))!).tReadyMin!);
+    expect(await w.stepMakers()).toEqual(['1: set_ready']);
+    // The claim goes through; the payout address cannot be paid, so the whole of it is parked.
+    await expect.poll(async () => (await w.client.getSwap(ref))?.owedTaker ?? 0n, { timeout: 60_000 }).toBe(proceeds);
+    await page.getByText('The proceeds are parked for the payout address').first().waitFor({ timeout: 60_000 });
+    // The page says where the money is for this swap: parked, not delivered, and not in the wallet.
+    const outcome = page.locator('#sold-outcome');
+    expect(await outcome.innerText()).toMatch(/Sold, but the proceeds are not delivered yet[\s\S]*37\.8\d* USDC is parked for the payout address[\s\S]*It is not in that address yet, and it is not in your wallet\./);
+    expect(await page.getByTestId('swap-page').innerText()).not.toMatch(/are in your wallet/);
+    await shots(page, 'payout-parked');
+    expect(await usdcOf(payout)).toBe(1n);
+
+    // The account can receive again. One click, one wallet signature, and the money is in the payout address: not in the wallet that signed.
+    await w.svm.setTokenAccountFrozen(account, false);
+    const prompts = wallet.signed;
+    await page.getByRole('button', { name: 'Deliver to the payout address' }).click();
+    await expect.poll(() => usdcOf(payout), { timeout: 45_000 }).toBe(1n + proceeds);
+    expect(wallet.signed).toBe(prompts + 1);
+    expect((await usdcOf(w.taker.publicKey))!).toBe(takerBefore - view.deposit);
+    await expect.poll(() => outcome.innerText(), { timeout: 30_000 }).toMatch(/Complete: paid to the payout address[\s\S]*were paid to the payout address[\s\S]*not to the wallet that took the offer/);
+    expect(await page.locator('#step-failed').count()).toBe(0);
+    expect(await page.getByTestId('swap-page').innerText()).not.toMatch(/Unauthorized|retries in a few seconds|are in your wallet/);
+    expect(errors).toEqual([]);
+    await context.close();
+  });
 });
 
 describe('buying XMR with a watcher (11.6)', () => {

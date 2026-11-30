@@ -43,6 +43,7 @@ import {
   unhex,
 } from '@xmrswap/sdk';
 import { type ChainPort, type MoneroPort, WalletNeeded, swapRefOf } from './ports.js';
+import { permanentFailure } from './errors.js';
 import { type WatcherNote, acknowledged, watcherRefusalText } from './watcher.js';
 import { local } from './storage.js';
 
@@ -136,6 +137,8 @@ export interface Tracked {
   error: string | null;
   /** A wallet signature is needed to continue. */
   needsWallet: boolean;
+  /** A step the chain refused for a reason no retry can change: the tab stopped sending it. Cleared when the swap moves on or the user asks again. */
+  failed: { step: string; code: string; reason: string; what: string } | null;
   /** Plain statement of a loss or a missed deadline, when there is one. */
   lost: string | null;
   /**
@@ -370,7 +373,7 @@ export class Engine {
   private track(ref: string, chain: ChainName): Tracked {
     let t = this.tracked.get(ref);
     if (!t) {
-      t = { ref, chain, view: null, keys: null, decision: null, leg: 'planned', atRisk: false, refundDeadline: null, noticeOpens: undefined, joint: null, lockTxid: null, lock: null, lockError: null, sweep: { phase: 'idle' }, busy: null, error: null, needsWallet: false, lost: null, pending: null, proof: { phase: 'idle' }, watch: { phase: 'none' }, watched: false, freezeRefusal: null, exitRefusal: null, note: loadNote(ref) };
+      t = { ref, chain, view: null, keys: null, decision: null, leg: 'planned', atRisk: false, refundDeadline: null, noticeOpens: undefined, joint: null, lockTxid: null, lock: null, lockError: null, sweep: { phase: 'idle' }, busy: null, error: null, needsWallet: false, failed: null, lost: null, pending: null, proof: { phase: 'idle' }, watch: { phase: 'none' }, watched: false, freezeRefusal: null, exitRefusal: null, note: loadNote(ref) };
       this.tracked.set(ref, t);
     }
     return t;
@@ -487,6 +490,8 @@ export class Engine {
         ...(makerProofOk !== undefined ? { makerProofOk } : {}),
       });
       t.decision = d;
+      // A refusal belongs to one step: once the swap asks for anything else, it is history.
+      if (t.failed && (d.do !== 'call' || t.failed.step !== `${s.state}:${d.row}:${d.call.name}`)) t.failed = null;
       if (d.do === 'need') {
         if (d.fact === 'notice-opening') {
           noticeOpens = t.noticeOpens ?? false;
@@ -519,6 +524,9 @@ export class Engine {
           if (!t.note.paidTxid) return;
           m.notice = buildNotice(s, keys.encSecret, unhex(t.note.paidTxid), keys.view);
         }
+        // A step the chain refused for good is not sent again by itself; a different step (the swap moved on) is.
+        const stepKey = `${s.state}:${d.row}:${d.call.name}`;
+        if (t.failed) return;
         t.busy = BUSY_TEXT[d.call.name] ?? 'Sending a transaction';
         this.emit();
         try {
@@ -528,6 +536,12 @@ export class Engine {
           t.busy = null;
           if (e instanceof WalletNeeded) {
             t.needsWallet = true;
+            return;
+          }
+          this.walletOk.delete(t.ref);
+          const permanent = permanentFailure(e);
+          if (permanent) {
+            t.failed = { step: stepKey, ...permanent, what: BUSY_TEXT[d.call.name] ?? 'Sending a transaction' };
             return;
           }
           throw e;
@@ -724,6 +738,13 @@ export class Engine {
   /** The user asked for the pending wallet-signed step of a swap: the next pass may open the wallet prompt once. */
   signWithWallet(ref: string): Promise<void> {
     this.walletOk.add(ref);
+    return this.poll();
+  }
+
+  /** The user asks for a step the chain refused to be tried again. A wallet-signed step shows its button again; nothing is signed without a click. */
+  retryFailed(ref: string): Promise<void> {
+    const t = this.tracked.get(ref);
+    if (t) t.failed = null;
     return this.poll();
   }
 

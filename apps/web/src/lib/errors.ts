@@ -43,3 +43,22 @@ export class TransactionExpired extends Error {
 }
 
 export const wrongWalletChain = (walletChain: number, siteChain: number): string => `Your wallet is on chain ${walletChain}; this site is for chain ${siteChain}. Switch networks in the wallet. Nothing was signed or sent.`;
+
+/**
+ * Refusals by the program or contract that no retry can change: the same transaction from the
+ * same signer is refused every time. Everything else (a state that moved, a deadline not reached
+ * on a lagging node, a dropped connection, a fee spike) is transient and is retried.
+ */
+const PERMANENT: Record<string, string> = {
+  Unauthorized: 'the program refused it because this signer is not allowed to do it (Unauthorized)',
+  WrongParty: 'the program refused it because this signer is not a party that may do it (WrongParty)',
+  BadSigner: 'the program refused the signature (BadSigner)',
+  BadSecret: 'the program refused the key share it was given (BadSecret)',
+};
+/** The reason, in words, when an error is one that retrying cannot fix; `null` for anything worth retrying. */
+export function permanentFailure(e: unknown): { code: string; reason: string } | null {
+  const x = e as { program?: string | null; code?: string } | null;
+  const code = x?.program ?? x?.code ?? '';
+  const reason = PERMANENT[code];
+  return reason ? { code, reason } : null;
+}

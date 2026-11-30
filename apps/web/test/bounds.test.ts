@@ -66,6 +66,8 @@ describe('Ethereum: signing is bound to the pinned chain id, a gas cap and a fee
   function rig(chainId = 1) {
     const fake = new FakeEthereum(CONTRACT);
     fake.chainId = 1n;
+    // A realistic estimate for setReady, inside the SDK's measured cap for that call.
+    fake.gasEstimate = 60_000n;
     fake.views.setReady = () => undefined;
     const client = new EthereumClient({ transport: fake, contract: CONTRACT, chainId });
     const sent: unknown[] = [];

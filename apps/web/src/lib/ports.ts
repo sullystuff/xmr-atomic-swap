@@ -14,6 +14,7 @@ import {
   type EthTransport,
   type FoundDeposit,
   SolanaClient,
+  type SolanaMakerWallets,
   type SwapView,
   type VerifyLockArgs,
   type VerifyLockResult,
@@ -80,6 +81,26 @@ export const swapRefOf = (s: SwapView): string => (s.chain === 'solana' ? new Pu
 
 // ------------------------------------------------------------------ Solana
 
+/**
+ * What travels with a call, with the recipient left to the escrow. Every payment of a swap goes
+ * where the swap itself says: a refund to the locker, claim proceeds to the payout address bound
+ * at the take, a held deposit to the taker, parked proceeds to the address they are parked for.
+ * The page never names a recipient of its own, and never defaults one to the connected wallet:
+ * on Solana a destination on `withdraw_owed` means "pay there instead", which the program allows
+ * only to the owed address itself. The one call that must spell its recipient out is Ethereum's
+ * `withdrawOwed`, sent by the owed account for its own balance; it is given the swap's taker.
+ */
+export function escrowMaterial(s: SwapView, call: CallDecision['call'], m: CallMaterial): CallMaterial {
+  const { destination: _never, ...rest } = m;
+  if (s.chain === 'ethereum' && call.name === 'withdraw_owed' && call.who === 'taker') return { ...rest, destination: s.taker };
+  return rest;
+}
+/** The Solana instruction of a flow call, for whichever key signs it (the session key or the wallet): the same accounts either way. */
+export const solanaCallInstruction = (program: SolanaClient['program'], s: SwapView, maker: SolanaMakerWallets, signer: string, call: CallDecision['call'], m: CallMaterial): TransactionInstruction =>
+  solanaInstruction(program, s, maker, signer, call, escrowMaterial(s, call, m));
+/** The Ethereum call of a flow call; the calldata does not depend on who sends it. */
+export const ethereumCallData = (contract: EthereumClient['contract'], s: SwapView, call: CallDecision['call'], m: CallMaterial): EthCall | null => ethereumCall(contract, s, call, escrowMaterial(s, call, m));
+
 export class SolanaPort implements ChainPort {
   readonly chain = 'solana' as const;
   private rent0: bigint | null = null;
@@ -140,14 +161,14 @@ export class SolanaPort implements ChainPort {
     const session = seedSigner(keys.sessionSecret);
     const bySession = d.caller === 'session' || (d.caller === 'anyone' && (await this.sessionFunded(session.publicKey)));
     if (bySession) {
-      const ix = solanaInstruction(this.client.program, s, wallets, session.publicKey, d.call, m);
+      const ix = solanaCallInstruction(this.client.program, s, wallets, session.publicKey, d.call, m);
       return this.client.sendAndConfirm([ix], [session], { intervalMs: this.pollMs }).catch((e: unknown) => {
         throw plainSigningError(e);
       });
     }
     const w = this.wallet();
     if (!w || !opts.wallet) throw new WalletNeeded('solana');
-    return this.sendWithWallet([solanaInstruction(this.client.program, s, wallets, w.address, d.call, { ...m, destination: m.destination ?? w.address })]);
+    return this.sendWithWallet([solanaCallInstruction(this.client.program, s, wallets, w.address, d.call, m)]);
   }
 }
 
@@ -205,7 +226,7 @@ export class EthereumPort implements ChainPort {
   }
 
   async exec(s: SwapView, d: CallDecision, keys: DerivedKeys, m: CallMaterial, opts: { wallet?: boolean } = {}): Promise<string> {
-    const call = ethereumCall(this.client.contract, s, d.call, { ...m, destination: m.destination ?? s.taker });
+    const call = ethereumCallData(this.client.contract, s, d.call, m);
     if (!call) return '';
     const session = privateKeyToAccount(hex0x(keys.sessionSecret));
     const bySession = d.caller === 'session' || (d.caller === 'anyone' && (await this.sessionFunded(session.address)));
