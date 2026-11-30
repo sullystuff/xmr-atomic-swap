@@ -250,7 +250,10 @@ export async function payAddressOnPage(page: Page, label: string, timeoutMs = 24
 /** Open a page of a maker's console (served by the daemon itself) in a tab, signing in with the API token on first use. */
 export async function consolePage(tab: TakerTab, m: Maker, route: string): Promise<Page> {
   const { page } = tab;
+  // Going to the address the tab is already at loads nothing: reload, so the page shows the daemon's state as of now.
+  const same = page.url() === `${m.apiUrl}/#/${route}`;
   await page.goto(`${m.apiUrl}/#/${route}`);
+  if (same) await page.reload();
   const token = page.getByLabel('Access token');
   const nav = page.getByRole('navigation').first();
   await token.or(nav).first().waitFor();

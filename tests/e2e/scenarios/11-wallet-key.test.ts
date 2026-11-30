@@ -191,7 +191,10 @@ describe('W-1: the wallet is the backup', () => {
     await page.getByText(CHOICE).click();
     const choice = page.getByTestId('wallet-key');
     await choice.getByText('You are not on immortalswap.io').waitFor({ timeout: 30_000 });
-    expect(await choice.innerText()).toMatch(new RegExp(`This page is served from swap-mirror\\.test:${port}, not from immortalswap\\.io\\. The message you are about to sign names immortalswap\\.io; only continue if you run this copy yourself\\.`));
+    expect(await choice.innerText()).toMatch(/This page is served from swap-mirror\.test, not from immortalswap\.io\. The message you are about to sign names immortalswap\.io; only continue if you run this copy yourself\. A signature made here unlocks the same keys as on immortalswap\.io/);
+    // The one box to tick says it too, and nothing can be signed before it is ticked.
+    expect(await choice.locator('label.check').innerText()).toMatch(/I know this page is not immortalswap\.io, and I trust this copy\./);
+    expect(await choice.getByRole('button', { name: 'Sign with my wallet to unlock' }).isDisabled()).toBe(true);
     expect(await choice.getByTestId('wallet-key-warnings').getByRole('listitem').allInnerTexts()).toEqual(WARNINGS);
     expect(tab.sol.messages).toBe(0);
     // The site itself: the same page, no warning.
@@ -200,6 +203,7 @@ describe('W-1: the wallet is the backup', () => {
     await page.getByText(CHOICE).click();
     await page.getByTestId('wallet-key').getByTestId('wallet-key-warnings').waitFor({ timeout: 30_000 });
     expect(await page.getByText(/You are not on/).count()).toBe(0);
+    expect(await page.getByTestId('wallet-key').locator('label.check').innerText()).not.toMatch(/not immortalswap\.io/);
     expect(tab.sol.messages).toBe(0);
     expect(w.leakedSecrets()).toEqual([]);
   }));

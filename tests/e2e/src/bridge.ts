@@ -9,8 +9,12 @@
 // (the bridge's DEX leg asks Jupiter over HTTPS) can leave this machine. It refuses every tunnel
 // and records which hosts were asked for.
 import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
-import type { AddressInfo } from 'node:net';
+import https from 'node:https';
+import net, { type AddressInfo } from 'node:net';
+import path from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { PublicKey } from '@solana/web3.js';
 import { BPF_UPGRADEABLE_LOADER_ID, BRIDGE_AUTHORITY, BRIDGE_PROGRAM_ID, TOKEN_PROGRAM_ID, WXMR_MINT, bridgePdas, idlAccount } from '@xmrswap/rebalancer';
@@ -96,22 +100,83 @@ export async function place(sol: SolWorld, accounts: Iterable<[string, RawAccoun
   for (const [address, a] of accounts) await sol.svm.setAccount(address, a ? { lamports: a.lamports, owner: a.owner, data: a.data } : null);
 }
 
+export interface JupiterStandIn {
+  /** The test CA the daemon is told to trust (NODE_EXTRA_CA_CERTS), so that this server can answer for Jupiter's host name on loopback. */
+  caFile: string;
+  port: number;
+  /** Every request it answered: method and path with query. */
+  requests: string[];
+  close(): Promise<void>;
+}
+/**
+ * A loopback stand-in for Jupiter's `swap/v1` API (the bridge's DEX leg), as the loopback price server stands in for the
+ * price API. It answers `GET /quote` at fixed prices (150 USDC and 1.5 SOL per XMR, less 0.3%), so that the daemon can
+ * make a real proposal. It does NOT hand out a swap transaction: there is no DEX on this chain that one could trade
+ * against, and the adapter rightly accepts only a transaction its own wallet alone signs. `POST /swap` answers 503.
+ */
+export async function startJupiterStandIn(dir: string): Promise<JupiterStandIn> {
+  mkdirSync(dir, { recursive: true });
+  const sh = (args: string[]): void => void execFileSync('openssl', args, { cwd: dir, stdio: 'ignore' });
+  sh(['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', 'ca.key', '-out', 'ca.pem', '-subj', '/CN=xmrswap e2e test CA', '-days', '2']);
+  sh(['req', '-newkey', 'rsa:2048', '-nodes', '-keyout', 'leaf.key', '-out', 'leaf.csr', '-subj', '/CN=lite-api.jup.ag']);
+  writeFileSync(path.join(dir, 'san.cnf'), 'subjectAltName=DNS:lite-api.jup.ag\n');
+  sh(['x509', '-req', '-in', 'leaf.csr', '-CA', 'ca.pem', '-CAkey', 'ca.key', '-CAcreateserial', '-out', 'leaf.pem', '-days', '2', '-extfile', 'san.cnf']);
+  const j: JupiterStandIn = { caFile: path.join(dir, 'ca.pem'), port: 0, requests: [], close: async () => undefined };
+  const USDC = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+  const WSOL = 'So11111111111111111111111111111111111111112';
+  // Units of the mint per whole XMR.
+  const perXmr = (mint: string): bigint | null => (mint === USDC ? 150_000_000n : mint === WSOL ? 1_500_000_000n : null);
+  const server = https.createServer({ key: readFileSync(path.join(dir, 'leaf.key')), cert: readFileSync(path.join(dir, 'leaf.pem')) }, (req, res) => {
+    const url = new URL(req.url ?? '/', 'https://lite-api.jup.ag');
+    j.requests.push(`${req.method} ${url.pathname}${url.search}`);
+    const json = (status: number, body: unknown): void => void res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
+    if (req.method === 'GET' && url.pathname === '/swap/v1/quote') {
+      const [inputMint, outputMint, amount] = [url.searchParams.get('inputMint') ?? '', url.searchParams.get('outputMint') ?? '', BigInt(url.searchParams.get('amount') ?? '0')];
+      const wxmr = BRIDGE.mint;
+      const rate = inputMint === wxmr ? perXmr(outputMint) : outputMint === wxmr ? perXmr(inputMint) : null;
+      if (rate === null || amount <= 0n) return json(400, { error: 'no route' });
+      const gross = inputMint === wxmr ? (amount * rate) / 1_000_000_000_000n : (amount * 1_000_000_000_000n) / rate;
+      const out = (gross * 997n) / 1000n;
+      return json(200, { inputMint, outputMint, inAmount: amount.toString(), outAmount: out.toString(), otherAmountThreshold: ((out * 995n) / 1000n).toString(), swapMode: 'ExactIn', slippageBps: 50, priceImpactPct: '0.0001', routePlan: [] });
+    }
+    if (req.method === 'POST' && url.pathname === '/swap/v1/swap') {
+      req.resume();
+      return json(503, { error: 'this stand-in quotes only: there is no pool on the test chain to build a swap transaction for' });
+    }
+    json(404, { error: 'not found' });
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  j.port = (server.address() as AddressInfo).port;
+  j.close = () => new Promise<void>((r) => (server.closeAllConnections(), server.close(() => r())));
+  return j;
+}
+
 export interface OutboundTrap {
   url: string;
   /** `host:port` of every HTTPS tunnel that was asked for (and refused), in order. */
   asked: string[];
+  /** `host:port` → a loopback port to hand the tunnel to instead of refusing it (a stand-in the scenario switched on). */
+  tunnels: Map<string, number>;
   close(): Promise<void>;
 }
 /** An HTTP proxy on loopback that refuses every CONNECT and every forwarded request, and remembers what was asked for. */
 export async function startOutboundTrap(): Promise<OutboundTrap> {
-  const t: OutboundTrap = { url: '', asked: [], close: async () => undefined };
+  const t: OutboundTrap = { url: '', asked: [], tunnels: new Map(), close: async () => undefined };
   const server = http.createServer((req, res) => {
     t.asked.push(req.url ?? '?');
     res.writeHead(502, { 'content-type': 'text/plain' }).end('the end-to-end harness lets nothing leave loopback');
   });
   server.on('connect', (req, socket) => {
     t.asked.push(req.url ?? '?');
-    socket.end('HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n');
+    const local = t.tunnels.get(req.url ?? '');
+    if (local === undefined) return void socket.end('HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n');
+    const up = net.connect(local, '127.0.0.1', () => {
+      socket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+      up.pipe(socket);
+      socket.pipe(up);
+    });
+    up.on('error', () => socket.destroy());
+    socket.on('error', () => up.destroy());
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   t.url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
