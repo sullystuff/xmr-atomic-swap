@@ -4,7 +4,15 @@ Each confirmed bug has: the package, the symptom, the reproduction command and a
 
 ## Confirmed, open
 
-None.
+### BUG-5 · `apps/web` (`src/lib/ports.ts`, `SolanaPort.exec`) · "Deliver to the payout address" never delivers on Solana
+
+**Symptom.** Selling XMR on Solana to a payout address that could not receive at the claim (here: its USDC account was frozen, later thawed), the swap page shows "The proceeds are parked for the payout address" with the button **Deliver to the payout address**. Clicking it asks the wallet for a signature, and the transaction fails: "The last transaction did not go through: Unauthorized. The tab retries in a few seconds." Nothing is delivered, however often it retries. Below it the page also reads "Complete: 36.75 USDC, less the 0.05% protocol fee, and your deposit are in your wallet", which is not true of this swap (they are parked for another address).
+
+**Reproduce.** `pnpm --filter @xmrswap/e2e test -- scenarios/08-payout.test.ts` (the test marked `[known failure BUG-5]`, about a minute after the file's world is up).
+
+**Diagnosis.** The wallet-signed path builds every call with a destination: `solanaInstruction(…, w.address, d.call, { ...m, destination: m.destination ?? w.address })` (`ports.ts`, last line of `SolanaPort.exec`). For the SDK's `deliver_owed` decision (`withdraw_owed`, `who: 'payout'`) a destination means "send the parked proceeds there", which the program allows only when the payout address itself signs (SPEC 11.2); the taking wallet asking for itself as destination is `Unauthorized`, as it should be. Without a destination the same wallet delivers fine: the scenario "the taking wallet itself may deliver them too" in the same file sends the SDK's call with no destination from that wallet and the payout address is paid. Suggested fix for the owner: do not default `destination` for `withdraw_owed` with `who: 'payout'` (or for `push_owed`); and word the "Complete" line for a swap whose payout is another address.
+
+**Test.** `scenarios/08-payout.test.ts`, group "KNOWN FAILURES", reported under "known failures" by `scripts/run.mjs`; it fails the run when the bug stops reproducing. Delivery by a stranger, by the taking wallet through the SDK, and by the maker's operator from the console are ordinary passing scenarios in the same file.
 
 ## Fixed
 

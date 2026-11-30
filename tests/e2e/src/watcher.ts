@@ -2,7 +2,7 @@
 // configuration file, a sealed keystore and a database under this package's state directory.
 // Nothing here is a stand-in: the keys are the ones the service generated, and the only way the
 // harness talks to it is the way a locker or an operator does (its HTTP API, its CLI).
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { EthWorld, SolWorld } from './chains.js';
@@ -120,14 +120,22 @@ chain_id = 31337
     const res = await fetch(`${this.url}/watch/v1/swaps/${ref}`);
     return res.status === 404 ? null : ((await res.json()) as WatchStatus);
   }
-  /** The service's own `status` command: its exit code and what it printed. */
-  cliStatus(): { code: number; out: any } {
-    try {
-      return { code: 0, out: JSON.parse(execFileSync(process.execPath, [CLI, 'status', '--config', this.configPath], { env: this.env(), encoding: 'utf8' })) };
-    } catch (e) {
-      const x = e as { status?: number; stdout?: string };
-      return { code: x.status ?? 1, out: x.stdout ? JSON.parse(x.stdout) : null };
-    }
+  /**
+   * The service's own `status` command: its exit code and what it printed. (Run without blocking this process: the
+   * command asks the service for its health, and the service's second Monero node is a proxy that lives in this process.)
+   */
+  cliStatus(): Promise<{ code: number; out: any }> {
+    return new Promise((resolve) => {
+      execFile(process.execPath, [CLI, 'status', '--config', this.configPath], { env: this.env(), encoding: 'utf8' }, (err, stdout) => {
+        let out: unknown = null;
+        try {
+          out = JSON.parse(stdout);
+        } catch {
+          // no output
+        }
+        resolve({ code: err ? ((err as { code?: number }).code ?? 1) : 0, out });
+      });
+    });
   }
   /** Lamports on the service's Solana fee key. */
   solBalance(): Promise<bigint> {
