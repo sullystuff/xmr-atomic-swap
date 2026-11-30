@@ -7,7 +7,7 @@ import { type DerivedKeys, type EthQuote, type JointAddress, init } from '@xmrsw
 import { type Address, COUNTER, DEPOSIT_STATE, SWAP_FLAG, SWAP_STATE } from '@xmrswap/protocol';
 import { encodeFunctionData, parseAbi } from 'viem';
 import { type PrivateKeyAccount, privateKeyToAccount } from 'viem/accounts';
-import { ContractError, ETH_GAS_ESTIMATE, ETH_SEND_GAS_DEN, ETH_SEND_GAS_NUM, type EthGasFn, ethGasLimit, ETH_SESSION_GAS, ETH_SESSION_GAS_MARGIN_PCT, ETH_MAKER_GAS, ETH_SESSION_GAS_PER_CALL, ETH_WATCHER_GAS, ethMakerGasLimit, ethSessionBudget } from '../../src/ethereum/client.js';
+import { ContractError, ETH_GAS_ESTIMATE, ETH_SEND_GAS_DEN, ETH_SEND_GAS_NUM, type EthGasFn, ethGasCeiling, ethGasLimit, ETH_SESSION_GAS, ETH_SESSION_GAS_MARGIN_PCT, ETH_MAKER_GAS, ETH_SESSION_GAS_PER_CALL, ETH_WATCHER_GAS, ethMakerGasLimit, ethSessionBudget } from '../../src/ethereum/client.js';
 import { ethereumCall } from '../../src/flows/execute.js';
 import { buildNotice, jointSpendKey, newSwapNonce, openNotice, swapJointAddress, takerSwapKeys } from '../../src/flows/keys.js';
 import { makerStep } from '../../src/flows/maker.js';
@@ -110,15 +110,16 @@ async function notice(s: SwapView, share: DerivedKeys, txid: Uint8Array): Promis
 }
 
 /** A direction-B take. Returns the pending swap. */
-async function takeB(q: EthQuote, sig: Uint8Array, xmrAmount: bigint, extra: { payout?: Address } = {}) {
+async function takeB(q: EthQuote, sig: Uint8Array, xmrAmount: bigint, extra: { payout?: Address; taker?: PrivateKeyAccount } = {}) {
+  const taker = extra.taker ?? w.taker;
   const swapNonce = newSwapNonce();
   const keys = takerSwapKeys(takerSeed, 'ethereum', swapNonce);
   await uploadOwnProof(w.http, keys.spend);
   const token = hex0x(q.token) as Address;
   const caps = await w.client.capsOf(token, 'latest');
-  const plan = planEthereumOpen({ contract: w.client.contract, taker: takerAddr(), quote: q, sig, maker: { encKeyVersion: 1, encKey: w.makerEnc.encPub }, seed: takerSeed, swapNonce, xmr: xmrAmount, sessionBudget: BUDGET, caps, ...(extra.payout ? { payout: extra.payout } : {}) });
-  if (token === w.usdc) await w.usdcApprove(w.taker, plan.deposit);
-  await w.send(plan.call, w.taker);
+  const plan = planEthereumOpen({ contract: w.client.contract, taker: lower(taker), quote: q, sig, maker: { encKeyVersion: 1, encKey: w.makerEnc.encPub }, seed: takerSeed, swapNonce, xmr: xmrAmount, sessionBudget: BUDGET, caps, ...(extra.payout ? { payout: extra.payout } : {}) });
+  if (token === w.usdc) await w.usdcApprove(taker, plan.deposit);
+  await w.send(plan.call, taker);
   return { plan, session: privateKeyToAccount(hex0x(plan.keys.sessionSecret)), s: (await w.swap(plan.swapId))!, pricing: priceEthQuote(q, xmrAmount) };
 }
 
@@ -814,6 +815,160 @@ describe('maker and registry calls (measured for ETH_MAKER_GAS)', () => {
   });
 });
 
+// ------------------------------------------------------------------ the gas matrix: every paying call in its dearest states
+
+describe('gas matrix (USDC: a recipient that holds nothing, and a recipient that cannot receive)', () => {
+  const usdcAbi = parseAbi(['function mint(address to, uint256 amount)', 'function transfer(address to, uint256 amount) returns (bool)', 'function setBlacklisted(address who, bool on)']);
+  const usdcCall = (functionName: 'mint' | 'transfer' | 'setBlacklisted', args: readonly unknown[]) => ({ to: w.usdc, data: encodeFunctionData({ abi: usdcAbi, functionName, args } as never), value: 0n });
+  const blacklist = (who: Address, on: boolean) => w.send(usdcCall('setBlacklisted', [who, on]), w.stranger);
+  let n = 0x80;
+  /** A taker that holds exactly `usdc` and so nothing once it has locked: every payout back to it writes a fresh balance slot. */
+  async function freshTaker(usdc: bigint): Promise<PrivateKeyAccount> {
+    const a = privateKeyToAccount(hex0x(new Uint8Array(32).fill(++n)));
+    await fundForGas(w, lower(a));
+    await w.send(usdcCall('mint', [a.address, usdc]), w.stranger);
+    return a;
+  }
+  /** Move whatever USDC `a` holds away, so the next payout to it is to an empty balance again. */
+  async function empty(a: PrivateKeyAccount): Promise<void> {
+    const bal = await w.usdcBalance(a.address);
+    if (bal > 0n) await w.send(usdcCall('transfer', [w.stranger.address, bal]), a);
+    expect(await w.usdcBalance(a.address)).toBe(0n);
+  }
+  const quoteA = () => signQuote({ direction: 0, token: unhex(w.usdc) });
+  const quoteB = () => signQuote({ direction: 1, token: unhex(w.usdc) });
+  /** `cold`: the recipient holds no USDC. `parked`: the token refuses it, so the payout is parked (a first write of `owed`). */
+  const variants = ['cold', 'parked'] as const;
+  type Variant = (typeof variants)[number];
+  async function prepare(v: Variant, who: PrivateKeyAccount): Promise<void> {
+    await empty(who);
+    if (v === 'parked') await blacklist(lower(who), true);
+  }
+  const restore = (v: Variant, who: PrivateKeyAccount) => (v === 'parked' ? blacklist(lower(who), false) : Promise.resolve('0x' as const));
+  /** A direction-A USDC lock by a taker left with no USDC. */
+  async function lockedCold() {
+    const { q, sig } = await quoteA();
+    const taker = await freshTaker(priceEthQuote(q, X).amount);
+    const o = await lockA(q, sig, X, { taker });
+    expect(await w.usdcBalance(taker.address)).toBe(0n);
+    return { ...o, taker };
+  }
+
+  for (const v of variants) {
+    it(`direction A, pending and unnoticed exits (${v}): reject, cancel, lapse, keyless refund`, async () => {
+      for (const exit of ['reject', 'cancelPending', 'expirePending', 'refundUnnoticed'] as const) {
+        const o = await lockedCold();
+        let s = o.s;
+        if (exit === 'refundUnnoticed') s = (await makerApproves(s)).s;
+        await prepare(v, o.taker);
+        if (exit === 'reject') await w.exec(s, makerStep({ swap: s, now: await w.now(), takerProofOk: true, approval: { approve: false, reason: 0 } }), {});
+        else if (exit === 'cancelPending') await w.exec(s, takerStep({ swap: s, now: await w.now(), cancel: true }), { session: o.session });
+        else {
+          await w.advanceTo(exit === 'expirePending' ? deadlinesOf('ethereum', s).tPend! : deadlinesOf('ethereum', s).tNote!);
+          await w.exec(s, takerStep({ swap: s, now: await w.now() }), {});
+        }
+        expect((await w.swap(o.plan.swapId))!.state, exit).toBe(SWAP_STATE.DONE);
+        // Paid in full to an empty balance, or parked in full for the taker.
+        expect(await w.client.owedOf(w.usdc, lower(o.taker), 'latest'), exit).toBe(v === 'parked' ? o.pricing.amount : 0n);
+        expect(await w.usdcBalance(o.taker.address), exit).toBe(v === 'parked' ? 0n : o.pricing.amount);
+        await restore(v, o.taker);
+      }
+    });
+
+    it(`direction A, refund and the deposit (${v}): keyed refund, release, withhold, split`, async () => {
+      for (const end of ['release', 'split'] as const) {
+        const o = await lockedCold();
+        const a = await makerApproves(o.s);
+        const txid = new Uint8Array(32).fill(0xc0 + n);
+        let s = await notice(a.s, a.share, txid);
+        await prepare(v, o.taker);
+        await w.exec(s, takerStep({ swap: s, now: await w.now(), cancel: true }), { session: o.session }, { secret: o.plan.keys.spend });
+        s = (await w.swap(o.plan.swapId))!;
+        expect(s.state).toBe(SWAP_STATE.HOLD);
+        // The deposit goes to a balance that is empty again.
+        if (v === 'cold') await empty(o.taker);
+        if (end === 'release') {
+          await w.advanceTo(deadlinesOf('ethereum', s).tHold!);
+          await w.exec(s, takerStep({ swap: s, now: await w.now() }), {});
+        } else {
+          await w.exec(s, makerStep({ swap: s, now: await w.now(), lockTx: 'prepared', withhold: true }), {}, { evidence: { txid, view: a.share.view } });
+          s = (await w.swap(o.plan.swapId))!;
+          await w.advanceTo(deadlinesOf('ethereum', s).tSplit!);
+          await w.exec(s, takerStep({ swap: s, now: await w.now() }), {});
+        }
+        expect((await w.swap(o.plan.swapId))!.state, end).toBe(SWAP_STATE.DONE);
+        await restore(v, o.taker);
+      }
+    });
+
+    it(`direction A, the maker's claim to a payout address in that state (${v})`, async () => {
+      const fresh = privateKeyToAccount(hex0x(new Uint8Array(32).fill(++n)));
+      await w.send(w.client.contract.setPayout(lower(fresh)), w.owner);
+      const o = await lockedCold();
+      const a = await makerApproves(o.s);
+      const s = await notice(a.s, a.share, new Uint8Array(32).fill(0xc7));
+      await w.advanceTo(deadlinesOf('ethereum', s).tCo!);
+      if (v === 'parked') await blacklist(lower(fresh), true);
+      await w.exec(s, makerStep({ swap: s, now: await w.now(), lockTx: 'relayed', withoutReady: 'claim' }), {}, { secret: a.share.spend });
+      expect((await w.swap(o.plan.swapId))!.state).toBe(SWAP_STATE.DONE);
+      expect(await w.client.owedOf(w.usdc, lower(fresh), 'latest') > 0n).toBe(v === 'parked');
+      if (v === 'parked') await blacklist(lower(fresh), false);
+      await w.send(w.client.contract.setPayout(lower(w.payout)), w.owner);
+    });
+
+    it(`direction B (${v}): cancel, the maker's refund with the deposit returned, the taker's claim, the lapse without a notice`, async () => {
+      const take = async () => {
+        const { q, sig } = await quoteB();
+        const taker = await freshTaker(priceEthQuote(q, X).deposit);
+        const o = await takeB(q, sig, X, { taker });
+        expect(await w.usdcBalance(taker.address)).toBe(0n);
+        return { ...o, taker };
+      };
+      // cancel while pending
+      {
+        const o = await take();
+        await prepare(v, o.taker);
+        await w.exec(o.s, takerStep({ swap: o.s, now: await w.now(), cancel: true }), { session: o.session });
+        expect((await w.swap(o.plan.swapId))!.state).toBe(SWAP_STATE.DONE);
+        await restore(v, o.taker);
+      }
+      // the maker backs out after funding: escrow to the operator, deposit to the taker
+      {
+        const o = await take();
+        const f = await fund(o.s);
+        await prepare(v, o.taker);
+        await w.exec(f.s, makerStep({ swap: f.s, now: await w.now(), backOut: true }), {}, { secret: f.share.spend });
+        expect((await w.swap(o.plan.swapId))!.state).toBe(SWAP_STATE.DONE);
+        await restore(v, o.taker);
+      }
+      // the taker claims without ready: amount − fee + deposit to its own empty (or refusing) address
+      {
+        const o = await take();
+        const f = await fund(o.s);
+        await w.exec(f.s, takerStep({ swap: f.s, now: await w.now(), makerProofOk: true, paid: true }), { session: o.session }, { notice: buildNotice(f.s, o.plan.keys.encSecret, new Uint8Array(32).fill(0xc8), o.plan.keys.view) });
+        const s = (await w.swap(o.plan.swapId))!;
+        await w.advanceTo(deadlinesOf('ethereum', s).tCo!);
+        await prepare(v, o.taker);
+        await w.exec(s, takerStep({ swap: s, now: await w.now(), paid: true }), { session: o.session }, { secret: o.plan.keys.spend });
+        expect((await w.swap(o.plan.swapId))!.state).toBe(SWAP_STATE.DONE);
+        await restore(v, o.taker);
+      }
+      // no notice until T_exp: the escrow is parked for the maker, the deposit returns
+      {
+        const o = await take();
+        const f = await fund(o.s);
+        await w.advanceTo(deadlinesOf('ethereum', f.s).tExp);
+        await prepare(v, o.taker);
+        const d = takerStep({ swap: f.s, now: await w.now(), makerProofOk: true });
+        expect(d).toMatchObject({ do: 'call', call: { name: 'expire_unnoticed' } });
+        await w.exec(f.s, d, {});
+        expect((await w.swap(o.plan.swapId))!.state).toBe(SWAP_STATE.DONE);
+        await restore(v, o.taker);
+      }
+    });
+  }
+});
+
 // ------------------------------------------------------------------ gas of the amended calls
 
 describe('gas (Amendment 1)', () => {
@@ -839,13 +994,16 @@ describe('gas (Amendment 1)', () => {
     }
     // Every call sent in this file, in whatever state it met (ETH and USDC, the first swap of an asset, a fresh
     // payout address, parked payouts): what `send` requested (estimate × 12/10) fits the limit of the call, and
-    // no estimate has drifted more than 5% above its recorded figure (the limit keeps 15%).
+    // no estimate is above its recorded worst case by more than 5%.
     for (const g of w.gas) {
       if (!(g.fn in ETH_GAS_ESTIMATE)) continue;
       const fn = g.fn as EthGasFn;
       expect(g.estimate > 0n && g.gasUsed <= g.estimate, `${fn}: used ${g.gasUsed}, estimate ${g.estimate}`).toBe(true);
-      expect((g.estimate * ETH_SEND_GAS_NUM) / ETH_SEND_GAS_DEN <= ethGasLimit(fn), `${fn}: estimate ${g.estimate}, limit ${ethGasLimit(fn)}`).toBe(true);
-      expect(g.estimate * 100n <= ETH_GAS_ESTIMATE[fn] * 105n, `${fn}: estimate ${g.estimate}, figure ${ETH_GAS_ESTIMATE[fn]}`).toBe(true);
+      // The ceiling keeps real headroom over what `send` requested: at least 1.5 times, in every state met.
+      const requested = (g.estimate * ETH_SEND_GAS_NUM) / ETH_SEND_GAS_DEN;
+      expect(requested * 3n <= ethGasCeiling(fn) * 2n, `${fn}: estimate ${g.estimate}, requested ${requested}, ceiling ${ethGasCeiling(fn)}`).toBe(true);
+      // No estimate is above the recorded worst case by more than 5%: a new dearest state must be recorded, not absorbed.
+      expect(g.estimate * 100n <= ETH_GAS_ESTIMATE[fn] * 105n, `${fn}: estimate ${g.estimate}, recorded worst ${ETH_GAS_ESTIMATE[fn]}`).toBe(true);
     }
     // This file sends every measured call: none is missing from the table, and no figure is stale by more than a third.
     const dearestEstimate = new Map<string, bigint>();
@@ -855,6 +1013,13 @@ describe('gas (Amendment 1)', () => {
       expect(dearestEstimate.get(fn)! * 3n >= ETH_GAS_ESTIMATE[fn] * 2n, `${fn}: estimate ${dearestEstimate.get(fn)}, figure ${ETH_GAS_ESTIMATE[fn]}`).toBe(true);
     }
     for (const fn of dearestEstimate.keys()) expect(fn in ETH_GAS_ESTIMATE, `${fn} has no recorded estimate`).toBe(true);
+    // The headroom of every call in the worst state this file reached: ceiling ÷ (worst estimate × 12/10).
+    const headroom = Object.fromEntries((Object.keys(ETH_GAS_ESTIMATE) as EthGasFn[]).map((fn) => [fn, { worstEstimate: Number(dearestEstimate.get(fn)), ceiling: Number(ethGasCeiling(fn)), headroom: Number((ethGasCeiling(fn) * 1000n) / ((dearestEstimate.get(fn)! * ETH_SEND_GAS_NUM) / ETH_SEND_GAS_DEN)) / 1000 }]));
+    console.info(`ethereum gas ceilings and headroom: ${JSON.stringify(headroom)}`);
+    if (process.env.XMRSWAP_GAS_OUT) writeFileSync(`${process.env.XMRSWAP_GAS_OUT}.headroom`, JSON.stringify(headroom, null, 1));
+    for (const [fn, h] of Object.entries(headroom)) expect(h.headroom >= 1.5, `${fn}: headroom ${h.headroom}`).toBe(true);
+    // A fixed limit (the watcher's freeze) and the reserve for one transaction: the realistic figure covers the worst request.
+    for (const fn of Object.keys(ETH_GAS_ESTIMATE) as EthGasFn[]) expect((dearestEstimate.get(fn)! * ETH_SEND_GAS_NUM) / ETH_SEND_GAS_DEN <= ethGasLimit(fn), fn).toBe(true);
     // The session budget's per-call figure covers what `send` requests for every session-key call.
     // (A sender outside the world's named accounts is a session key, or the fresh wallet of the wallet-key scenario, whose open is the wallet's own.)
     for (const g of w.gas.filter((x) => !session.has(x.from) && x.fn in ETH_SESSION_GAS)) expect((g.estimate * ETH_SEND_GAS_NUM) / ETH_SEND_GAS_DEN <= ETH_SESSION_GAS_PER_CALL, `${g.fn}: estimate ${g.estimate}`).toBe(true);
@@ -866,7 +1031,12 @@ describe('gas (Amendment 1)', () => {
       const figure = ETH_MAKER_GAS[fn];
       expect(used! <= (figure * (100n + ETH_SESSION_GAS_MARGIN_PCT)) / 100n, `${fn} used ${used}, figure ${figure}`).toBe(true);
       expect(used! * 3n >= figure * 2n, `${fn} used ${used}, figure ${figure}`).toBe(true);
-      expect(ethMakerGasLimit(fn)).toBe(ethGasLimit(fn));
+      expect(ethMakerGasLimit(fn)).toBe(ethGasCeiling(fn));
+    }
+    // The session figures are the dearest states of the matrix: every one is reached here, none is stale by more than a third.
+    for (const fn of Object.keys(ETH_SESSION_GAS) as (keyof typeof ETH_SESSION_GAS)[]) {
+      const used = w.gas.filter((x) => !session.has(x.from) && x.fn === fn).reduce((m, x) => (x.gasUsed > m ? x.gasUsed : m), 0n);
+      expect(used * 3n >= ETH_SESSION_GAS[fn] * 2n && used <= (ETH_SESSION_GAS[fn] * (100n + ETH_SESSION_GAS_MARGIN_PCT)) / 100n, `${fn} used ${used}, figure ${ETH_SESSION_GAS[fn]}`).toBe(true);
     }
     for (const fn of ['freeze', 'pushOwed'] as const) {
       const used = dearest.get(fn)!;

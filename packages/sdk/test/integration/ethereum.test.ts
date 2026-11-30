@@ -6,7 +6,7 @@ import { type DerivedKeys, type EthQuote, type JointAddress, init } from '@xmrsw
 import { type Address, COUNTER, DEPOSIT_STATE, type Hex, SWAP_FLAG, SWAP_STATE } from '@xmrswap/protocol';
 import type { PrivateKeyAccount } from 'viem/accounts';
 import { privateKeyToAccount } from 'viem/accounts';
-import { ContractError, type DecodedEthEvent, ETH_GAS_ESTIMATE, ETH_MAKER_GAS, ETH_SEND_GAS_DEN, ETH_SEND_GAS_NUM, type EthGasFn, ethGasLimit, ETH_SESSION_GAS, ETH_SESSION_GAS_MARGIN_PCT, ETH_SESSION_GAS_PER_CALL, ethSessionBudget } from '../../src/ethereum/client.js';
+import { ContractError, type DecodedEthEvent, ETH_GAS_ESTIMATE, ETH_MAKER_GAS, ETH_SEND_GAS_DEN, ETH_SEND_GAS_NUM, type EthGasFn, ethGasCeiling, ethGasLimit, ETH_SESSION_GAS, ETH_SESSION_GAS_MARGIN_PCT, ETH_SESSION_GAS_PER_CALL, ethSessionBudget } from '../../src/ethereum/client.js';
 import { ethereumCall } from '../../src/flows/execute.js';
 import { buildNotice, checkCounterpartyShare, expectedOpen, jointSpendKey, newSwapNonce, openNotice, secretOpens, swapJointAddress, takerSwapKeys } from '../../src/flows/keys.js';
 import { makerStep } from '../../src/flows/maker.js';
@@ -604,9 +604,9 @@ describe('session budget', () => {
     expect([...seen.keys()].sort()).toEqual(['cancelPending', 'claim', 'postNotice', 'refund', 'setReady']);
     for (const [fn, used] of seen) {
       const figure = ETH_SESSION_GAS[fn as keyof typeof ETH_SESSION_GAS];
-      // Not above the figure by more than the margin, and the figure is not stale by more than a third.
+      // Not above the figure by more than the margin. (That no figure is stale is asserted where the dearest states
+      // are reached: the gas matrix of a1-ethereum.test.ts. This file's variants are the ordinary, cheaper ones.)
       expect(used <= (figure * (100n + ETH_SESSION_GAS_MARGIN_PCT)) / 100n, `${fn} used ${used}, figure ${figure}`).toBe(true);
-      expect(used * 3n >= figure * 2n, `${fn} used ${used}, figure ${figure}`).toBe(true);
       expect(used <= ETH_SESSION_GAS_PER_CALL).toBe(true);
     }
     // The maker's and registry's calls seen in this file stay within their figures plus the margin (drift upward fails here too).
@@ -617,13 +617,16 @@ describe('session budget', () => {
     }
     // Every call sent in this file, in whatever state it met (ETH and USDC, the first swap of an asset, a fresh
     // payout address, parked payouts): what `send` requested (estimate × 12/10) fits the limit of the call, and
-    // no estimate has drifted more than 5% above its recorded figure (the limit keeps 15%).
+    // no estimate is above its recorded worst case by more than 5%.
     for (const g of w.gas) {
       if (!(g.fn in ETH_GAS_ESTIMATE)) continue;
       const fn = g.fn as EthGasFn;
       expect(g.estimate > 0n && g.gasUsed <= g.estimate, `${fn}: used ${g.gasUsed}, estimate ${g.estimate}`).toBe(true);
-      expect((g.estimate * ETH_SEND_GAS_NUM) / ETH_SEND_GAS_DEN <= ethGasLimit(fn), `${fn}: estimate ${g.estimate}, limit ${ethGasLimit(fn)}`).toBe(true);
-      expect(g.estimate * 100n <= ETH_GAS_ESTIMATE[fn] * 105n, `${fn}: estimate ${g.estimate}, figure ${ETH_GAS_ESTIMATE[fn]}`).toBe(true);
+      // The ceiling keeps real headroom over what `send` requested: at least 1.5 times, in every state met.
+      const requested = (g.estimate * ETH_SEND_GAS_NUM) / ETH_SEND_GAS_DEN;
+      expect(requested * 3n <= ethGasCeiling(fn) * 2n, `${fn}: estimate ${g.estimate}, requested ${requested}, ceiling ${ethGasCeiling(fn)}`).toBe(true);
+      // No estimate is above the recorded worst case by more than 5%: a new dearest state must be recorded, not absorbed.
+      expect(g.estimate * 100n <= ETH_GAS_ESTIMATE[fn] * 105n, `${fn}: estimate ${g.estimate}, recorded worst ${ETH_GAS_ESTIMATE[fn]}`).toBe(true);
     }
     // Any call at all by anyone fits one budgeted call slot except the opens, which the wallet pays.
     const dearest = w.gas.filter((g) => g.fn !== 'lock' && g.fn !== 'take').reduce((m, g) => (g.gasUsed > m ? g.gasUsed : m), 0n);
