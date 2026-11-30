@@ -143,13 +143,14 @@ describe('L-1: a large swap across three real makers', () => {
     // One wallet signature per wave, nothing else.
     expect(tab.sol.signed).toBe(3);
 
-    // ---- balances: every filled leg paid its maker amount − fee and the treasury the fee; the XMR of every filled leg is swept
+    // ---- balances: every filled leg paid its maker its amount, with no protocol fee; the XMR of every filled leg is swept
     const payout1 = await Promise.all(w.makers.map((m) => w.sol.balance(m.solPayout.publicKey)));
     const paid = payout1.map((b, i) => b - payout0[i]!);
     expect(paid[1]).toBe(0n);
-    const gross = ((paid[0]! + paid[2]!) * 2000n) / 1999n;
-    const fee = (await w.sol.treasury()).sol - treasury0;
-    expect(fee > 0n && gross - (paid[0]! + paid[2]!) - fee >= -3n && gross - (paid[0]! + paid[2]!) - fee <= 3n).toBe(true);
+    // The default deployment charges no protocol fee: the makers were paid in full, and the treasury did not move at all.
+    expect(w.feeBps).toBe(0);
+    expect(paid[0]! > 0n && paid[2]! > 0n).toBe(true);
+    expect((await w.sol.treasury()).sol - treasury0).toBe(0n);
     const xmr0 = (await w.takerWallet.balance()).balance;
     await waitFor('every filled leg swept', async () => {
       await w.mine(2);

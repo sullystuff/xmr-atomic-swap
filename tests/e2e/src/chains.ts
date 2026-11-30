@@ -44,6 +44,9 @@ export interface SolWorld {
   admin: SolanaSigner;
   /** `set_caps` by the admin (SPEC 11.1): index 0 SOL (lamports), 1 USDC. A fresh program opens nothing until this ran. */
   setCaps(maxSwap: [bigint, bigint], maxOpen: [bigint, bigint], on?: boolean): Promise<void>;
+  /** `set_fee` by the admin (Amendment 2): the protocol fee in force, in basis points. 0 on a fresh deployment; the ceiling is 5. */
+  setFee(bps: number): Promise<void>;
+  feeBps(): Promise<number>;
   taker: SolanaSigner;
   taker2: SolanaSigner;
   stranger: SolanaSigner;
@@ -65,7 +68,7 @@ export interface SolWorld {
 /** Caps wide enough that no ordinary scenario meets them. */
 export const WIDE_CAPS = { sol: [10_000n * 1_000_000_000n, 1_000_000n * 1_000_000_000n], usdc: [1_000_000n * 1_000_000n, 100_000_000n * 1_000_000n] } as const;
 
-export async function startSolana(o: { caps?: 'wide' | 'unset' } = {}): Promise<SolWorld> {
+export async function startSolana(o: { caps?: 'wide' | 'unset'; feeBps?: number } = {}): Promise<SolWorld> {
   if (!existsSync(SO)) throw new Error(`e2e: ${SO} is missing; build it with \`cd solana/program && cargo build-sbf\``);
   // Chain time starts at the wall clock, so clock-skew warnings appear only after a test warped far ahead.
   const svm = await startSvmRpc({ programs: [{ programId: PROGRAM_ID, soPath: SO }], unixTimestamp: Math.floor(Date.now() / 1000) });
@@ -96,6 +99,8 @@ export async function startSolana(o: { caps?: 'wide' | 'unset' } = {}): Promise<
     },
     send,
     setCaps: async (maxSwap, maxOpen, on = true) => void (await send([client.program.setCaps(admin.publicKey, { capsOn: on, maxSwap, maxOpen })], [admin])),
+    setFee: async (bps) => void (await send([client.program.setFee(admin.publicKey, bps)], [admin])),
+    feeBps: async () => (await client.getFee()).feeBps,
     swap: (ref) => client.getSwap(ref),
     balance: async (pubkey) => (await transport.getAccount(pubkey))?.lamports ?? 0n,
     usdcBalance: (owner) => tokenAmount(ata(owner, usdc).toBase58()),
@@ -107,6 +112,8 @@ export async function startSolana(o: { caps?: 'wide' | 'unset' } = {}): Promise<
     stop: () => svm.stop(),
   };
   if (o.caps !== 'unset') await w.setCaps([WIDE_CAPS.sol[0], WIDE_CAPS.usdc[0]], [WIDE_CAPS.sol[1], WIDE_CAPS.usdc[1]]);
+  // A fresh deployment charges no protocol fee; a world that wants one says so.
+  if (o.feeBps) await w.setFee(o.feeBps);
   return w;
 }
 
@@ -144,12 +151,15 @@ export interface EthWorld {
   asOwner(call: EthCall): Promise<void>;
   /** `setCaps` by the owner (SPEC 11.1); `token` is ETH_NATIVE or the USDC address. */
   setCaps(token: Address, maxSwap: bigint, maxOpen: bigint): Promise<void>;
+  /** `setFeeBps` by the owner (Amendment 2). The deploy script leaves 0. */
+  setFee(bps: number): Promise<void>;
+  feeBps(): Promise<number>;
   stop(): Promise<void>;
 }
 
 export const ethAccount = (n: number): PrivateKeyAccount => privateKeyToAccount(hex0x(fill(n)));
 
-export async function startEthereum(o: { caps?: 'wide' | 'unset' } = {}): Promise<EthWorld> {
+export async function startEthereum(o: { caps?: 'wide' | 'unset'; feeBps?: number } = {}): Promise<EthWorld> {
   const port = await freePort();
   const url = `http://127.0.0.1:${port}`;
   // --slots-in-an-epoch 1: `safe` is one block and `finalized` two blocks behind the head, so finality
@@ -212,11 +222,14 @@ export async function startEthereum(o: { caps?: 'wide' | 'unset' } = {}): Promis
       await client.waitMined(hash, { intervalMs: 100 });
     },
     setCaps: (token, maxSwap, maxOpen) => w.asOwner(client.contract.setCaps(token, maxSwap, maxOpen)),
+    setFee: (bps) => w.asOwner(client.contract.setFeeBps(bps)),
+    feeBps: async () => (await client.getFee('latest')).feeBps,
     stop: () => proc.stop(2_000),
   };
   // The deploy script leaves explicit caps (100 ETH / 1,000 ETH, 250,000 / 2,500,000 USDC) with the switch on.
   // 'unset' puts back what a real fresh deployment has: switch on, every cap zero.
   if (o.caps === 'unset') for (const t of [ETH_NATIVE, usdc]) await w.setCaps(t, 0n, 0n);
+  if (o.feeBps) await w.setFee(o.feeBps);
   await w.fund(stranger.address);
   for (const a of [taker, taker2, taker3]) await w.fund(a.address, 1000n * 10n ** 18n, 1_000_000_000_000n);
   return w;

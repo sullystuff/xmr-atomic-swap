@@ -121,7 +121,7 @@ describe('Z-3: the maker\'s daemon is down while a taker with a false lock notic
     // The loss: the operator's escrow is gone, and no XMR was ever paid for it.
     const b1 = await balances(w, 'sol');
     expect(b0.makerOperator - b1.makerOperator >= o.amount).toBe(true);
-    expect(b1.treasury - b0.treasury).toBe((o.amount * 5n) / 10_000n);
+    expect(b1.treasury - b0.treasury).toBe(w.fee(o.amount));
     await w.maker.start();
     await waitFor('the restarted daemon to have seen the outcome', async () => ['DONE', 'NONE'].includes((await w.maker.swapDetail(o.ref)).state), { timeoutMs: 90_000, context: () => w.maker.swapDetail(o.ref) });
     const delta = counterDelta(c0, await counters(w.maker, 'solana'));

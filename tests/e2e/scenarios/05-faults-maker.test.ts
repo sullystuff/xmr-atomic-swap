@@ -284,7 +284,7 @@ describe('P-1: the payout destination cannot receive USDC', () => {
     await taker.call(o, { name: 'set_ready' });
     await untilState(w, o.ref, 'DONE');
     const done = await taker.must(o);
-    const fee = o.amount / 2000n;
+    const fee = w.fee(o.amount);
     // The claim went through: the key is public, the fee accrued, and the payout waits in the swap.
     expect(done.owedMaker).toBe(o.amount - fee);
     expect((await balances(w, 'usdc_sol')).makerPayout).toBe(b0.makerPayout);
@@ -316,7 +316,7 @@ describe('P-1: the payout destination cannot receive USDC', () => {
     await taker.call(o, { name: 'set_ready' });
     await untilState(w, o.ref, 'DONE');
     const done = await taker.must(o);
-    const fee = o.amount / 2000n;
+    const fee = w.fee(o.amount);
     expect(stateName(done.state)).toBe('DONE');
     expect(await eth.client.owedOf(eth.usdc, w.maker.ethPayout.address.toLowerCase() as `0x${string}`, 'latest')).toBe(o.amount - fee);
     expect((await balances(w, 'usdc_eth')).makerPayout).toBe(b0.makerPayout);

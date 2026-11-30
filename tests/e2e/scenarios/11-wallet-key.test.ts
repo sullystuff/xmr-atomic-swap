@@ -10,7 +10,7 @@ import { base58Decode } from '@xmrswap/protocol';
 import { type SolanaSigner, seedSigner } from '@xmrswap/sdk';
 import { isMined } from '../src/monero.js';
 import { SdkTaker } from '../src/taker.js';
-import { openTab, refInUrl, text } from '../src/ui.js';
+import { openTab, openTabOnHosts, refInUrl, text } from '../src/ui.js';
 import { SOL, XMR, fill, waitFor } from '../src/util.js';
 import { type World, startWorld, stopShared } from '../src/world.js';
 import { advanceTo, connect, counterDelta, counters, deadlines, expectClean, openOffer, pageNote, readSwap, scenario, swapState, track, untilPhase, untilState } from './helpers.js';
@@ -20,7 +20,7 @@ const CHOICE = 'Another way: use my wallet key (advanced, off by default)';
 const WARNINGS = [
   'Anyone who obtains this signature, for example a phishing site that asks you to sign the same message, can take XMR you have not yet collected and act on your open swaps.',
   'If you lose this wallet you lose access to those swaps unless you also export a recovery file.',
-  'Only sign this message on xmrswap.example.',
+  'Only sign this message on immortalswap.io.',
 ];
 
 /** An Ed25519 signature with a random nonce in place of the deterministic one (RFC 8032 verifies it all the same). */
@@ -52,7 +52,10 @@ describe('W-1: the wallet is the backup', () => {
     const alice = seedSigner(fill(99));
     await w.sol.fund(alice.publicKey, 10n * SOL);
     const c0 = await counters(w.maker, 'solana');
-    const tab = track(await openTab({ solKey: alice }));
+    // What the wallet is asked to sign is kept, to read it afterwards.
+    const signedBytes: Uint8Array[] = [];
+    const recording: SolanaSigner = { publicKey: alice.publicKey, sign: async (m) => (signedBytes.push(Uint8Array.from(m)), alice.sign(m)) };
+    const tab = track(await openTab({ solKey: recording }));
     const { page } = tab;
     await openOffer(tab, w, 'sol', 'buy');
     await page.getByLabel('XMR to buy').fill('0.3');
@@ -69,6 +72,15 @@ describe('W-1: the wallet is the backup', () => {
     await page.locator('[data-testid="backup"][data-state="saved"]').waitFor({ timeout: 30_000 });
     // A wallet that is new here signs twice, and the two signatures must be identical.
     expect(tab.sol.messages).toBe(2);
+    // The message names the site (the default, immortalswap.io: this harness sets nothing), the program and the wallet; the page is
+    // on loopback, where it shows no "wrong site" warning.
+    expect(signedBytes).toHaveLength(2);
+    const message = Buffer.from(signedBytes[0]!).toString('utf8');
+    expect(message.split('\n')[0]).toBe('Sign this only on immortalswap.io to unlock your XMR swap keys.');
+    expect(message).toContain(`program: ${w.sol.client.programId}`);
+    expect(message).toContain(`wallet: ${alice.publicKey}`);
+    expect(Buffer.from(signedBytes[1]!).equals(Buffer.from(signedBytes[0]!))).toBe(true);
+    expect(await page.getByText(/You are not on/).count()).toBe(0);
     await expect.poll(() => page.getByTestId('lock-button').isDisabled(), { timeout: 30_000 }).toBe(false);
     await page.getByTestId('lock-button').click();
     const confirm = page.getByTestId('confirm-lock');
@@ -167,5 +179,28 @@ describe('W-1: the wallet is the backup', () => {
     await taker.refund(o);
     await w.mine(12);
     expectClean(w, [tab]);
+  }));
+
+  it('the same page under another host name warns "You are not on immortalswap.io" before any signature and says what the message names; under immortalswap.io itself it shows no warning (both names resolve to loopback inside the test browser only)', scenario(() => w, async () => {
+    const port = Number(new URL(w.ui.url).port);
+    const key = seedSigner(fill(97));
+    const tab = track(await openTabOnHosts({ solKey: key, hosts: ['swap-mirror.test', 'immortalswap.io'], port }));
+    const { page } = tab;
+    await page.goto(`http://swap-mirror.test:${port}/#/activity`);
+    await connect(page, 'solana');
+    await page.getByText(CHOICE).click();
+    const choice = page.getByTestId('wallet-key');
+    await choice.getByText('You are not on immortalswap.io').waitFor({ timeout: 30_000 });
+    expect(await choice.innerText()).toMatch(new RegExp(`This page is served from swap-mirror\\.test:${port}, not from immortalswap\\.io\\. The message you are about to sign names immortalswap\\.io; only continue if you run this copy yourself\\.`));
+    expect(await choice.getByTestId('wallet-key-warnings').getByRole('listitem').allInnerTexts()).toEqual(WARNINGS);
+    expect(tab.sol.messages).toBe(0);
+    // The site itself: the same page, no warning.
+    await page.goto(`http://immortalswap.io:${port}/#/activity`);
+    await connect(page, 'solana');
+    await page.getByText(CHOICE).click();
+    await page.getByTestId('wallet-key').getByTestId('wallet-key-warnings').waitFor({ timeout: 30_000 });
+    expect(await page.getByText(/You are not on/).count()).toBe(0);
+    expect(tab.sol.messages).toBe(0);
+    expect(w.leakedSecrets()).toEqual([]);
   }));
 });

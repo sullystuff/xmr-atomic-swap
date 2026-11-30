@@ -182,7 +182,7 @@ describe('Z-1 on Solana: a false notice while the tab is closed', () => {
     await waitFor('the swap settled', async () => ['DONE', 'closed'].includes(await swapState(w, ref)));
     // What a pause is: time, not a guarantee. The absent taker's payment went to the maker (less the protocol fee).
     const paid = (await w.sol.balance(rogue.payout.publicKey)) - payout0;
-    expect(paid).toBe(view.amount - (view.amount * 5n) / 10_000n);
+    expect(paid).toBe(view.amount - w.fee(view.amount));
     expect(counterDelta(c0, await rogueCounters())).toEqual({ locks: 1, notices: 1, freezes: 1, claims_after_freeze: 1 });
     expectClean(w);
   }));
@@ -269,7 +269,7 @@ describe('Z-2: the service pauses a lock that is good (its own Monero node hides
     expect(await swapState(w, ref)).toBe('FROZEN');
     await w.sol.warpTo(ff);
     await untilState(w, ref, ['DONE', 'closed']);
-    expect((await balances(w, 'sol')).makerPayout - payout0).toBe(view.amount - (view.amount * 5n) / 10_000n);
+    expect((await balances(w, 'sol')).makerPayout - payout0).toBe(view.amount - w.fee(view.amount));
     expect(counterDelta(c0, await counters(w.maker, 'solana'))).toEqual({ locks: 1, notices: 1, freezes: 1, claims_after_freeze: 1 });
     // The taker, whenever it comes back: the XMR is there to take with the key the claim revealed.
     await w.mine(10);

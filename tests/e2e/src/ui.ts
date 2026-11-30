@@ -157,6 +157,26 @@ export async function openTab(o: { solKey: SolanaSigner; ethKey?: PrivateKeyAcco
   return { context, page, errors, sol, eth, dialogs, close: () => context.close() };
 }
 
+/**
+ * A browser of its own in which the given host names resolve to loopback and NOTHING else resolves at all, so a page can
+ * be opened under a non-loopback name without any request leaving this machine and without touching a system file. The
+ * origins are treated as secure (as HTTPS would make them) so that the page has the same Web Crypto as on loopback.
+ */
+export async function openTabOnHosts(o: { solKey: SolanaSigner; hosts: string[]; port: number }): Promise<TakerTab> {
+  const rules = [...o.hosts.map((h) => `MAP ${h} 127.0.0.1`), 'MAP * ~NOTFOUND', 'EXCLUDE 127.0.0.1'].join(', ');
+  const own = await chromium.launch({ executablePath: await findChromium(), headless: !process.env['HEADED'], args: [`--host-resolver-rules=${rules}`, `--unsafely-treat-insecure-origin-as-secure=${o.hosts.map((h) => `http://${h}:${o.port}`).join(',')}`] });
+  const context = await own.newContext({ acceptDownloads: true });
+  const sol = await injectWallet(context, o.solKey);
+  const page = await context.newPage();
+  const errors = watchErrors(page);
+  const dialogs: string[] = [];
+  page.on('dialog', (d) => {
+    dialogs.push(d.type());
+    void d.accept().catch(() => undefined);
+  });
+  return { context, page, errors, sol, eth: null, dialogs, close: () => own.close() };
+}
+
 /** The swap reference in the page's address (`#/swap/<ref>`). */
 export const refInUrl = (page: Page): string => decodeURIComponent(new URL(page.url()).hash.split('/').pop()!);
 export const text = (page: Page, t: string | RegExp) => page.getByText(t).first();

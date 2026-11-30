@@ -124,8 +124,8 @@ describe('window mode (offer mode 1): a lock above the automatic limit waits for
     await text(page, 'The XMR is in your wallet').waitFor({ timeout: 90_000 });
     expect((await w.takerWallet.received((await pageNote(page, ref)).sweepTxid!))! > HALF - 100_000_000_000n).toBe(true);
     const b1 = await balances(w, 'sol');
-    expect(b1.makerPayout - b0.makerPayout).toBe(noticed.amount - noticed.amount / 2000n);
-    expect(b1.treasury - b0.treasury).toBe(noticed.amount / 2000n);
+    expect(b1.makerPayout - b0.makerPayout).toBe(noticed.amount - w.fee(noticed.amount));
+    expect(b1.treasury - b0.treasury).toBe(w.fee(noticed.amount));
     const delta = counterDelta(c0, await counters(w.maker, 'solana'));
     expect(delta).toMatchObject({ locks: 1, approvals: 1, notices: 1, readies: 1, completed: 1 });
     await page.goto(w.ui.url);
@@ -445,7 +445,7 @@ describe('M-2: advance approvals that must not work, and one on Ethereum', () =>
     await sol.warpTo(deadlines(await t2.must(o)).tReadyMin!);
     await t2.call(o, { name: 'set_ready' });
     await untilState(w, o.ref, 'DONE');
-    const fee = o.amount / 2000n;
+    const fee = w.fee(o.amount);
     expect((await t2.must(o)).owedMaker).toBe(o.amount - fee);
     await sol.svm.setTokenAccountFrozen(payoutAta, false);
     // Past its expiry the same approval is refused.

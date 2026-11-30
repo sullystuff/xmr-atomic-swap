@@ -64,6 +64,8 @@ export interface OfferCfg {
   /** The market's price source (default: coingecko) and its own cross-check. */
   source?: string;
   cross_check?: string;
+  /** The highest protocol fee this offer accepts (Amendment 2): a number 0 to 5, or "current" (the default): whatever is in force. */
+  max_fee_bps?: number | 'current';
 }
 export interface MakerOpts {
   /** 1-based; decides keys, ports and directory. */
@@ -87,6 +89,8 @@ export interface MakerOpts {
   watcher?: { url: string; solanaKey: string; ethereumKey?: string; retrySeconds?: number };
   /** Replaces the whole `[pricing]` part of the file (default: the loopback CoinGecko stand-in). */
   pricingToml?: string;
+  /** Added to the daemon's (minimal) environment: an operator's deployment settings such as an HTTPS proxy. */
+  extraEnv?: Record<string, string>;
 }
 
 const DEFAULT_MARKETS: NonNullable<MakerOpts['markets']> = {
@@ -159,6 +163,7 @@ export class Maker {
       if (c.freeze_window_hours) lines.push(`freeze_window_hours = ${c.freeze_window_hours}`);
       if (c.source) lines.push(`source = "${c.source}"`);
       if (c.cross_check) lines.push(`cross_check = "${c.cross_check}"`);
+      if (c.max_fee_bps !== undefined) lines.push(`max_fee_bps = ${typeof c.max_fee_bps === 'number' ? c.max_fee_bps : `"${c.max_fee_bps}"`}`);
       return `${lines.join('\n')}\n`;
     };
     const eth = this.eth && o.ethereum !== false;
@@ -222,6 +227,7 @@ ${o.extraToml ?? ''}`;
       PATH: process.env['PATH'], HOME: path.join(this.dir, 'home'), NODE_ENV: 'production',
       XMRSWAP_KEYSTORE_PASSPHRASE: PASSPHRASE, E2E_SOL: this.sol.url, ...(this.eth ? { E2E_ETH: this.o.ethRpcUrl ?? this.eth.url } : {}),
       E2E_XMR_A: this.o.moneroNodes[0], E2E_XMR_B: this.o.moneroNodes[1], E2E_XMR_WALLET: this.o.walletRpcUrl,
+      ...(this.o.extraEnv ?? {}),
     };
   }
 

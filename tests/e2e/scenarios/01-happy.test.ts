@@ -13,7 +13,10 @@ let w: World;
 // One browser profile for the whole file: one user, one recovery file, eight swaps.
 let tab: TakerTab;
 beforeAll(async () => {
-  w = await startWorld();
+  // This file runs with the protocol fee at its ceiling (5 bps, set by the admin on both chains before anything starts), so that
+  // the fee path stays proven on all four markets in both directions: every completed swap pays the treasury exactly its pinned fee.
+  // Every other file runs on the default deployment (no fee) unless it says otherwise.
+  w = await startWorld({ feeBps: 5 });
   tab = track(await openTab({ solKey: w.sol.taker, ethKey: w.eth!.taker, eth: w.eth }), true);
 });
 afterAll(async () => {
@@ -77,7 +80,7 @@ describe('H-A: buy XMR in the browser from the real daemon', () => {
       expect(inventoryBefore - inventoryAfter >= s0.xmr && inventoryBefore - inventoryAfter < s0.xmr + REGTEST_MAX_FEE).toBe(true);
       // The paying chain: the maker's payout address has amount − fee, the treasury the 0.05% fee, the taker paid amount.
       const after = await balances(w, market);
-      const fee = s0.amount / 2000n;
+      const fee = w.fee(s0.amount);
       expect(fee > 0n).toBe(true);
       expect(after.makerPayout - before.makerPayout).toBe(s0.amount - fee);
       expect(after.treasury - before.treasury).toBe(fee);
@@ -145,7 +148,7 @@ describe('H-B: sell XMR in the browser to the real daemon', () => {
 
       // The paying chain: the taker has amount − fee (its deposit came back with it), the treasury the fee, the operator paid amount.
       const after = await balances(w, market);
-      const fee = funded.amount / 2000n;
+      const fee = w.fee(funded.amount);
       expect(after.treasury - before.treasury).toBe(fee);
       const gained = after.taker - before.taker;
       if (NATIVE_SLACK[market] !== undefined) expect(gained <= funded.amount - fee && gained > funded.amount - fee - NATIVE_SLACK[market]!).toBe(true);
@@ -190,7 +193,7 @@ describe('R-4 through the UI on Ethereum: the page\'s own refund with the sessio
     // After the hold the page collects the deposit by itself: on Ethereum the session key still has its budget, so nobody is asked.
     await advanceTo(w, s0, deadlines((await readSwap(w, ref))!).tHold!);
     await waitFor('deposits_returned', async () => counterDelta(c0, await counters(w.maker, 'ethereum'))['deposits_returned'] === 1, { timeoutMs: 90_000 });
-    await text(page, /Your 0\.0255 ETH is back in your wallet/).waitFor({ timeout: 60_000 });
+    await text(page, /Your 0\.025512 ETH is back in your wallet/).waitFor({ timeout: 60_000 });
     expect(tab.eth!.signed).toBe(prompts);
     const after = await balances(w, 'eth');
     expect(before.taker - after.taker >= 0n && before.taker - after.taker < NATIVE_SLACK['eth']!).toBe(true);
@@ -316,7 +319,7 @@ describe('V-1 on Ethereum, direction B: a lost tab while selling XMR', () => {
     // The claim is sent by the session key re-derived from the seed and the on-chain nonce.
     await untilState(w, ref, 'DONE');
     expect(second.eth!.signed).toBe(0);
-    const fee = funded.amount / 2000n;
+    const fee = w.fee(funded.amount);
     const gained = (await eth.balance(eth.taker3.address)) - before;
     expect(gained <= funded.amount - fee && gained > funded.amount - fee - NATIVE_SLACK['eth']!).toBe(true);
     expect(counterDelta(c0, await counters(w.maker, 'ethereum'))).toEqual({ takes: 1, approvals: 1, notices: 1, readies: 1, completed: 1 });

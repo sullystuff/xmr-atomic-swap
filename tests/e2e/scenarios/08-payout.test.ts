@@ -17,7 +17,8 @@ let w: World;
 let taker: SdkTaker;
 let consoleTab: TakerTab;
 const QUARTER = XMR / 4n;
-const fee = (amount: bigint): bigint => amount / 2000n;
+/** This file runs on the default deployment: no protocol fee. Every figure below is exact at that fee (the fee path at 5 bps is `01-happy` and `13-fee`). */
+const fee = (amount: bigint): bigint => w.fee(amount);
 
 beforeAll(async () => {
   w = await startWorld({ inventoryBlocks: 8 });
@@ -81,7 +82,7 @@ describe('Y-1 in the browser (Solana): the proceeds go to an address that has no
     await finishSaleInPage(tab, ref, 'payout sol');
     await settled(ref);
     await text(page, 'Complete: paid to the payout address').waitFor({ timeout: 90_000 });
-    expect(await page.locator('#sold-outcome').innerText()).toMatch(/SOL, less the 0\.05% protocol fee, and your deposit were paid to the payout address[\s\S]*not to the wallet that took the offer\. On a completed sale the deposit goes with the proceeds\./);
+    expect(await page.locator('#sold-outcome').innerText()).toMatch(/0\.3675 SOL and your deposit were paid to the payout address[\s\S]*not to the wallet that took the offer\. On a completed sale the deposit goes with the proceeds\./);
     // Exactly the proceeds, in an account that did not exist; the wallet that took the offer only paid.
     expect(await w.sol.balance(fresh)).toBe(view.amount - fee(view.amount) + view.deposit);
     const taker1 = (await balances(w, 'sol')).taker;
@@ -247,8 +248,9 @@ describe('Y-2 on Solana: a payout that cannot receive, and who can deliver what 
     // Delivered: the outcome names the payout address and says where the deposit went (with the proceeds, on a completed sale).
     await text(page, 'Complete: paid to the payout address').waitFor({ timeout: 60_000 });
     const outcome = await page.locator('#sold-outcome').innerText();
-    expect(outcome).toMatch(/36\.75 USDC, less the 0\.05% protocol fee, and your deposit were paid to the payout address[\s\S]*not to the wallet that took the offer\. On a completed sale the deposit goes with the proceeds\./);
+    expect(outcome).toMatch(/36\.75 USDC and your deposit were paid to the payout address[\s\S]*not to the wallet that took the offer\. On a completed sale the deposit goes with the proceeds\./);
     expect(outcome).not.toMatch(/in your wallet/);
+    expect(outcome).not.toMatch(/protocol fee/);
     expect(await page.locator('#deliver').count()).toBe(0);
     await w.mine(11);
     expectClean(w, [tab]);

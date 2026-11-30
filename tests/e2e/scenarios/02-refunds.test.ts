@@ -226,7 +226,7 @@ describe('row 6: the taker never sets ready or refunds; the maker claims after i
     await to(o, d.tCo!);
     await untilState(w, o.ref, 'DONE');
     const done = await taker.must(o);
-    const fee = o.amount / 2000n;
+    const fee = w.fee(o.amount);
     const b1 = await balances(w, 'sol');
     expect(b1.makerPayout - b0.makerPayout).toBe(o.amount - fee);
     expect(b1.treasury - b0.treasury).toBe(fee);
@@ -369,7 +369,7 @@ describe('row 8: the taker never returns by the final deadline', () => {
     await to(o, d.tFinal);
     await untilState(w, o.ref, 'DONE');
     const done = await taker.must(o);
-    const fee = o.amount / 2000n;
+    const fee = w.fee(o.amount);
     const b1 = await balances(w, 'usdc_sol');
     expect(b1.makerPayout - b0.makerPayout).toBe(o.amount - fee);
     expect(b1.treasury - b0.treasury).toBe(fee);

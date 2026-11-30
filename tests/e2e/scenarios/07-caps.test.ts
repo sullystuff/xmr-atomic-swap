@@ -304,7 +304,7 @@ describe('C-1 in the browser: the page words the cap as the protocol\'s, asks th
 describe('C-2, invariant 3: admin and maker switches gate only new exposure', () => {
   for (const chain of ['solana', 'ethereum'] as const) {
     const [native, usdc]: [Market, Market] = chain === 'solana' ? ['sol', 'usdc_sol'] : ['eth', 'usdc_eth'];
-    it(`${chain}: with swaps open in both directions, every cap is set to zero, the maker is paused (both pause bits on Solana) and both epochs are bumped; one swap still completes, one still refunds with the maker recovering its XMR, a sale still pays out; nothing new opens; the open value returns to zero exactly`, scenario(() => w, async () => {
+    it(`${chain}: with swaps open in both directions, every cap is set to zero, the maker is paused (both pause bits on Solana) both epochs are bumped and the fee is raised to its ceiling; one swap still completes, one still refunds with the maker recovering its XMR, a sale still pays out; nothing new opens; the open value returns to zero exactly`, scenario(() => w, async () => {
       const c0 = await counters(w.maker, chain);
       const [n0, u0] = [await capsOf(w, native), await capsOf(w, usdc)];
       expect(n0.openValue).toBe(0n);
@@ -335,6 +335,10 @@ describe('C-2, invariant 3: admin and maker switches gate only new exposure', ()
         await eth.send(eth.client.contract.setPaused(true), w.maker.ethOwner);
         await eth.send(eth.client.contract.bumpEpochs(true, true), w.maker.ethOwner);
       }
+      // And the fee (Amendment 2): raised to its ceiling while these swaps, opened at no fee, are still open.
+      const treasury0 = chain === 'solana' ? await w.sol.treasury() : await w.eth!.treasuryAccrued();
+      if (chain === 'solana') await w.sol.setFee(5);
+      else await w.eth!.setFee(5);
       // Nothing new is invited: the daemon withdraws every offer and quote of this chain.
       await waitFor('the daemon to stop offering', async () => (await daemonCaps()).offers.filter((o) => chainOf(o.market as Market) === chain).every((o) => !o.enabled), { timeoutMs: 90_000, context: daemonCaps });
 
@@ -362,6 +366,10 @@ describe('C-2, invariant 3: admin and maker switches gate only new exposure', ()
 
       expect((await capsOf(w, native)).openValue).toBe(0n);
       expect((await capsOf(w, usdc)).openValue).toBe(0n);
+      // Every swap settled at the fee it opened with (none): the treasury did not change.
+      expect(chain === 'solana' ? await w.sol.treasury() : await w.eth!.treasuryAccrued()).toEqual(treasury0);
+      if (chain === 'solana') await w.sol.setFee(0);
+      else await w.eth!.setFee(0);
       const delta = counterDelta(c0, await counters(w.maker, chain));
       expect(delta).toMatchObject({ locks: 2, takes: 1, completed: 2, taker_refunds_noticed: 1 });
       // The maker's XMR of the refunded swap comes back to its wallet (the sweep needs ten blocks).

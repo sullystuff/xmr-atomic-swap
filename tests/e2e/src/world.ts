@@ -24,6 +24,8 @@ export interface WorldOpts {
   ethereum?: boolean;
   /** 'unset' leaves both chains as a fresh deployment is: caps switched on and every cap zero (nothing can open). Default: wide caps. */
   caps?: 'wide' | 'unset';
+  /** The protocol fee the admin has set on both chains before anything starts (Amendment 2). Default 0: a fresh deployment charges none. */
+  feeBps?: number;
   /** false: do not wait for live offers (a world in which nothing can be offered yet). */
   waitOffers?: boolean;
   /** Start the real watcher service (packages/watcher) before the daemons and forward the UI's `/watch/` to it. */
@@ -35,6 +37,10 @@ export interface WorldOpts {
 }
 
 export interface World {
+  /** The protocol fee this world was started with (what every swap of a file opens at unless the scenario changes it). */
+  feeBps: number;
+  /** The protocol fee of a claim of `amount` at that fee: floor(amount × feeBps / 10^4). */
+  fee(amount: bigint): bigint;
   sol: SolWorld;
   eth: EthWorld | null;
   makers: Maker[];
@@ -91,8 +97,9 @@ export async function startWorld(o: WorldOpts = {}): Promise<World> {
   // Decoy selection fails on a short chain: at least 720 blocks before any sweep.
   if (height < 730) await mine(730 - height, takerXmr);
 
-  const sol = await startSolana({ caps: o.caps ?? 'wide' });
-  const eth = o.ethereum === false ? null : await startEthereum({ caps: o.caps ?? 'wide' });
+  const feeBps = o.feeBps ?? 0;
+  const sol = await startSolana({ caps: o.caps ?? 'wide', feeBps });
+  const eth = o.ethereum === false ? null : await startEthereum({ caps: o.caps ?? 'wide', feeBps });
   const uiEth = eth ? await startEthProxy(eth.url) : null;
   const makerEth = eth ? await startEthProxy(eth.url) : null;
   const prices = await startPriceServer();
@@ -145,7 +152,7 @@ export async function startWorld(o: WorldOpts = {}): Promise<World> {
   await relay.start();
   const ui = await serveWeb(uiPort, {
     solanaRpc: sol.url, ...(eth ? { ethereumRpc: uiEth!.url, ethereumChainId: 31337, contract: eth.contract } : {}), moneroNodes: [NODE_A, uiNodeB.url], moneroNetwork: 'regtest',
-    programId: sol.client.programId, relayUrl: relay.url, mode: o.uiMode ?? 'self-hosted', pollMs: 700, sweepMaxFee: REGTEST_MAX_FEE.toString(), walletKeySite: 'xmrswap.example',
+    programId: sol.client.programId, relayUrl: relay.url, mode: o.uiMode ?? 'self-hosted', pollMs: 700, sweepMaxFee: REGTEST_MAX_FEE.toString(),
     // The user's own watcher is reached through the UI server (`/watch/`), so its address is the page's.
     ...(watcher ? { watcherUrl: uiOrigin } : {}),
   });
@@ -154,6 +161,7 @@ export async function startWorld(o: WorldOpts = {}): Promise<World> {
   const secrets = new Map<string, string>();
   const takerSeed = fill(44);
   const w: World = {
+    feeBps, fee: (amount) => (amount * BigInt(feeBps)) / 10_000n,
     sol, eth, makers, maker: makers[0]!, prices, tor, relay, ui, uiNodeB, makerNodeB, uiEth, makerEth, watcher, watcherNodeB, takerWallet, takerXmr, takerSeed, secrets,
     async advance(secs) {
       await sol.warp(secs);

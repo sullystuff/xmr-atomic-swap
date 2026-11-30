@@ -200,8 +200,8 @@ describe('U-1, V-1: the tab is reloaded, then lost', () => {
     expect((await w.takerWallet.received(sweepTxid))! > (4n * XMR) / 10n - 100_000_000_000n).toBe(true);
     expect(second.sol.signed).toBe(0);
     const b1 = await balances(w, 'sol', w.maker, w.sol.taker2.publicKey);
-    expect(b1.makerPayout - b0.makerPayout).toBe(noticed.amount - noticed.amount / 2000n);
-    expect(b1.treasury - b0.treasury).toBe(noticed.amount / 2000n);
+    expect(b1.makerPayout - b0.makerPayout).toBe(noticed.amount - w.fee(noticed.amount));
+    expect(b1.treasury - b0.treasury).toBe(w.fee(noticed.amount));
     expectClean(w, [second]);
   }));
 });
