@@ -2,7 +2,7 @@
 
 **Experimental and unaudited. Nothing here has been deployed to, or run on, any live network; its tests and proofs run on local test chains only. Do not use it with real funds.** Read `docs/STATUS.md` first.
 
-This repository implements atomic swaps between Monero and SOL, ETH or USDC, in both directions. Makers publish offers in an on-chain registry; a Solana program and an Ethereum contract hold the escrow and apply the same state machine; the Monero side is a two-party joint address whose spend key is completed by whichever secret the escrow reveals. A maker runs an always-on daemon with a local console; a taker uses a static web page in which every key, check and signature stays in the browser. No licence has been chosen yet; until the owner picks one, no rights are granted.
+This repository implements atomic swaps between Monero and SOL, ETH or USDC, in both directions. Makers publish offers in an on-chain registry; a Solana program and an Ethereum contract hold the escrow and apply the same state machine; the Monero side is a two-party joint address whose spend key is completed by whichever secret the escrow reveals. A maker runs an always-on daemon with a local console; a taker uses a static web page in which every key, check and signature stays in the browser. Licensed under the MIT licence (see `LICENSE`).
 
 ## Repository map
 

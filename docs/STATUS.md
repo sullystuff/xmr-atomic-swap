@@ -42,7 +42,7 @@ Counts from the integrator's own re-runs on 2026-11-29 and 2026-11-30, after Ame
 | `packages/sdk` | unit | 328 pass |
 | `packages/sdk` | integration (program, anvil, regtest) | 60 pass (author's figure; 49 re-run before the last three changes) |
 | `packages/relay` | unit | 73 pass |
-| `packages/rebalancer` | unit | 176 pass, 18 skipped (bridge IDL not supplied) |
+| `packages/rebalancer` | unit | 193 pass, including the bridge IDL conformance suite |
 | `packages/watcher` | unit, with the real program and contract | 112 pass |
 | `packages/watcher` | integration (regtest) | 6 pass (author's figure; not re-run) |
 | `packages/daemon` | acceptance | 208 pass; contract test 30 and integration 15 pass (author's figures) |
@@ -69,7 +69,7 @@ Counts from the integrator's own re-runs on 2026-11-29 and 2026-11-30, after Ame
 - **Never run on any live network.** No devnet, Sepolia or mainnet deployment. No real Tor (a fake SOCKS server stands in). No real venue API. No Monero stagenet or mainnet. No real browser-wallet extension.
 - **The watcher has never run as a hosted service**, against a live chain, or reached through `allowed_origins` rather than the bundle's own forward.
 - **Reproducibility was shown on one machine only.** The program's Docker build matched itself across two directories here; nothing was compared across machines. The local program build is path-dependent, and the wasm build is reproducible only through the release tooling. Release records are unsigned and there is nothing on-chain to compare a hash with.
-- **The rebalancer and all six venue adapters** are tested against hand-written fixtures and are outside the end-to-end suite; no refill has ever run. The wXMR bridge adapter is unchecked against the owner's IDL in the repository. The Kraken driver is unverified against the live API.
+- **The rebalancer and all six venue adapters** are tested against hand-written fixtures and are outside the end-to-end suite; no refill has ever run. The wXMR bridge adapter's encodings match the IDL the bridge publishes on chain (in the repository since 2026-11-30); whether the deployed program behaves as that IDL describes has not been exercised. The Kraken driver is unverified against the live API.
 - **End-to-end gaps** (`COVERAGE.md`): oversized quotes on request; a dishonest maker on Ethereum; a lock replaced by a fork; the Ethereum timing scenario at depth 10; recovery combined with two key rotations; the watcher's wrong-freeze and maker-side scenarios on Ethereum; the wallet-derived key on Ethereum (the UI does not offer it); approval-binding races and extreme deadlines (package tests only); the console's owner-key, rotation, rebalancing and split actions in a browser.
 - The browser sweep has run only in Chromium and only on regtest. The next Monero hard fork will require updating the sweep.
 
@@ -89,7 +89,7 @@ These follow from the design; testing does not remove them.
 
 ## Owner decisions outstanding
 
-All 54 items of "Interpretations pending owner sign-off" in `docs/SPEC.md`, numbered as there. None has been signed off. Those marked **Blocks real use** must be settled before anything real; so must three items outside the list: **the wXMR bridge IDL** has not been supplied, **no licence** has been chosen, and **nobody has been named to hold the admin, upgrade, treasury and owner keys**.
+All 54 items of "Interpretations pending owner sign-off" in `docs/SPEC.md`, numbered as there. On 2026-11-30 the owner accepted all of them at the default built, leaving the choices to the integrator's judgement (the specifics are at the top of that section of the spec). What remains open is noted on the rows below. Those marked **Blocks real use** must be settled before anything real; so must three items outside the list: **the wXMR bridge IDL** has not been supplied, **no licence** has been chosen, and **nobody has been named to hold the admin, upgrade, treasury and owner keys**.
 
 1. Explicit approval on every Ethereum swap ("auto-accept" is the daemon approving after it verifies the taker's proof) **Built:** On.
 2. Ethereum lock-notice window **Built:** 10 min + 20 min finality allowance = 30 min.
@@ -117,7 +117,7 @@ All 54 items of "Interpretations pending owner sign-off" in `docs/SPEC.md`, numb
 24. Solana quotes on request are public on-chain accounts paid for by the maker, not signed blobs **Built:** On-chain `Quote` account.
 25. Third parties can never close a settled Solana swap that holds a revealed share; the taker can after 30 days **Built:** As stated.
 26. Zero-amount swaps are refused on both chains (a dust take that rounds to zero would lock the taker's XMR against nothing) **Built:** Refused, `AmountOutOfRange`.
-27. Generic exchange driver **Built:** Kraken (`name = "kraken"`), unverified against the live API. **Blocks real use:** the exchange driver.
+27. Generic exchange driver **Built:** Kraken (`name = "kraken"`), unverified against the live API, disabled by default. No exchange has been named; the venue stays off until one is.
 28. On Ethereum an operator address can serve one maker only; someone can register a record naming another maker's intended operator first, forcing that maker to pick another key **Built:** As built.
 29. Router ranks offers by `price × (1 + dep_bps × withhold rate)` and treats a maker with no history as withholding every time **Built:** As built.
 30. Rebalancer package defaults when a key is absent: alert only, every venue off, floating rate, priority routing, empty allow-list unless the daemon supplies one **Built:** As built.
@@ -132,10 +132,10 @@ All 54 items of "Interpretations pending owner sign-off" in `docs/SPEC.md`, numb
 39. Opposite-side flow is an alert only, and measured refill cost is not fed into the offer deviation automatically **Built:** As built (listed as a follow-up).
 40. Not adopted, for the owner to decide whether to cost: verifying ed25519 directly in the EVM on the taker's refund path, which would remove the taker's DLEQ proof and allow true auto-accept on Ethereum **Built:** Not built.
 41. Amendment 1: a fresh deployment starts with caps on and zero, so nothing can open until the admin sets them; caps left on when the configuration is frozen are permanent **Built:** Fail closed.
-42. Amendment 1: the cap values themselves, per asset **Built:** None chosen (the owner sets them at deployment). **Blocks real use:** the cap values, and who holds the admin key that sets them.
+42. Amendment 1: the cap values themselves, per asset **Decided:** 1,000 USD per swap (owner); 10,000 USD open per asset (integrator's figure); the admin key is the deployer's. SOL and ETH caps are those dollar figures converted on the day they are set.
 43. Amendment 1: held deposits and parked payouts do not count toward the open value; a direction-B take reserves the maker's whole amount **Built:** As specified.
 44. Amendment 1: only the sell direction gets a payout address; on a claim the take deposit goes to it too; anyone may deliver parked proceeds to it **Built:** As specified.
-45. Amendment 1: the site name inside the wallet-key message (one fixed string for hosted and self-hosted copies) **Built:** Placeholder until chosen. **Blocks real use:** `WALLET_KEY_SITE` is a placeholder; changing it later changes every derived key.
+45. Amendment 1: the site name inside the wallet-key message **Open:** still a placeholder. It is checked against the host name the page is served from, so it must be the site's real domain; the wallet-key mode stays unavailable until one exists. Changing it later changes every derived key.
 46. Amendment 1: freeze window per offer, 0 (no watcher) by default, 1 to 72 hours otherwise; unfreezing by setting ready is allowed; the maker may name a watcher in the sell direction, where a refund after a freeze can never hold the take deposit **Built:** As specified.
 47. Amendment 1: whether the site operator runs a hosted watcher (it would see each watched swap's amount, timing and Monero lock transaction) **Built:** Not decided; the software supports it.
 48. The frozen-final time is `max(t_Z + W_z, T_co)`, so a freeze window shorter than the claim delay less the cutoff protects nothing and the UI offers no watcher there **Built:** As built (a correction found by model checking).
@@ -149,7 +149,7 @@ All 54 items of "Interpretations pending owner sign-off" in `docs/SPEC.md`, numb
 ## Before any real use, in this order
 
 1. **Owner sign-offs**: the 54 items, the blocking ones first. Fix `WALLET_KEY_SITE` before anyone uses the wallet-derived key. Changing a protocol constant means regenerating the vectors and re-running the replays and proofs.
-2. **Supply the bridge IDL**, choose the exchange, choose the licence.
+2. **Name the exchange** if the exchange venue is to be used, and **choose the site's domain** before the wallet-derived key is offered. (The bridge IDL is in the repository, fetched from chain; the licence is MIT.)
 3. **External audit** of the Solana program, the Ethereum contract (linked libraries, storage layout, gas-starved pushes), `escrow-logic` and the core crate, with the DLEQ library, the two-address commitment and the token-account creation inside a claim named in scope.
 4. **Trial on test networks**: Solana devnet, Sepolia and Monero stagenet, with real Tor, a real wallet extension, a watcher run as a service, and each venue the owner means to enable; close the end-to-end gaps above.
 5. **Decide on a mainnet deployment**: who holds each key, the cap values, and deploy the **Docker-built** program binary so the published hash is the reproducible one; record the release and sign it.

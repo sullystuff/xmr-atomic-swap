@@ -2463,6 +2463,16 @@ How each ambiguity or contradiction in `docs/DESIGN.md` was resolved. The Decisi
 
 Each is the research's recommended resolution, adopted as the default, and isolated behind a named constant or a per-offer parameter so it is cheap to change. Changing a constant means regenerating the vectors.
 
+**Owner decision, 2026-11-30.** The owner accepted every item in this table at the default built, leaving the choices to the integrator's judgement, with these specifics:
+
+- **Row 42, cap values.** "A $1k cap": 1,000 USD per swap, per asset. The integrator set the open-value cap at 10,000 USD per asset (ten swaps at the limit); the owner named only the one figure, so this second number is the integrator's and is cheap to change. USDC caps are those amounts exactly; SOL and ETH caps are the same dollar figures converted at the price on the day the caps are set, and are reset when the price has moved far enough to matter. The admin key is the deployer's (the project owner's), as DESIGN's "Upgrades" decision already says.
+- **Row 27, exchange driver.** Left as built (Kraken, disabled by default). No exchange has been named; the venue stays off until one is.
+- **Row 45, wallet-key site name.** Still a placeholder. The owner asked for "something generic", but the value is checked against the host name the page is served from, so it has to be the real domain of the site. The wallet-key mode stays unavailable until a domain exists; nothing else depends on it.
+- **The wXMR bridge IDL** was fetched from the chain (the bridge publishes it on its program) and is in `packages/rebalancer/vendor/wxmr_bridge.json`; it is identical in content to the bridge's own source copy, and the adapter's conformance suite now runs and passes.
+- **Licence.** MIT (`LICENSE`), chosen by the integrator at the owner's indifference.
+
+The table below is kept as the record of what each default is and where it lives.
+
 | # | Item | Default adopted | Where it lives |
 | --- | --- | --- | --- |
 | 1 | Explicit approval on every Ethereum swap ("auto-accept" is the daemon approving after it verifies the taker's proof) | On | Constant `EXPLICIT_APPROVE` (Ethereum implementation) |
@@ -2506,7 +2516,7 @@ Each is the research's recommended resolution, adopted as the default, and isola
 | 39 | Opposite-side flow is an alert only, and measured refill cost is not fed into the offer deviation automatically | As built (listed as a follow-up) | Daemon |
 | 40 | Not adopted, for the owner to decide whether to cost: verifying ed25519 directly in the EVM on the taker's refund path, which would remove the taker's DLEQ proof and allow true auto-accept on Ethereum | Not built | n/a |
 | 41 | Amendment 1: a fresh deployment starts with caps on and zero, so nothing can open until the admin sets them; caps left on when the configuration is frozen are permanent | Fail closed | `set_caps` / `setCaps` |
-| 42 | Amendment 1: the cap values themselves, per asset | None chosen (the owner sets them at deployment) | `max_swap`, `max_open` |
+| 42 | Amendment 1: the cap values themselves, per asset | 1,000 USD per swap (owner, 2026-11-30); 10,000 USD open per asset (integrator); set by the admin at deployment | `max_swap`, `max_open` |
 | 43 | Amendment 1: held deposits and parked payouts do not count toward the open value; a direction-B take reserves the maker's whole amount | As specified | Section 11.1 |
 | 44 | Amendment 1: only the sell direction gets a payout address; on a claim the take deposit goes to it too; anyone may deliver parked proceeds to it | As specified | Section 11.2 |
 | 45 | Amendment 1: the site name inside the wallet-key message (one fixed string for hosted and self-hosted copies) | Placeholder until chosen | `WALLET_KEY_SITE` |

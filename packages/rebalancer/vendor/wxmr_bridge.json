@@ -1,0 +1,2871 @@
+{
+  "accounts": [
+    {
+      "discriminator": [
+        23,
+        133,
+        250,
+        12,
+        85,
+        60,
+        64,
+        139
+      ],
+      "name": "AuditRecord"
+    },
+    {
+      "discriminator": [
+        40,
+        206,
+        51,
+        233,
+        246,
+        40,
+        178,
+        85
+      ],
+      "name": "BridgeConfig"
+    },
+    {
+      "discriminator": [
+        83,
+        232,
+        10,
+        31,
+        251,
+        49,
+        189,
+        167
+      ],
+      "name": "DepositRecord"
+    },
+    {
+      "discriminator": [
+        45,
+        33,
+        41,
+        248,
+        253,
+        236,
+        239,
+        85
+      ],
+      "name": "FeeOverride"
+    },
+    {
+      "discriminator": [
+        106,
+        180,
+        216,
+        51,
+        176,
+        116,
+        67,
+        49
+      ],
+      "name": "Heartbeat"
+    },
+    {
+      "discriminator": [
+        70,
+        201,
+        105,
+        27,
+        224,
+        122,
+        51,
+        249
+      ],
+      "name": "HeartbeatPage"
+    },
+    {
+      "discriminator": [
+        206,
+        93,
+        63,
+        106,
+        34,
+        146,
+        231,
+        230
+      ],
+      "name": "UserWithdrawalState"
+    },
+    {
+      "discriminator": [
+        88,
+        59,
+        154,
+        202,
+        216,
+        210,
+        211,
+        237
+      ],
+      "name": "WithdrawalRecord"
+    }
+  ],
+  "address": "EzBkC8P5wxab9kwrtV5hRdynHAfB5w3UPcPXNgMseVA8",
+  "errors": [
+    {
+      "code": 6000,
+      "msg": "Invalid XMR address: must be a well-formed Monero address (base58 decode, matching Keccak-256 checksum, mainnet network tag, and valid ed25519 keys)",
+      "name": "InvalidXmrAddress"
+    },
+    {
+      "code": 6001,
+      "msg": "Invalid amount",
+      "name": "InvalidAmount"
+    },
+    {
+      "code": 6002,
+      "msg": "Invalid mint",
+      "name": "InvalidMint"
+    },
+    {
+      "code": 6003,
+      "msg": "Invalid owner",
+      "name": "InvalidOwner"
+    },
+    {
+      "code": 6004,
+      "msg": "Invalid recipient",
+      "name": "InvalidRecipient"
+    },
+    {
+      "code": 6005,
+      "msg": "Invalid token account - must be the correct ATA",
+      "name": "InvalidTokenAccount"
+    },
+    {
+      "code": 6006,
+      "msg": "Deposit account is not in pending status",
+      "name": "DepositNotPending"
+    },
+    {
+      "code": 6007,
+      "msg": "Deposit account is not active",
+      "name": "DepositNotActive"
+    },
+    {
+      "code": 6008,
+      "msg": "Deposit address already assigned",
+      "name": "AddressAlreadyAssigned"
+    },
+    {
+      "code": 6009,
+      "msg": "Deposit amount too small (minimum 0.1 XMR)",
+      "name": "DepositTooSmall"
+    },
+    {
+      "code": 6010,
+      "msg": "Withdrawal is not in pending status",
+      "name": "WithdrawalNotPending"
+    },
+    {
+      "code": 6011,
+      "msg": "Withdrawal must be in Sending status before completion",
+      "name": "WithdrawalNotSending"
+    },
+    {
+      "code": 6012,
+      "msg": "Withdrawal cannot be reverted - already marked as sending (XMR may have been sent)",
+      "name": "WithdrawalCannotBeReverted"
+    },
+    {
+      "code": 6013,
+      "msg": "Withdrawal amount too small (minimum 0.1 XMR)",
+      "name": "WithdrawalTooSmall"
+    },
+    {
+      "code": 6014,
+      "msg": "Overflow in statistics calculation",
+      "name": "StatisticsOverflow"
+    },
+    {
+      "code": 6015,
+      "msg": "Invalid fee: basis points must be <= 10000 (100%)",
+      "name": "InvalidFeeBps"
+    },
+    {
+      "code": 6016,
+      "msg": "Invalid config account for migration",
+      "name": "InvalidConfigAccount"
+    },
+    {
+      "code": 6017,
+      "msg": "Withdrawal nonce must be greater than the user\\'s last nonce",
+      "name": "NonceNotIncreasing"
+    },
+    {
+      "code": 6018,
+      "msg": "Withdrawal must be Pending for at least five minutes before the owner can cancel",
+      "name": "WithdrawalCancellationTooEarly"
+    },
+    {
+      "code": 6019,
+      "msg": "Mint cumulative total changed; this step has already executed or requires reconciliation",
+      "name": "MintTotalMismatch"
+    },
+    {
+      "code": 6020,
+      "msg": "Mint deposit address changed; refusing a different deposit generation",
+      "name": "MintGenerationMismatch"
+    }
+  ],
+  "events": [
+    {
+      "discriminator": [
+        240,
+        13,
+        164,
+        165,
+        151,
+        62,
+        2,
+        162
+      ],
+      "name": "AuditRecordCreatedEvent"
+    },
+    {
+      "discriminator": [
+        61,
+        150,
+        159,
+        160,
+        136,
+        66,
+        119,
+        96
+      ],
+      "name": "DepositAccountClosedEvent"
+    },
+    {
+      "discriminator": [
+        179,
+        110,
+        80,
+        76,
+        96,
+        188,
+        243,
+        68
+      ],
+      "name": "DepositAccountCreatedEvent"
+    },
+    {
+      "discriminator": [
+        157,
+        192,
+        51,
+        141,
+        167,
+        184,
+        6,
+        248
+      ],
+      "name": "DepositAddressAssignedEvent"
+    },
+    {
+      "discriminator": [
+        211,
+        108,
+        249,
+        60,
+        245,
+        167,
+        166,
+        236
+      ],
+      "name": "DepositFeeCollectedEvent"
+    },
+    {
+      "discriminator": [
+        187,
+        199,
+        161,
+        126,
+        73,
+        247,
+        28,
+        44
+      ],
+      "name": "DepositMintedEvent"
+    },
+    {
+      "discriminator": [
+        76,
+        157,
+        212,
+        224,
+        3,
+        54,
+        39,
+        55
+      ],
+      "name": "FeeBpsUpdatedEvent"
+    },
+    {
+      "discriminator": [
+        127,
+        181,
+        64,
+        26,
+        35,
+        3,
+        131,
+        172
+      ],
+      "name": "FeeOverrideRemovedEvent"
+    },
+    {
+      "discriminator": [
+        3,
+        104,
+        73,
+        239,
+        148,
+        127,
+        209,
+        34
+      ],
+      "name": "FeeOverrideSetEvent"
+    },
+    {
+      "discriminator": [
+        192,
+        162,
+        40,
+        197,
+        83,
+        94,
+        198,
+        66
+      ],
+      "name": "WithdrawCompletedEvent"
+    },
+    {
+      "discriminator": [
+        1,
+        12,
+        134,
+        117,
+        201,
+        171,
+        65,
+        220
+      ],
+      "name": "WithdrawRecoveryPublishedEvent"
+    },
+    {
+      "discriminator": [
+        21,
+        86,
+        249,
+        76,
+        80,
+        238,
+        207,
+        154
+      ],
+      "name": "WithdrawRequestedEvent"
+    },
+    {
+      "discriminator": [
+        41,
+        94,
+        186,
+        33,
+        56,
+        24,
+        133,
+        80
+      ],
+      "name": "WithdrawRevertedEvent"
+    }
+  ],
+  "instructions": [
+    {
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "deposit",
+          "writable": true
+        },
+        {
+          "name": "authority",
+          "relations": [
+            "config"
+          ],
+          "signer": true
+        }
+      ],
+      "args": [
+        {
+          "name": "xmr_address",
+          "type": "string"
+        }
+      ],
+      "discriminator": [
+        108,
+        239,
+        151,
+        163,
+        214,
+        28,
+        41,
+        254
+      ],
+      "docs": [
+        "admin function"
+      ],
+      "name": "assign_deposit_address"
+    },
+    {
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "withdrawal",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  119,
+                  105,
+                  116,
+                  104,
+                  100,
+                  114,
+                  97,
+                  119,
+                  97,
+                  108
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "user"
+              },
+              {
+                "account": "WithdrawalRecord",
+                "kind": "account",
+                "path": "withdrawal.nonce"
+              }
+            ]
+          },
+          "writable": true
+        },
+        {
+          "name": "wxmr_mint",
+          "relations": [
+            "config"
+          ],
+          "writable": true
+        },
+        {
+          "name": "user_token_account",
+          "pda": {
+            "program": {
+              "kind": "const",
+              "value": [
+                140,
+                151,
+                37,
+                143,
+                78,
+                36,
+                137,
+                241,
+                187,
+                61,
+                16,
+                41,
+                20,
+                142,
+                13,
+                131,
+                11,
+                90,
+                19,
+                153,
+                218,
+                255,
+                16,
+                132,
+                4,
+                142,
+                123,
+                216,
+                219,
+                233,
+                248,
+                89
+              ]
+            },
+            "seeds": [
+              {
+                "kind": "account",
+                "path": "user"
+              },
+              {
+                "kind": "const",
+                "value": [
+                  6,
+                  221,
+                  246,
+                  225,
+                  215,
+                  101,
+                  161,
+                  147,
+                  217,
+                  203,
+                  225,
+                  70,
+                  206,
+                  235,
+                  121,
+                  172,
+                  28,
+                  180,
+                  133,
+                  237,
+                  95,
+                  91,
+                  55,
+                  145,
+                  58,
+                  140,
+                  245,
+                  133,
+                  126,
+                  255,
+                  0,
+                  169
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "wxmr_mint"
+              }
+            ]
+          },
+          "writable": true
+        },
+        {
+          "name": "user",
+          "relations": [
+            "withdrawal"
+          ],
+          "signer": true,
+          "writable": true
+        },
+        {
+          "name": "authority",
+          "relations": [
+            "config"
+          ],
+          "writable": true
+        },
+        {
+          "name": "withdrawal_state",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  119,
+                  105,
+                  116,
+                  104,
+                  100,
+                  114,
+                  97,
+                  119,
+                  97,
+                  108,
+                  95,
+                  115,
+                  116,
+                  97,
+                  116,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "user"
+              }
+            ]
+          },
+          "writable": true
+        },
+        {
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+          "name": "token_program"
+        },
+        {
+          "address": "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL",
+          "name": "associated_token_program"
+        },
+        {
+          "address": "11111111111111111111111111111111",
+          "name": "system_program"
+        }
+      ],
+      "args": [],
+      "discriminator": [
+        183,
+        104,
+        181,
+        250,
+        28,
+        128,
+        210,
+        70
+      ],
+      "docs": [
+        "The owner can cancel a Pending withdrawal after five minutes, without",
+        "the bridge authority signing. Sending withdrawals can never be canceled.",
+        "Refunds the burned net amount; the original fee stays in the treasury."
+      ],
+      "name": "cancel_withdrawal"
+    },
+    {
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "deposit",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  100,
+                  101,
+                  112,
+                  111,
+                  115,
+                  105,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "owner"
+              }
+            ]
+          }
+        },
+        {
+          "name": "owner",
+          "relations": [
+            "deposit"
+          ],
+          "signer": true,
+          "writable": true
+        },
+        {
+          "name": "pending_token_account",
+          "pda": {
+            "program": {
+              "kind": "const",
+              "value": [
+                140,
+                151,
+                37,
+                143,
+                78,
+                36,
+                137,
+                241,
+                187,
+                61,
+                16,
+                41,
+                20,
+                142,
+                13,
+                131,
+                11,
+                90,
+                19,
+                153,
+                218,
+                255,
+                16,
+                132,
+                4,
+                142,
+                123,
+                216,
+                219,
+                233,
+                248,
+                89
+              ]
+            },
+            "seeds": [
+              {
+                "kind": "account",
+                "path": "deposit"
+              },
+              {
+                "kind": "const",
+                "value": [
+                  6,
+                  221,
+                  246,
+                  225,
+                  215,
+                  101,
+                  161,
+                  147,
+                  217,
+                  203,
+                  225,
+                  70,
+                  206,
+                  235,
+                  121,
+                  172,
+                  28,
+                  180,
+                  133,
+                  237,
+                  95,
+                  91,
+                  55,
+                  145,
+                  58,
+                  140,
+                  245,
+                  133,
+                  126,
+                  255,
+                  0,
+                  169
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "wxmr_mint"
+              }
+            ]
+          },
+          "writable": true
+        },
+        {
+          "name": "owner_token_account",
+          "pda": {
+            "program": {
+              "kind": "const",
+              "value": [
+                140,
+                151,
+                37,
+                143,
+                78,
+                36,
+                137,
+                241,
+                187,
+                61,
+                16,
+                41,
+                20,
+                142,
+                13,
+                131,
+                11,
+                90,
+                19,
+                153,
+                218,
+                255,
+                16,
+                132,
+                4,
+                142,
+                123,
+                216,
+                219,
+                233,
+                248,
+                89
+              ]
+            },
+            "seeds": [
+              {
+                "kind": "account",
+                "path": "owner"
+              },
+              {
+                "kind": "const",
+                "value": [
+                  6,
+                  221,
+                  246,
+                  225,
+                  215,
+                  101,
+                  161,
+                  147,
+                  217,
+                  203,
+                  225,
+                  70,
+                  206,
+                  235,
+                  121,
+                  172,
+                  28,
+                  180,
+                  133,
+                  237,
+                  95,
+                  91,
+                  55,
+                  145,
+                  58,
+                  140,
+                  245,
+                  133,
+                  126,
+                  255,
+                  0,
+                  169
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "wxmr_mint"
+              }
+            ]
+          },
+          "writable": true
+        },
+        {
+          "address": "WXMRyRZhsa19ety5erZhHg4N3xj3EVN92u94422teJp",
+          "name": "wxmr_mint",
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "address": "Ds4prSZNwyxTz4PZmHXoHDXFzLZ1c8MkfhUwGtqvAvpK",
+          "name": "authority",
+          "relations": [
+            "config"
+          ],
+          "writable": true
+        },
+        {
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+          "name": "token_program"
+        },
+        {
+          "address": "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL",
+          "name": "associated_token_program"
+        },
+        {
+          "address": "11111111111111111111111111111111",
+          "name": "system_program"
+        }
+      ],
+      "args": [],
+      "discriminator": [
+        231,
+        97,
+        226,
+        31,
+        241,
+        172,
+        157,
+        190
+      ],
+      "docs": [
+        "User claims pending tokens after creating their own ATA",
+        "This transfers tokens from the pending account (owned by deposit PDA) to user's ATA",
+        "and closes the pending account, refunding rent to bridge authority"
+      ],
+      "name": "claim_pending_mint"
+    },
+    {
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          },
+          "writable": true
+        },
+        {
+          "name": "withdrawal",
+          "writable": true
+        },
+        {
+          "name": "user",
+          "writable": true
+        },
+        {
+          "name": "authority",
+          "relations": [
+            "config"
+          ],
+          "signer": true,
+          "writable": true
+        }
+      ],
+      "args": [
+        {
+          "name": "xmr_tx_hash",
+          "type": "string"
+        },
+        {
+          "name": "xmr_tx_key",
+          "type": "string"
+        },
+        {
+          "name": "recovery_hash",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "total",
+          "type": "u32"
+        },
+        {
+          "name": "offset",
+          "type": "u32"
+        },
+        {
+          "name": "data",
+          "type": "bytes"
+        }
+      ],
+      "discriminator": [
+        107,
+        98,
+        134,
+        131,
+        74,
+        120,
+        174,
+        121
+      ],
+      "docs": [
+        "Archive a compressed public Monero transaction piece. The final piece",
+        "completes the Sending withdrawal and refunds its rent to authority."
+      ],
+      "name": "complete_withdrawal"
+    },
+    {
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "audit",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  97,
+                  117,
+                  100,
+                  105,
+                  116
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "epoch"
+              }
+            ]
+          },
+          "writable": true
+        },
+        {
+          "name": "authority",
+          "relations": [
+            "config"
+          ],
+          "signer": true,
+          "writable": true
+        },
+        {
+          "address": "11111111111111111111111111111111",
+          "name": "system_program"
+        }
+      ],
+      "args": [
+        {
+          "name": "epoch",
+          "type": "u64"
+        },
+        {
+          "name": "circulating_supply",
+          "type": "u64"
+        },
+        {
+          "name": "spendable_balance",
+          "type": "u64"
+        },
+        {
+          "name": "unconfirmed_balance",
+          "type": "u64"
+        },
+        {
+          "name": "data",
+          "type": "string"
+        }
+      ],
+      "discriminator": [
+        247,
+        223,
+        36,
+        206,
+        121,
+        62,
+        176,
+        26
+      ],
+      "docs": [
+        "Initialize the AMM pool (authority only)",
+        "Add liquidity to the AMM (authority only)",
+        "Remove liquidity from the AMM (authority only)",
+        "Update AMM prices (authority only - oracle)",
+        "Enable or disable AMM trading (authority only)",
+        "Buy wXMR with USDC",
+        "Sell wXMR for USDC",
+        "Create an audit record for epoch consolidation (authority only)",
+        "Account size is dynamic based on initial data length"
+      ],
+      "name": "create_audit_record"
+    },
+    {
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "deposit",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  100,
+                  101,
+                  112,
+                  111,
+                  115,
+                  105,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "user"
+              }
+            ]
+          },
+          "writable": true
+        },
+        {
+          "name": "user",
+          "signer": true,
+          "writable": true
+        },
+        {
+          "address": "11111111111111111111111111111111",
+          "name": "system_program"
+        }
+      ],
+      "args": [],
+      "discriminator": [
+        25,
+        217,
+        82,
+        207,
+        22,
+        150,
+        122,
+        181
+      ],
+      "docs": [
+        "Create token metadata for wXMR mint (authority only, one-time)",
+        "This uses CPI to Metaplex Token Metadata program, with config PDA signing as mint authority",
+        "Public",
+        "User creates their permanent deposit account (one per wallet)",
+        "Rent serves as spam deterrent - user pays ~0.002 SOL to create"
+      ],
+      "name": "create_deposit_account"
+    },
+    {
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "docs": [
+            "discriminator and serialized lengths before appending in place."
+          ],
+          "name": "audit",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  97,
+                  117,
+                  100,
+                  105,
+                  116
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "epoch"
+              }
+            ]
+          },
+          "writable": true
+        },
+        {
+          "name": "authority",
+          "relations": [
+            "config"
+          ],
+          "signer": true,
+          "writable": true
+        },
+        {
+          "address": "11111111111111111111111111111111",
+          "name": "system_program"
+        }
+      ],
+      "args": [
+        {
+          "name": "epoch",
+          "type": "u64"
+        },
+        {
+          "name": "additional_data",
+          "type": "string"
+        }
+      ],
+      "discriminator": [
+        180,
+        105,
+        90,
+        172,
+        234,
+        218,
+        238,
+        34
+      ],
+      "docs": [
+        "Append data to an existing audit record (authority only)",
+        "Reallocates the account to fit additional data"
+      ],
+      "name": "extend_audit_data"
+    },
+    {
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "withdrawal",
+          "writable": true
+        },
+        {
+          "name": "authority",
+          "relations": [
+            "config"
+          ],
+          "signer": true
+        }
+      ],
+      "args": [],
+      "discriminator": [
+        50,
+        143,
+        96,
+        235,
+        25,
+        104,
+        34,
+        115
+      ],
+      "docs": [
+        "Backend marks withdrawal as sending BEFORE attempting XMR transfer",
+        "This prevents double-spend: once marked Sending, cannot be reverted",
+        "Backend calls this before sendXmr(), then complete after XMR is sent"
+      ],
+      "name": "mark_withdrawal_sending"
+    },
+    {
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          },
+          "writable": true
+        },
+        {
+          "docs": [
+            "Deposit account - stays open, no close constraint"
+          ],
+          "name": "deposit",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  100,
+                  101,
+                  112,
+                  111,
+                  115,
+                  105,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "owner"
+              }
+            ]
+          },
+          "writable": true
+        },
+        {
+          "name": "wxmr_mint",
+          "relations": [
+            "config"
+          ],
+          "writable": true
+        },
+        {
+          "docs": [
+            "The same wXMR treasury used by withdrawals."
+          ],
+          "name": "fee_treasury",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  102,
+                  101,
+                  101,
+                  95,
+                  116,
+                  114,
+                  101,
+                  97,
+                  115,
+                  117,
+                  114,
+                  121
+                ]
+              }
+            ]
+          },
+          "writable": true
+        },
+        {
+          "name": "owner_token_account",
+          "writable": true
+        },
+        {
+          "name": "pending_token_account",
+          "writable": true
+        },
+        {
+          "name": "owner",
+          "writable": true
+        },
+        {
+          "name": "authority",
+          "relations": [
+            "config"
+          ],
+          "signer": true,
+          "writable": true
+        },
+        {
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+          "name": "token_program"
+        },
+        {
+          "address": "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL",
+          "name": "associated_token_program"
+        },
+        {
+          "address": "11111111111111111111111111111111",
+          "name": "system_program"
+        }
+      ],
+      "args": [
+        {
+          "name": "amount",
+          "type": "u64"
+        },
+        {
+          "name": "expected_total_deposited",
+          "type": "u64"
+        },
+        {
+          "name": "expected_xmr_address",
+          "type": "string"
+        }
+      ],
+      "discriminator": [
+        171,
+        65,
+        49,
+        61,
+        7,
+        88,
+        11,
+        9
+      ],
+      "docs": [
+        "admin function",
+        "if token account doesn't exist, put amount in pending section",
+        "Both guard arguments are required; legacy amount-only data cannot decode."
+      ],
+      "name": "mint_deposit"
+    },
+    {
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "heartbeat",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  104,
+                  101,
+                  97,
+                  114,
+                  116,
+                  98,
+                  101,
+                  97,
+                  116
+                ]
+              }
+            ]
+          },
+          "writable": true
+        },
+        {
+          "name": "authority",
+          "relations": [
+            "config"
+          ],
+          "signer": true
+        }
+      ],
+      "args": [
+        {
+          "name": "generation",
+          "type": "u64"
+        },
+        {
+          "name": "page_count",
+          "type": "u16"
+        },
+        {
+          "name": "digest",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        }
+      ],
+      "discriminator": [
+        143,
+        142,
+        56,
+        70,
+        206,
+        110,
+        166,
+        164
+      ],
+      "docs": [
+        "Commit the snapshot pointer last. Readers check page generations and",
+        "the SHA-256 digest before showing a coherent snapshot."
+      ],
+      "name": "publish_heartbeat"
+    },
+    {
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "fee_override",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  102,
+                  101,
+                  101,
+                  95,
+                  111,
+                  118,
+                  101,
+                  114,
+                  114,
+                  105,
+                  100,
+                  101
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "user"
+              }
+            ]
+          },
+          "writable": true
+        },
+        {
+          "name": "authority",
+          "relations": [
+            "config"
+          ],
+          "signer": true,
+          "writable": true
+        }
+      ],
+      "args": [
+        {
+          "name": "user",
+          "type": "pubkey"
+        }
+      ],
+      "discriminator": [
+        237,
+        246,
+        238,
+        80,
+        226,
+        26,
+        85,
+        244
+      ],
+      "docs": [
+        "admin function",
+        "Remove a user from the fee whitelist - they revert to the global fee.",
+        "Rent is refunded to the authority."
+      ],
+      "name": "remove_fee_override"
+    },
+    {
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "withdrawal",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  119,
+                  105,
+                  116,
+                  104,
+                  100,
+                  114,
+                  97,
+                  119,
+                  97,
+                  108
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "user"
+              },
+              {
+                "kind": "arg",
+                "path": "nonce"
+              }
+            ]
+          },
+          "writable": true
+        },
+        {
+          "name": "wxmr_mint",
+          "relations": [
+            "config"
+          ],
+          "writable": true
+        },
+        {
+          "name": "user_token_account",
+          "writable": true
+        },
+        {
+          "docs": [
+            "Config-owned treasury that receives the wXMR fee."
+          ],
+          "name": "fee_treasury",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  102,
+                  101,
+                  101,
+                  95,
+                  116,
+                  114,
+                  101,
+                  97,
+                  115,
+                  117,
+                  114,
+                  121
+                ]
+              }
+            ]
+          },
+          "writable": true
+        },
+        {
+          "docs": [
+            "validated by seeds; the account may be uninitialized, in which case the",
+            "global fee applies. Read-only."
+          ],
+          "name": "fee_override",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  102,
+                  101,
+                  101,
+                  95,
+                  111,
+                  118,
+                  101,
+                  114,
+                  114,
+                  105,
+                  100,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "user"
+              }
+            ]
+          }
+        },
+        {
+          "name": "user",
+          "signer": true,
+          "writable": true
+        },
+        {
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+          "name": "token_program"
+        },
+        {
+          "address": "11111111111111111111111111111111",
+          "name": "system_program"
+        },
+        {
+          "docs": [
+            "Per-user nonce watermark; `nonce` must exceed its `last_nonce`. Created",
+            "here on first use. Kept last in the account list so a client built from",
+            "this IDL stays compatible with the pre-upgrade program, which treats it",
+            "as a trailing remaining account."
+          ],
+          "name": "withdrawal_state",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  119,
+                  105,
+                  116,
+                  104,
+                  100,
+                  114,
+                  97,
+                  119,
+                  97,
+                  108,
+                  95,
+                  115,
+                  116,
+                  97,
+                  116,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "user"
+              }
+            ]
+          },
+          "writable": true
+        }
+      ],
+      "args": [
+        {
+          "name": "nonce",
+          "type": "u64"
+        },
+        {
+          "name": "amount",
+          "type": "u64"
+        },
+        {
+          "name": "xmr_address",
+          "type": "string"
+        },
+        {
+          "name": "exact_out",
+          "type": "bool"
+        }
+      ],
+      "discriminator": [
+        251,
+        85,
+        121,
+        205,
+        56,
+        201,
+        12,
+        177
+      ],
+      "docs": [
+        "User closes their deposit account to get a new XMR address",
+        "Rent goes to authority (the subaddress is now abandoned/wasted)",
+        "User must create a new deposit account to get a fresh address",
+        "Request withdrawal - burns wXMR and creates a withdrawal PDA.",
+        "`exact_out` selects how `amount` relates to the protocol fee:",
+        "- false (fee-inclusive): `amount` is the total wXMR debited; the fee is taken",
+        "out of it and the remaining net = amount - fee is burned and paid out as XMR.",
+        "- true  (fee-exclusive): `amount` is the exact net XMR the user receives (and",
+        "burns); the debit is grossed up so gross - fee == amount, i.e.",
+        "gross = amount / (1 - fee_bps/denom). The user spends `amount + fee` wXMR total."
+      ],
+      "name": "request_withdrawal"
+    },
+    {
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          },
+          "writable": true
+        },
+        {
+          "name": "withdrawal",
+          "writable": true
+        },
+        {
+          "name": "wxmr_mint",
+          "relations": [
+            "config"
+          ],
+          "writable": true
+        },
+        {
+          "name": "user_token_account",
+          "writable": true
+        },
+        {
+          "name": "user",
+          "writable": true
+        },
+        {
+          "name": "authority",
+          "relations": [
+            "config"
+          ],
+          "signer": true
+        },
+        {
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+          "name": "token_program"
+        }
+      ],
+      "args": [
+        {
+          "name": "reason",
+          "type": "string"
+        }
+      ],
+      "discriminator": [
+        161,
+        23,
+        14,
+        3,
+        20,
+        72,
+        4,
+        121
+      ],
+      "docs": [
+        "Authority reverts a withdrawal - re-mints the net amount to the user.",
+        "The withdrawal fee collected at request time stays in the treasury.",
+        "ONLY allowed in Pending state (before XMR send attempted)",
+        "Once marked as Sending, CANNOT be reverted - must complete"
+      ],
+      "name": "revert_withdrawal"
+    },
+    {
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          },
+          "writable": true
+        },
+        {
+          "name": "authority",
+          "relations": [
+            "config"
+          ],
+          "signer": true
+        }
+      ],
+      "args": [
+        {
+          "name": "fee_bps",
+          "type": "u16"
+        }
+      ],
+      "discriminator": [
+        2,
+        161,
+        245,
+        141,
+        111,
+        32,
+        39,
+        198
+      ],
+      "docs": [
+        "Initialize the bridge config and create the config-owned wXMR fee treasury.",
+        "admin function",
+        "Grow an existing BridgeConfig account that predates the `fee_bps` field so",
+        "the current program can deserialize it. Reallocs the account to the new size",
+        "and zero-fills the appended bytes (fee_bps = 0). Idempotent and authority-only.",
+        "admin function",
+        "Create the config-owned wXMR fee treasury for a deployment that was",
+        "initialized before the fee feature existed (initialize cannot be re-run).",
+        "Idempotent - a no-op if the treasury already exists.",
+        "admin function",
+        "Set the withdrawal fee in basis points (0 = disabled, 10_000 = 100%)."
+      ],
+      "name": "set_fee_bps"
+    },
+    {
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "docs": [
+            "Per-user fee override PDA. Created on first set, updated thereafter."
+          ],
+          "name": "fee_override",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  102,
+                  101,
+                  101,
+                  95,
+                  111,
+                  118,
+                  101,
+                  114,
+                  114,
+                  105,
+                  100,
+                  101
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "user"
+              }
+            ]
+          },
+          "writable": true
+        },
+        {
+          "name": "authority",
+          "relations": [
+            "config"
+          ],
+          "signer": true,
+          "writable": true
+        },
+        {
+          "address": "11111111111111111111111111111111",
+          "name": "system_program"
+        }
+      ],
+      "args": [
+        {
+          "name": "user",
+          "type": "pubkey"
+        },
+        {
+          "name": "fee_bps",
+          "type": "u16"
+        }
+      ],
+      "discriminator": [
+        238,
+        6,
+        44,
+        194,
+        50,
+        78,
+        93,
+        3
+      ],
+      "docs": [
+        "admin function",
+        "Add or update a per-user withdrawal fee override (the \"fee whitelist\").",
+        "`fee_bps` is the custom fee for that user (0 = free withdrawals) and can be",
+        "adjusted at any time. Only the config authority may call this."
+      ],
+      "name": "set_fee_override"
+    },
+    {
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "wxmr_mint",
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "metadata",
+          "writable": true
+        },
+        {
+          "name": "authority",
+          "relations": [
+            "config"
+          ],
+          "signer": true
+        },
+        {
+          "address": "metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s",
+          "name": "token_metadata_program"
+        }
+      ],
+      "args": [
+        {
+          "name": "name",
+          "type": "string"
+        },
+        {
+          "name": "symbol",
+          "type": "string"
+        },
+        {
+          "name": "uri",
+          "type": "string"
+        }
+      ],
+      "discriminator": [
+        243,
+        6,
+        8,
+        23,
+        126,
+        181,
+        251,
+        158
+      ],
+      "docs": [
+        "admin function"
+      ],
+      "name": "update_token_metadata"
+    },
+    {
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "heartbeat",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  104,
+                  101,
+                  97,
+                  114,
+                  116,
+                  98,
+                  101,
+                  97,
+                  116
+                ]
+              }
+            ]
+          },
+          "writable": true
+        },
+        {
+          "name": "page",
+          "writable": true
+        },
+        {
+          "name": "authority",
+          "relations": [
+            "config"
+          ],
+          "signer": true,
+          "writable": true
+        },
+        {
+          "address": "11111111111111111111111111111111",
+          "name": "system_program"
+        }
+      ],
+      "args": [
+        {
+          "name": "generation",
+          "type": "u64"
+        },
+        {
+          "name": "index",
+          "type": "u16"
+        },
+        {
+          "name": "data",
+          "type": "bytes"
+        }
+      ],
+      "discriminator": [
+        124,
+        86,
+        231,
+        62,
+        86,
+        5,
+        18,
+        223
+      ],
+      "docs": [
+        "Write the inactive heartbeat bank. The published bank remains readable",
+        "until every page of the next snapshot has finalized."
+      ],
+      "name": "write_heartbeat_page"
+    }
+  ],
+  "metadata": {
+    "description": "wXMR Bridge - Solana to Monero",
+    "name": "wxmr_bridge",
+    "spec": "0.1.0",
+    "version": "0.1.0"
+  },
+  "types": [
+    {
+      "docs": [
+        "Audit record for epoch consolidation proof",
+        "Contains all consolidation tx proofs and unconfirmed balance info in one record",
+        "Data field is dynamically sized - account can be extended with extend_audit_data"
+      ],
+      "name": "AuditRecord",
+      "type": {
+        "fields": [
+          {
+            "name": "epoch",
+            "type": "u64"
+          },
+          {
+            "name": "timestamp",
+            "type": "i64"
+          },
+          {
+            "name": "circulating_supply",
+            "type": "u64"
+          },
+          {
+            "name": "spendable_balance",
+            "type": "u64"
+          },
+          {
+            "name": "unconfirmed_balance",
+            "type": "u64"
+          },
+          {
+            "name": "data",
+            "type": "string"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ],
+        "kind": "struct"
+      }
+    },
+    {
+      "name": "AuditRecordCreatedEvent",
+      "type": {
+        "fields": [
+          {
+            "name": "epoch",
+            "type": "u64"
+          },
+          {
+            "name": "timestamp",
+            "type": "i64"
+          },
+          {
+            "name": "circulating_supply",
+            "type": "u64"
+          },
+          {
+            "name": "spendable_balance",
+            "type": "u64"
+          },
+          {
+            "name": "unconfirmed_balance",
+            "type": "u64"
+          },
+          {
+            "name": "data_len",
+            "type": "u32"
+          }
+        ],
+        "kind": "struct"
+      }
+    },
+    {
+      "name": "BridgeConfig",
+      "type": {
+        "fields": [
+          {
+            "name": "authority",
+            "type": "pubkey"
+          },
+          {
+            "name": "wxmr_mint",
+            "type": "pubkey"
+          },
+          {
+            "name": "total_deposits",
+            "type": "u64"
+          },
+          {
+            "name": "total_withdrawals",
+            "type": "u64"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          },
+          {
+            "docs": [
+              "Withdrawal fee in basis points (0 = disabled). Fee is collected in wXMR.",
+              "NOTE: kept LAST so the account can be grown in place via realloc + zero-fill",
+              "(migrate_config) for configs created before this field existed."
+            ],
+            "name": "fee_bps",
+            "type": "u16"
+          }
+        ],
+        "kind": "struct"
+      }
+    },
+    {
+      "name": "DepositAccountClosedEvent",
+      "type": {
+        "fields": [
+          {
+            "name": "deposit_pda",
+            "type": "pubkey"
+          },
+          {
+            "name": "owner",
+            "type": "pubkey"
+          },
+          {
+            "name": "total_deposited",
+            "type": "u64"
+          }
+        ],
+        "kind": "struct"
+      }
+    },
+    {
+      "name": "DepositAccountCreatedEvent",
+      "type": {
+        "fields": [
+          {
+            "name": "deposit_pda",
+            "type": "pubkey"
+          },
+          {
+            "name": "owner",
+            "type": "pubkey"
+          },
+          {
+            "name": "timestamp",
+            "type": "i64"
+          }
+        ],
+        "kind": "struct"
+      }
+    },
+    {
+      "name": "DepositAddressAssignedEvent",
+      "type": {
+        "fields": [
+          {
+            "name": "deposit_pda",
+            "type": "pubkey"
+          },
+          {
+            "name": "xmr_address",
+            "type": "string"
+          }
+        ],
+        "kind": "struct"
+      }
+    },
+    {
+      "name": "DepositFeeCollectedEvent",
+      "type": {
+        "fields": [
+          {
+            "name": "deposit_pda",
+            "type": "pubkey"
+          },
+          {
+            "name": "owner",
+            "type": "pubkey"
+          },
+          {
+            "name": "fee",
+            "type": "u64"
+          }
+        ],
+        "kind": "struct"
+      }
+    },
+    {
+      "name": "DepositMintedEvent",
+      "type": {
+        "fields": [
+          {
+            "name": "deposit_pda",
+            "type": "pubkey"
+          },
+          {
+            "name": "owner",
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          },
+          {
+            "name": "total_deposited",
+            "type": "u64"
+          }
+        ],
+        "kind": "struct"
+      }
+    },
+    {
+      "name": "DepositRecord",
+      "type": {
+        "fields": [
+          {
+            "name": "owner",
+            "type": "pubkey"
+          },
+          {
+            "name": "xmr_deposit_address",
+            "type": "string"
+          },
+          {
+            "name": "total_deposited",
+            "type": "u64"
+          },
+          {
+            "name": "status",
+            "type": {
+              "defined": {
+                "name": "DepositStatus"
+              }
+            }
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          },
+          {
+            "name": "created_at",
+            "type": "i64"
+          }
+        ],
+        "kind": "struct"
+      }
+    },
+    {
+      "name": "DepositStatus",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "Pending"
+          },
+          {
+            "name": "Active"
+          },
+          {
+            "name": "Closed"
+          }
+        ]
+      }
+    },
+    {
+      "name": "FeeBpsUpdatedEvent",
+      "type": {
+        "fields": [
+          {
+            "name": "authority",
+            "type": "pubkey"
+          },
+          {
+            "name": "old_fee_bps",
+            "type": "u16"
+          },
+          {
+            "name": "new_fee_bps",
+            "type": "u16"
+          }
+        ],
+        "kind": "struct"
+      }
+    },
+    {
+      "docs": [
+        "Per-user withdrawal fee override - the admin-managed \"fee whitelist\".",
+        "Only writable by the config authority. When present, its fee_bps overrides the",
+        "global fee for that user (0 = free withdrawals)."
+      ],
+      "name": "FeeOverride",
+      "type": {
+        "fields": [
+          {
+            "name": "user",
+            "type": "pubkey"
+          },
+          {
+            "name": "fee_bps",
+            "type": "u16"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ],
+        "kind": "struct"
+      }
+    },
+    {
+      "name": "FeeOverrideRemovedEvent",
+      "type": {
+        "fields": [
+          {
+            "name": "user",
+            "type": "pubkey"
+          }
+        ],
+        "kind": "struct"
+      }
+    },
+    {
+      "name": "FeeOverrideSetEvent",
+      "type": {
+        "fields": [
+          {
+            "name": "user",
+            "type": "pubkey"
+          },
+          {
+            "name": "fee_bps",
+            "type": "u16"
+          }
+        ],
+        "kind": "struct"
+      }
+    },
+    {
+      "name": "Heartbeat",
+      "type": {
+        "fields": [
+          {
+            "name": "generation",
+            "type": "u64"
+          },
+          {
+            "name": "updated_at",
+            "type": "i64"
+          },
+          {
+            "name": "page_count",
+            "type": "u16"
+          },
+          {
+            "name": "digest",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          }
+        ],
+        "kind": "struct"
+      }
+    },
+    {
+      "name": "HeartbeatPage",
+      "type": {
+        "fields": [
+          {
+            "name": "generation",
+            "type": "u64"
+          },
+          {
+            "name": "index",
+            "type": "u16"
+          },
+          {
+            "name": "data",
+            "type": "bytes"
+          }
+        ],
+        "kind": "struct"
+      }
+    },
+    {
+      "docs": [
+        "Per-user withdrawal nonce watermark. A WithdrawalRecord PDA is seeded by",
+        "(user, nonce) and closed on completion, so without this a user could",
+        "re-initialize a finished withdrawal's address by re-using its nonce. Nonces",
+        "must strictly increase per user, which makes every withdrawal address unique",
+        "for all time. Created on the user's first request or legacy cancellation",
+        "and never closed. Watermarks seeded by earlier program versions are retained."
+      ],
+      "name": "UserWithdrawalState",
+      "type": {
+        "fields": [
+          {
+            "name": "user",
+            "type": "pubkey"
+          },
+          {
+            "name": "last_nonce",
+            "type": "u64"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ],
+        "kind": "struct"
+      }
+    },
+    {
+      "name": "WithdrawCompletedEvent",
+      "type": {
+        "fields": [
+          {
+            "name": "withdrawal_pda",
+            "type": "pubkey"
+          },
+          {
+            "name": "user",
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          },
+          {
+            "name": "xmr_address",
+            "type": "string"
+          },
+          {
+            "name": "xmr_tx_hash",
+            "type": "string"
+          },
+          {
+            "name": "xmr_tx_key",
+            "type": "string"
+          }
+        ],
+        "kind": "struct"
+      }
+    },
+    {
+      "name": "WithdrawRecoveryPublishedEvent",
+      "type": {
+        "fields": [
+          {
+            "name": "withdrawal_pda",
+            "type": "pubkey"
+          },
+          {
+            "name": "nonce",
+            "type": "u64"
+          },
+          {
+            "name": "created_at",
+            "type": "i64"
+          }
+        ],
+        "kind": "struct"
+      }
+    },
+    {
+      "name": "WithdrawRequestedEvent",
+      "type": {
+        "fields": [
+          {
+            "name": "withdrawal_pda",
+            "type": "pubkey"
+          },
+          {
+            "name": "user",
+            "type": "pubkey"
+          },
+          {
+            "name": "nonce",
+            "type": "u64"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          },
+          {
+            "name": "fee",
+            "type": "u64"
+          },
+          {
+            "name": "xmr_address",
+            "type": "string"
+          },
+          {
+            "name": "exact_out",
+            "type": "bool"
+          },
+          {
+            "name": "timestamp",
+            "type": "i64"
+          }
+        ],
+        "kind": "struct"
+      }
+    },
+    {
+      "name": "WithdrawRevertedEvent",
+      "type": {
+        "fields": [
+          {
+            "name": "withdrawal_pda",
+            "type": "pubkey"
+          },
+          {
+            "name": "user",
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          },
+          {
+            "name": "fee",
+            "type": "u64"
+          },
+          {
+            "name": "reason",
+            "type": "string"
+          }
+        ],
+        "kind": "struct"
+      }
+    },
+    {
+      "name": "WithdrawalRecord",
+      "type": {
+        "fields": [
+          {
+            "name": "user",
+            "type": "pubkey"
+          },
+          {
+            "name": "nonce",
+            "type": "u64"
+          },
+          {
+            "docs": [
+              "Net amount (piconero) to be sent as XMR. Equals the burned wXMR (amount requested minus fee)."
+            ],
+            "name": "amount",
+            "type": "u64"
+          },
+          {
+            "name": "xmr_address",
+            "type": "string"
+          },
+          {
+            "name": "exact_out",
+            "type": "bool"
+          },
+          {
+            "name": "status",
+            "type": {
+              "defined": {
+                "name": "WithdrawalStatus"
+              }
+            }
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          },
+          {
+            "name": "created_at",
+            "type": "i64"
+          },
+          {
+            "docs": [
+              "wXMR fee transferred to the treasury at request time (0 if fee disabled)."
+            ],
+            "name": "fee",
+            "type": "u64"
+          }
+        ],
+        "kind": "struct"
+      }
+    },
+    {
+      "name": "WithdrawalStatus",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "Pending"
+          },
+          {
+            "name": "Sending"
+          },
+          {
+            "name": "Completed"
+          }
+        ]
+      }
+    }
+  ]
+}
