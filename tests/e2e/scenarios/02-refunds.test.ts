@@ -7,6 +7,7 @@ import { REGTEST_MAX_FEE, isMined, poolTxids } from '../src/monero.js';
 import { type Opened, SdkTaker } from '../src/taker.js';
 import { XMR, waitFor } from '../src/util.js';
 import { type World, startWorld, stopShared } from '../src/world.js';
+import { knownFailure } from './known.js';
 import { balances, counterDelta, counters, deadlines, expectClean, holdings, scenario, stateName, untilPhase, untilState } from './helpers.js';
 
 let w: World;
@@ -150,9 +151,13 @@ describe('row 3: the taker cancels after approval, before the notice', () => {
   }));
 });
 
+/** The Ethereum USDC case of row 4 is BUGS.md BUG-7 for the time being: it runs in the known-failures group at the end of this file. */
+let row4KnownFailure: { title: string; body: () => Promise<void> } | null = null;
+
 describe('row 4: the taker refunds after a lock notice', () => {
   for (const market of ['usdc_sol', 'usdc_eth'] as const) {
-    it(`${market}: amount − D at once; the daemon takes its XMR back with the revealed share; D is held, then returned`, scenario(() => w, async () => {
+    const title = `${market}: amount − D at once; the daemon takes its XMR back with the revealed share; D is held, then returned`;
+    const body = async (): Promise<void> => {
       const chain = market === 'usdc_sol' ? 'solana' : 'ethereum';
       const b0 = await balances(w, market);
       const c0 = await counters(w.maker, chain);
@@ -175,9 +180,10 @@ describe('row 4: the taker refunds after a lock notice', () => {
       expect(b1.treasury).toBe(b0.treasury);
       expect(counterDelta(c0, await counters(w.maker, chain))).toEqual({ locks: 1, ...(chain === 'ethereum' ? { approvals: 1 } : {}), notices: 1, taker_refunds_noticed: 1, deposits_returned: 1 });
       expect((await w.maker.status()).needs_review).toBe(0);
-    }));
+    };
+    if (market === 'usdc_sol') it(title, scenario(() => w, body));
+    else row4KnownFailure = { title, body };
   }
-
 });
 
 describe('row 5: the taker never sets ready; the maker aborts after its claim delay', () => {
@@ -450,4 +456,11 @@ describe('after every refund row', () => {
   it('no process logged a secret, and the daemon parked nothing for review', () => {
     expectClean(w);
   });
+});
+
+// ------------------------------------------------------------------ known failures (tests/e2e/BUGS.md)
+// Kept apart from the scenarios above and reported separately by scripts/run.mjs: the body states the correct behaviour
+// at full strength and is expected to fail until its owner fixes the bug.
+describe('KNOWN FAILURES (BUGS.md BUG-7): row 4 on Ethereum USDC', () => {
+  knownFailure('BUG-7', `packages/sdk (gas cap of \`releaseDeposit\` below what a USDC release needs): row 4, ${row4KnownFailure!.title}`, () => row4KnownFailure!.body());
 });

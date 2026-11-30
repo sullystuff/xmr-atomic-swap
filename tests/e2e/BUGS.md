@@ -4,7 +4,20 @@ Each confirmed bug has: the package, the symptom, the reproduction command and a
 
 ## Confirmed, open
 
-None.
+### BUG-7 · `packages/sdk` (`src/ethereum/client.ts`, `ETH_GAS_ESTIMATE`, since `430fe5c`) · the gas caps of `reject` and `releaseDeposit` are below what those calls need on a USDC swap, so `send` refuses them
+
+**Symptom.** Two things stopped working on Ethereum USDC swaps after the SDK's gas limits were re-derived:
+
+1. The daemon can no longer reject a pending USDC lock. A lock whose taker uploaded no valid DLEQ proof (reason 1), or one that names a pool leaf another lock already took (reason 2), stays PENDING until its approval window lapses. The taker gets its money back only by the expiry, and the maker's record takes an `approval_timeouts` in place of a `rejections_no_fault`. In the daemon's log: `GasLimitTooHigh: the endpoint estimates 118509 gas; the limit to sign for would be 142210, over the cap of 140000 for this call` (also seen: 118566 / 142279).
+2. `releaseDeposit` of a held USDC deposit after the hold is refused the same way for whoever sends it through the SDK (here a stranger's crank; the taker's page uses the same client): `GasLimitTooHigh: the endpoint estimates 105302 gas; the limit to sign for would be 126362, over the cap of 120000 for this call`. The deposit stays in the contract.
+
+Both worked on the commit before (`3827ea1` run of this suite: 74 of 74).
+
+**Reproduce.** `pnpm --filter @xmrswap/e2e test -- scenarios/05-faults-maker.test.ts` (the two tests marked `[known failure BUG-7]`, last in the file) and `pnpm --filter @xmrswap/e2e test -- scenarios/02-refunds.test.ts` (the one marked `[known failure BUG-7]`, last in the file).
+
+**Diagnosis.** `send` signs for `eth_estimateGas × 12/10` and refuses when that is above `ETH_GAS_CAP[fn] = ethGasLimit(fn) = ETH_GAS_ESTIMATE[fn] × 12/10 × 1.15`. The table's figures are said to be the estimate "in its dearest state", but for these two calls a dearer state exists than the one measured: `reject: 100_900` against 118,509 to 118,566 estimated here (a USDC lock with a session budget, refunded in full to a taker), and `releaseDeposit: 86_600` against 105,302 (USDC, deposit returned to a taker after a keyed refund; the USDC here is the test token with a blacklist check, as in `P-1`). The 15% margin does not cover a 17% and a 22% gap. The other calls this suite sends on Ethereum pass under their caps. Suggested fix for the owner: re-measure `reject` and `releaseDeposit` (and, to be safe, `expirePending`, `refundUnnoticed`, `splitDeposit`, which share the pay-out-USDC path) with USDC paying a taker that the token has to write a fresh balance for, and let the integration suite's drift check cover those states.
+
+**Test.** The three scenarios existed and passed before; they are now in groups named "KNOWN FAILURES (BUGS.md BUG-7)" at the end of `05-faults-maker` and `02-refunds`, unchanged in what they assert, reported under "known failures" by `scripts/run.mjs`, and they fail the run when the bug stops reproducing.
 
 ## Fixed
 
