@@ -138,6 +138,10 @@ describe('docs/self-hosting', () => {
       '**Do not publish its port.**',
       'Fund each with a small fee balance and nothing else.',
       'watcher_upstream = "http://127.0.0.1:8790"',
+      '**Through the UI server** (what this bundle does by default)',
+      '`[watcher] allowed_origins`',
+      '`"*"` is refused',
+      '**It is not authentication.**',
       'solana_key = ',
       'is not a guarantee',
     ])

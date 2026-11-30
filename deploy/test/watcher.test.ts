@@ -101,6 +101,9 @@ describe('the watcher settings against the watcher package', () => {
     const cfg = loadWatcherConfig({ env: { SOLANA_RPC_URL: 'http://127.0.0.1:1/', ETHEREUM_RPC_URL: 'http://127.0.0.1:2/' }, toml: lines.join('\n') });
     expect(cfg.solana?.programId).toBe(PROGRAM_ID);
     expect(cfg.ethereum?.chainId).toBe(1);
+    expect(cfg.allowedOrigins).toEqual([]);
+    // Exact origins only, checked by the watcher's own loader.
+    expect(() => loadWatcherConfig({ env: { SOLANA_RPC_URL: 'http://127.0.0.1:1/', ETHEREUM_RPC_URL: 'http://127.0.0.1:2/' }, toml: `allowed_origins = ["*"]\n${lines.join('\n')}`.replace('\nallowed_origins = []', '') })).toThrow(/allowed_origins/);
     expect(() => loadSettings({ toml: '[watcher]\nnot_a_setting = 1' })).toThrow(/unknown key "watcher.not_a_setting"/);
     expect(() => loadSettings({ toml: '[watcher.solana]\nrpc_url = "https://x.example"' })).toThrow(/unknown key "watcher.solana.rpc_url"/);
     expect(() => loadSettings({ toml: '[watcher.other]\nx = 1' })).toThrow(/unknown key "watcher.other"/);
@@ -200,7 +203,8 @@ describe('pnpm --filter @xmrswap/deploy run watcher', () => {
     const info = await call(f.watcherPort, '/watch/v1/info');
     expect(info.status).toBe(200);
     expect(info.json()).toMatchObject({ solana: keys[1], ethereum: keys[2], monero_nodes: 2 });
-    expect(info.headers['access-control-allow-origin']).toBeUndefined();
+    // No origin is allowed by default: a page elsewhere gets no cross-origin header.
+    expect((await call(f.watcherPort, '/watch/v1/info', { headers: { origin: 'https://swap.example.org' } })).headers['access-control-allow-origin']).toBeUndefined();
 
     // The same keys from `pubkey`, without the passphrase once the keystore exists.
     const { WATCHER_PASSPHRASE: _unused, ...noPass } = f.env;

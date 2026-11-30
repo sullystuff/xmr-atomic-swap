@@ -86,9 +86,9 @@ hosted_watcher_url = ""
 # Address of your own watcher service, for example "http://127.0.0.1:8790" or
 # "https://watcher.example.org". When set, the UI server passes requests under /watch/ on to it
 # and the page is told that your watcher is at the page's own address. This is how the page
-# reaches your watcher: a browser page cannot call a watcher at another address directly, because
-# the watcher sends no cross-origin headers. Nothing else is forwarded there, and no watcher is
-# started by this setting.
+# reaches your watcher by default: a browser page cannot call a watcher at another address
+# directly unless that watcher lists the page's origin in its `allowed_origins`. Nothing else is
+# forwarded there, and no watcher is started by this setting.
 # Environment: XMRSWAP_UI_WATCHER_UPSTREAM. Default: unset: the bundle forwards nothing to a watcher.
 watcher_upstream = ""
 
@@ -191,6 +191,16 @@ allow_non_loopback = false
 # the per-address limits. 0 uses the address that connected.
 # Environment: WATCHER_TRUST_PROXY_HOPS
 trust_proxy_hops = 0
+
+# Web origins whose pages may call the watcher directly from a browser, for example
+# ["https://swap.example.org"]. Exact origins only; "*" and wildcards are refused. Not needed when
+# the page reaches the watcher through the UI server's /watch/ forward, which is what this bundle
+# does. A watcher run for other people lists the origins of the sites it serves. This is not
+# authentication: it only lets those pages read the watcher's answers. Who may hand a swap to the
+# watcher is still decided by the watch request itself, which only that swap's paying side can
+# make. The environment variable takes a comma-separated list.
+# Environment: WATCHER_ALLOWED_ORIGINS. Default: none: no page on another address can call the watcher.
+allowed_origins = []
 
 # Directory holding the watcher's keystore (its two fee keys, sealed under the passphrase) and its
 # database of open watches. A relative path is taken from the deploy/ directory. Back it up and

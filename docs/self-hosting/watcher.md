@@ -142,7 +142,16 @@ Keep it running. When a watch ends in the state `window_missed`, a pause was due
 
 ## Pointing the taker page at it
 
-A page in a browser cannot call a watcher at a different address directly: browsers block such calls unless the service allows them, and the watcher does not. The page therefore reaches your watcher **through the UI server**, which passes requests under `/watch/` on to one address that you name:
+A page in a browser may only call a service at a different address if that service allows the page's origin. There are two ways for a page to reach a watcher:
+
+| Way | What you configure | When to use it |
+| --- | --- | --- |
+| **Through the UI server** (what this bundle does by default) | `[ui] watcher_upstream` on the machine running the bundle. Nothing on the watcher. | Your own page and your own watcher. The page calls its own address under `/watch/`, and the UI server passes the request on to the one watcher you named. |
+| **Directly** | `[watcher] allowed_origins` on the watcher, listing the page's exact origin, and a TLS reverse proxy or onion service in front of the watcher. On the page, enter the watcher's public address under "My own watcher's URL". | A watcher that serves pages it does not sit behind, for example a watcher run for the visitors of a site. |
+
+`allowed_origins` is empty by default, which means no page on another address can call the watcher. It takes exact origins such as `"https://swap.example.org"`; `"*"` is refused. **It is not authentication.** It only lets pages from those origins read the watcher's answers. Who may hand a swap to the watcher is decided by the watch request itself, which only the paying side of that swap can make; a request from anyone else is refused whatever its origin.
+
+The first way, in `deploy/xmrswap.toml` on the machine that runs the bundle:
 
 ```toml
 [ui]
@@ -194,4 +203,4 @@ The watcher and the daemon must not share a machine, for the same reason as abov
 
 ## Letting other people use your watcher
 
-Then you are a service operator: you see the Monero side of every swap handed to you, and people rely on you staying up. Put a TLS reverse proxy or an onion service in front of the watcher (it must stay on localhost itself), set `[watcher] trust_proxy_hops` so its per-address limits see real addresses, and tell your users plainly what you see and that the watcher can fail. A browser page on another site can only use it if your reverse proxy adds the cross-origin headers that page needs, or if that site forwards `/watch/` to you as described above. This was not set up on the machine where this was written.
+Then you are a service operator: you see the Monero side of every swap handed to you, and people rely on you staying up. Put a TLS reverse proxy or an onion service in front of the watcher (it must stay on localhost itself), set `[watcher] trust_proxy_hops` so its per-address limits see real addresses, and tell your users plainly what you see and that the watcher can fail. List the origins of the sites whose pages may call it in `[watcher] allowed_origins` (exact origins only), or have those sites forward `/watch/` to you as described above. Allowing an origin does not decide who may register a swap; the watch request does. A watcher behind a public reverse proxy was not set up on the machine where this was written.

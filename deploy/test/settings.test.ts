@@ -239,6 +239,6 @@ describe('the published text', () => {
     // As shipped (nothing uncommented) it changes nothing: the bundle's settings are the defaults.
     const loaded = loadSettings({ toml: example });
     expect({ ...loaded, watcherTable: {} }).toEqual(loadSettings());
-    expect(Object.keys(loaded.watcherTable).sort()).toEqual(['allow_non_loopback', 'bind', 'data_dir', 'debug_log', 'margins', 'max_swaps', 'network', 'passphrase_env', 'poll_secs', 'rate_limit', 'retention_days', 'stop_confirmations', 'trust_proxy_hops']);
+    expect(Object.keys(loaded.watcherTable).sort()).toEqual(['allow_non_loopback', 'allowed_origins', 'bind', 'data_dir', 'debug_log', 'margins', 'max_swaps', 'network', 'passphrase_env', 'poll_secs', 'rate_limit', 'retention_days', 'stop_confirmations', 'trust_proxy_hops']);
   });
 });
