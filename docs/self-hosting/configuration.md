@@ -71,7 +71,7 @@ The three tables below are generated from the code and checked by the bundle's t
 | `[ui] contract_address` | `XMRSWAP_UI_CONTRACT_ADDRESS` | `""` (pinned by the release; empty while no contract is deployed) | Ethereum contract address given to the page. Leave it alone unless you are testing: it must equal the published address, and the page shows it for checking. |
 | `[ui] monero_network` | `XMRSWAP_UI_MONERO_NETWORK` | `"mainnet"` | Monero network the page expects its nodes to be on: "mainnet", "stagenet", "testnet" or "regtest". |
 | `[ui] own_node` | `XMRSWAP_UI_OWN_NODE` | `false` | Set to true only if `monero_nodes` lists exactly one node and you run that node yourself. With false, the page needs two or more nodes and refuses to count a lock as confirmed unless they agree. |
-| `[ui] wallet_key_site` | `XMRSWAP_UI_WALLET_KEY_SITE` | `""` (unset: the project owner has not chosen the name, and the wallet-key mode shows as unavailable) | The site name written into the message a wallet signs in the optional wallet-key mode, for example "swap.example.org" (a host name only: no https://, no port, no path). Every key of that mode is derived from the signature of that message, so the name is part of the keys: changing it later changes every derived key, and swaps opened under the old name can then only be reached with the old name or a recovery file. Leave it unset unless the project has published the name; while it is unset the page offers only the recovery file. |
+| `[ui] wallet_key_site` | `XMRSWAP_UI_WALLET_KEY_SITE` | `"immortalswap.io"` (the project's site name; the same on every copy, on purpose) | The site name written into the message a wallet signs in the optional wallet-key mode (a host name only: no https://, no port, no path). Every key of that mode is derived from the signature of that message, so the name is part of the keys. It is deliberately the same on the official site and on every self-hosted copy, so that your wallet derives the same keys wherever you use it. Do not change it: a different name gives different keys, and swaps opened under one name can only be reached again under that name or with a recovery file. Set it to "" to switch the wallet-key mode off on your copy. |
 | `[ui] hosted_watcher_url` | `XMRSWAP_UI_HOSTED_WATCHER_URL` | `""` (unset: the page offers no site watcher) | Address of a watcher service that the page offers to every visitor as "this site's watcher", for example "https://watcher.example.org". The page asks that service for its keys and shows them before a swap names it. Whoever runs it sees each swap handed to it. Leave it unset on your own machine: a watcher you run yourself is entered on the page's Settings page instead. |
 | `[ui] watcher_upstream` | `XMRSWAP_UI_WATCHER_UPSTREAM` | `""` (unset: the bundle forwards nothing to a watcher) | Address of your own watcher service, for example "http://127.0.0.1:8790" or "https://watcher.example.org". When set, the UI server passes requests under /watch/ on to it and the page is told that your watcher is at the page's own address. This is how the page reaches your watcher by default: a browser page cannot call a watcher at another address directly unless that watcher lists the page's origin in its `allowed_origins`. Nothing else is forwarded there, and no watcher is started by this setting. |
 | `[ui] poll_ms` | `XMRSWAP_UI_POLL_MS` | `4000` | How often the page re-reads chain state, in milliseconds (1000 to 60000). Raise it if your Solana RPC provider rate-limits you. A slower page notices the maker's steps later, so do not raise it far. |
@@ -161,7 +161,7 @@ Used only by the optional watcher (`run watcher start`); see [Running a watcher]
 | `theme` | `"system"` | not set (page default) | Appearance: `system`, `light` or `dark`. |
 | `pollMs` | `4000` | `[ui] poll_ms` | How often the page re-reads chain state, in milliseconds. Raise it if your RPC provider rate-limits you. |
 | `sweepMaxFee` | `""` | not set (page default) | Override of the Monero sweep fee cap, in piconero. Empty uses the protocol cap. For test networks only. |
-| `walletKeySite` | `""` | `[ui] wallet_key_site`, when it is set | The site name in the wallet-key message. Empty means the owner has not chosen it: the wallet-key mode is shown as unavailable. |
+| `walletKeySite` | `""` | `[ui] wallet_key_site` (default `"immortalswap.io"`); left out when that is set to "" | The site name in the wallet-key message. Empty switches the wallet-key mode off: the page shows it as unavailable. |
 | `hostedWatcherUrl` | `""` | `[ui] hosted_watcher_url`, when it is set | The watcher this site offers to its visitors. Empty means none. |
 | `watcherUrl` | `""` | the page's own address, when `[ui] watcher_upstream` is set | A watcher you run yourself. You enter it on the Settings page; it is offered when you open a swap whose offer allows a pause. |
 | `watcherKey` | `""` | not set (page default) | The Solana key your own watcher must answer with. If set, a watcher at that address answering with another key is refused. |
@@ -178,14 +178,27 @@ The Monero node addresses the page is given look like `http://127.0.0.1:8780/mon
 
 Besides `/config.json` the page reads `/release.json` from the bundle: which recorded build the served files are. See [Checking it works](checking-it-works.md#the-release-panel).
 
-## Three settings that are unset on purpose
+## The wallet-key site name, and two settings that are unset on purpose
 
-**`[ui] wallet_key_site`: the site name of the wallet-key mode.** The optional wallet-key mode derives your swap keys from a wallet signature over a message that names one site. That name must be the same for everyone, including people running their own copy, or their keys would differ. **The project owner has not chosen it yet, so it is unset**, and the page shows the wallet-key mode as unavailable; the recovery file works as always. Do not invent a value:
+**`[ui] wallet_key_site`: the site name of the wallet-key mode. Default `immortalswap.io`.** The optional wallet-key mode derives your swap keys from a wallet signature over a message that names one site. The project's site is immortalswap.io, and that name is the default **on every copy, including one you run yourself**. This is deliberate: the name is part of the keys, so only the same name gives the same keys. With it, a wallet that used the mode on one copy can resume its swaps on any other.
 
-- the name is part of every derived key, so **changing it later changes every derived key**. Swaps opened under one name can only be reached again under that name, or with a recovery file;
+(Nothing is deployed yet. The name is fixed now so that keys do not change later; it does not mean a site is live at that address.)
+
+What you see on a self-hosted copy:
+
+| How you open your copy | The wallet-key mode |
+| --- | --- |
+| `http://127.0.0.1:8780/` or `http://localhost:8780/` (the bundle's default) | **Available, with no extra warning.** The page treats a copy on your own machine as yours. The message your wallet shows still says "Sign this only on immortalswap.io"; that is the fixed name, not a mistake. |
+| Any other host name or address: your own domain, or the machine's network address | **Available, with a warning** before the signature is requested: "This page is served from (your host), not from immortalswap.io. The message you are about to sign names immortalswap.io; only continue if you run this copy yourself." Continue only if the copy really is yours. |
+| With a wallet that cannot sign messages, or on Ethereum | Unavailable. The mode needs a Solana wallet that supports message signing. |
+| With `wallet_key_site = ""` | Unavailable: you switched it off on your copy. The recovery file works as always. |
+
+Do not change the name to anything else:
+
+- **changing it changes every derived key.** Swaps opened under one name can only be reached again under that name, or with a recovery file;
 - a name that is not the project's makes your wallet sign a message that no other copy of the software uses.
 
-When the project publishes the name, set it here (a host name only, such as `swap.example.org`). See [Who sees what](who-sees-what.md#the-wallet-key-mode-and-phishing) for the risk of that mode.
+The mode is optional and off until you choose it; the recovery file remains the default. See [Who sees what](who-sees-what.md#the-wallet-key-mode-and-phishing) for its risk.
 
 **`[ui] hosted_watcher_url`: a watcher offered to every visitor.** Unset: the page offers no site watcher. It is meant for someone who runs the page for other people and also runs a watcher for them. On your own machine leave it unset.
 

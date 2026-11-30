@@ -11,7 +11,7 @@ This guide shows how to run the complete taker web interface yourself: the page,
 
 ## Why run it yourself
 
-When you use somebody else's site, that site's operator sees your IP address, sees which maker you contact and when, and controls the code your browser runs. When you run the bundle on your own machine, the page comes from your own disk and the relay and the Tor client are yours, so nobody on the relay side learns your IP address or your message timing.
+When you use somebody else's site (the project's own will be immortalswap.io; nothing is deployed there yet), that site's operator sees your IP address, sees which maker you contact and when, and controls the code your browser runs. When you run the bundle on your own machine, the page comes from your own disk and the relay and the Tor client are yours, so nobody on the relay side learns your IP address or your message timing.
 
 Running it yourself does **not** hide you from your Solana RPC provider or from the Monero nodes you use, unless those are also yours. [Who sees what](who-sees-what.md) lists this for each way of running the interface.
 

@@ -21,7 +21,7 @@ const pages = readdirSync(docsDir).filter((f) => f.endsWith('.md')).sort();
 const REQUIRED: Record<string, string[]> = {
   'README.md': ['Running the swap interface on your own machine', 'Read this first', 'What you run', 'Pages'],
   'quick-start.md': ['Quick start', 'Prerequisites', 'The one command', 'The local address to open', 'Tor', 'With containers'],
-  'configuration.md': ['Configuration reference', 'Where settings come from', 'Settings file', 'Other environment variables', 'Watcher settings', 'Settings in the browser', 'Three settings that are unset on purpose'],
+  'configuration.md': ['Configuration reference', 'Where settings come from', 'Settings file', 'Other environment variables', 'Watcher settings', 'Settings in the browser', 'The wallet-key site name, and two settings that are unset on purpose'],
   'safe-defaults.md': ['Safe defaults', 'What is on by default', 'What the defaults do not protect'],
   'exposing-the-relay.md': [
     'Exposing the relay publicly',
@@ -49,7 +49,7 @@ const REQUIRED: Record<string, string[]> = {
   'checking-it-works.md': ['Checking it works', 'The status command', 'The Status page', 'The release panel'],
   'troubleshooting.md': ['Troubleshooting', 'Tor unreachable', 'The fallback to on-chain messaging', 'RPC rate limits', 'A Monero node out of sync, or nodes disagreeing', '"The protocol is not open yet", and other limits', 'The program hash does not match'],
   'backups-and-upgrades.md': ['Backups and upgrades', 'Where swap state and recovery files live', 'Upgrades', 'If a swap is in progress and you cannot wait'],
-  'makers.md': ['For makers', 'Running the daemon', 'Running the console', 'Keys', 'Backups', 'What a missed deadline costs', 'Beta limits', 'Letting takers pause a swap', 'A watcher for the daemon', 'The priority fee bound'],
+  'makers.md': ['For makers', 'Running the daemon', 'Running the console', 'Keys', 'Backups', 'What a missed deadline costs', 'Beta limits', 'Letting takers pause a swap', 'A watcher for the daemon', 'The priority fee bound', 'Refilling inventory: the wXMR bridge by default', 'What the default does', 'Every refill waits for your approval', "The bridge's terms", 'The risks', 'Switching it off, or adding other venues'],
   'watcher.md': [
     'Running a watcher',
     'What it is for',
@@ -153,7 +153,7 @@ describe('docs/self-hosting', () => {
 
   it('documents the unset wallet-key site, the served files and the amendment items a user meets', () => {
     const cfg = page('configuration.md');
-    for (const phrase of ['**The project owner has not chosen it yet, so it is unset**', '**changing it later changes every derived key**', 'shows the wallet-key mode as unavailable', '`/release.json`', '`/config.json`', '`[ui] hosted_watcher_url`', 'pinned by the release'])
+    for (const phrase of ['Default `immortalswap.io`', '**on every copy, including one you run yourself**', '**Available, with no extra warning.**', '**Available, with a warning**', 'only continue if you run this copy yourself', '**changing it changes every derived key.**', 'it does not mean a site is live at that address', '`/release.json`', '`/config.json`', '`[ui] hosted_watcher_url`', 'pinned by the release'])
       expect(cfg, phrase).toContain(phrase);
     const who = page('who-sees-what.md');
     for (const phrase of [
@@ -161,8 +161,8 @@ describe('docs/self-hosting', () => {
       'Nothing on Solana or Ethereum links either address to the Monero side',
       '**Anyone who obtains that signature can take XMR you have not yet collected and act on your open swaps.**',
       'A phishing site only has to get you to sign the same message once.',
-      '**Sign it only on that site, or on a copy you run yourself.**',
-      'it shows as **unavailable**',
+      '**Only sign this message on immortalswap.io, or on a copy you run yourself.**',
+      '(Nothing is deployed at that address yet.)',
     ])
       expect(who, phrase).toContain(phrase);
     const trouble = page('troubleshooting.md');
@@ -173,6 +173,30 @@ describe('docs/self-hosting', () => {
     const makers = page('makers.md');
     for (const phrase of ['`freeze_window_hours`', '17 times longer', '`deny_watchers`', '`refuse_watchers = true`', '`[solana].max_priority_fee_microlamports`', '5,000,000', '**It is a mitigation, not a guarantee.**', '**Do not run the watcher on the daemon', 'the protocol is not open'])
       expect(makers, phrase).toContain(phrase);
+    for (const phrase of [
+      '**No refill has ever been run against the live bridge from this code.**',
+      '0.1% in each direction',
+      '0.1 XMR in each direction',
+      'after 10 Monero confirmations',
+      'can be cancelled after an on-chain waiting period',
+      'Published daily',
+      'after 6 minutes without an update',
+      '**does nothing until you approve it**',
+      '**Custody.**',
+      '**Thin pools.**',
+      '**Refills are public.**',
+      'link your Solana wallet to your Monero destination',
+      'enabled = false',
+      '**not verified independently**',
+    ])
+      expect(makers, phrase).toContain(phrase);
+    // The terms are DESIGN's, and the interface file the page names is in the repository.
+    const design = readFileSync(path.join(repoDir, 'docs/DESIGN.md'), 'utf8');
+    for (const term of ['0.1% in each direction', '0.1 XMR in each direction', 'after 10 Monero confirmations', 'after 6 minutes without an update', 'Published daily']) expect(design, term).toContain(term);
+    expect(existsSync(path.join(repoDir, 'packages/rebalancer/vendor/wxmr_bridge.json'))).toBe(true);
+    // The project's site is named, never as a live address: no URL under it appears anywhere in the docs.
+    for (const name of pages) expect(page(name), name).not.toMatch(/https?:\/\/[a-z0-9.-]*immortalswap\.io|immortalswap\.io\//);
+    expect(page('README.md')).toContain('immortalswap.io; nothing is deployed there yet');
     // The wording quoted from the page is the page's own.
     const web = (rel: string): string => readFileSync(path.join(repoDir, 'apps/web/src', rel), 'utf8');
     expect(web('lib/caps.ts')).toContain('The protocol is not open yet');
@@ -302,7 +326,7 @@ describe('docs/self-hosting', () => {
       for (const m of text.matchAll(/https?:\/\/([A-Za-z0-9.-]+)/g)) {
         const host = m[1]!;
         // Loopback, the schema namespace, and names under the reserved documentation domain.
-        expect(host === '127.0.0.1' || host === 'localhost' || host === 'json-schema.org' || host.endsWith('.example.org'), `${file}: ${m[0]}`).toBe(true);
+        expect(host === '127.0.0.1' || host === 'localhost' || host === 'json-schema.org' || host.endsWith('.example.org') || host === 'wxmr.io', `${file}: ${m[0]}`).toBe(true);
       }
     }
   });

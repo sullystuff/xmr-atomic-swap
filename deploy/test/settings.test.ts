@@ -181,6 +181,8 @@ describe('every documented setting is real', () => {
     expect(() => loadSettings({ toml: '[ui]\npoll_ms = 50' })).toThrow(/from 1000 to 60000/);
     // The wallet-key site is a host name and nothing else; it is part of every derived key.
     for (const bad of ['https://swap.example.org', 'swap.example.org:443', 'swap.example.org/app', 'Swap.Example.org', 'localhost']) expect(() => loadSettings({ env: { XMRSWAP_UI_WALLET_KEY_SITE: bad } }), bad).toThrow(/wallet_key_site/);
+    expect(loadSettings().ui.walletKeySite).toBe('immortalswap.io');
+    expect(loadSettings({ env: { XMRSWAP_UI_WALLET_KEY_SITE: '' } }).ui.walletKeySite).toBe('');
     expect(() => loadSettings({ env: { XMRSWAP_UI_HOSTED_WATCHER_URL: 'watcher.example.org' } })).toThrow(/hosted_watcher_url/);
     expect(() => loadSettings({ env: { XMRSWAP_UI_HOSTED_WATCHER_URL: 'https://user:pw@swap.example.org' } })).toThrow(/hosted_watcher_url/);
     expect(() => loadSettings({ toml: '[relay]\nmonero_nodes = ["http://user:pw@node.example:18081"]' })).toThrow(/credentials/);

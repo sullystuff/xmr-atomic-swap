@@ -28,7 +28,7 @@ function describe(s: BundleSettings): string[] {
     `ui.dist            ${s.ui.dist}`,
     `ui.releases        ${s.ui.releases}`,
     `ui.public_origin   ${s.ui.publicOrigin || '(same as listen)'}`,
-    `wallet-key site    ${s.ui.walletKeySite || '(unset: the wallet-key mode shows as unavailable)'}`,
+    `wallet-key site    ${s.ui.walletKeySite || '(empty: the wallet-key mode is switched off on this copy)'}`,
     `site watcher       ${s.ui.hostedWatcherUrl || '(none)'}`,
     `own watcher via    ${s.ui.watcherUpstream ? `${s.ui.watcherUpstream} (forwarded from /watch/)` : '(none)'}`,
     `watcher service    ${Object.keys(s.watcherTable).length ? 'configured in [watcher]; started only by "run watcher start"' : 'not configured'}`,

@@ -108,23 +108,42 @@ describe('the static web UI', () => {
       programId: PROGRAM_ID,
       contract: '',
       pollMs: 4000,
+      walletKeySite: 'immortalswap.io',
     });
     // The Monero addresses follow the name the browser used, so they stay same-origin.
     const viaLocalhost = await call(s.bundle.port, '/config.json', { headers: { host: `localhost:${s.bundle.port}` } });
     expect(viaLocalhost.json().moneroNodes).toEqual([`http://localhost:${s.bundle.port}/monero/0`, `http://localhost:${s.bundle.port}/monero/1`]);
   });
 
-  it('leaves the wallet-key site and the site watcher unset unless the operator sets them', async () => {
-    const unset = await stack();
-    const cfg = (await call(unset.bundle.port, '/config.json')).json();
-    // Unset by default: the owner has not chosen a site name, and no watcher is offered.
-    expect(cfg).not.toHaveProperty('walletKeySite');
+  it("serves the project's wallet-key site name by default, the same on every copy, and no site watcher", async () => {
+    const byDefault = await stack();
+    const cfg = (await call(byDefault.bundle.port, '/config.json')).json();
+    // The name is the protocol's own constant, so a self-hosted copy derives the same keys as the official site.
+    expect(cfg.walletKeySite).toBe('immortalswap.io');
+    const protocol = (await import('@xmrswap/protocol')) as { WALLET_KEY_SITE: string };
+    // Until the protocol package carries the owner's choice it holds a placeholder under the reserved ".example" name; any other value must equal the bundle's.
+    if (!protocol.WALLET_KEY_SITE.endsWith('.example')) expect(protocol.WALLET_KEY_SITE).toBe(cfg.walletKeySite);
     expect(cfg).not.toHaveProperty('hostedWatcherUrl');
     // The pinned Ethereum chain id is always served.
     expect(cfg.ethereumChainId).toBe(1);
 
-    const set = await stack({ XMRSWAP_UI_WALLET_KEY_SITE: 'swap.example.org', XMRSWAP_UI_HOSTED_WATCHER_URL: 'https://swap.example.org/watcher/', XMRSWAP_UI_ETHEREUM_CHAIN_ID: '11155111' });
-    expect((await call(set.bundle.port, '/config.json')).json()).toMatchObject({ walletKeySite: 'swap.example.org', hostedWatcherUrl: 'https://swap.example.org/watcher', ethereumChainId: 11155111 });
+    // On a self-hosted copy the page asks for the signature without a warning on loopback, and with one on any other host.
+    const sdk = (await import('@xmrswap/sdk')) as { walletKeySiteProblem(host: string, site: string): string | null };
+    for (const host of ['127.0.0.1:8780', 'localhost:8780', '[::1]:8780', 'immortalswap.io']) expect(sdk.walletKeySiteProblem(host, cfg.walletKeySite), host).toBeNull();
+    for (const host of ['swap.example.org', '192.168.1.20:8780', 'immortalswap.io.example.org']) {
+      const warning = sdk.walletKeySiteProblem(host, cfg.walletKeySite);
+      expect(warning, host).toContain(`This page is served from ${host}, not from immortalswap.io.`);
+      expect(warning, host).toContain('only continue if you run this copy yourself');
+    }
+
+    // An operator can switch the mode off (the key is then absent and the page shows the mode as unavailable), and set the rest.
+    const off = await stack({ XMRSWAP_UI_WALLET_KEY_SITE: '', XMRSWAP_UI_HOSTED_WATCHER_URL: 'https://swap.example.org/watcher/', XMRSWAP_UI_ETHEREUM_CHAIN_ID: '11155111' });
+    const offCfg = (await call(off.bundle.port, '/config.json')).json();
+    expect(offCfg).not.toHaveProperty('walletKeySite');
+    expect(offCfg).toMatchObject({ hostedWatcherUrl: 'https://swap.example.org/watcher', ethereumChainId: 11155111 });
+    const web = (await import(/* @vite-ignore */ new URL('../../apps/web/src/lib/walletkey.ts', import.meta.url).pathname)) as { walletKeyUnavailable(site: string, wallet: unknown): string | null };
+    expect(web.walletKeyUnavailable('', { signMessage: () => {} })).toBe('no-site');
+    expect(web.walletKeyUnavailable(cfg.walletKeySite, { signMessage: () => {} })).toBeNull();
   });
 
   it('serves every file the page reads beside itself: config.json and release.json', async () => {

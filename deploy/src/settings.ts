@@ -53,6 +53,12 @@ export interface SettingDef {
  */
 export const LOCAL_RATE_LIMIT = { requests_per_minute: 6000, bytes_per_minute: 1024 * 1024 * 1024 } as const;
 
+/**
+ * The project's site name (owner decision). It is the `SITE` of the wallet-key message; a test
+ * holds it to `WALLET_KEY_SITE` of `@xmrswap/protocol`. Nothing is deployed there yet.
+ */
+export const OFFICIAL_SITE = 'immortalswap.io';
+
 /** Every setting of the bundle, in file order. */
 export const SETTINGS: readonly SettingDef[] = [
   {
@@ -138,10 +144,10 @@ export const SETTINGS: readonly SettingDef[] = [
     table: 'ui',
     key: 'wallet_key_site',
     env: 'XMRSWAP_UI_WALLET_KEY_SITE',
-    defaultToml: '""',
-    defaultNote: 'unset: the project owner has not chosen the name, and the wallet-key mode shows as unavailable',
+    defaultToml: JSON.stringify(OFFICIAL_SITE),
+    defaultNote: "the project's site name; the same on every copy, on purpose",
     effect:
-      'The site name written into the message a wallet signs in the optional wallet-key mode, for example "swap.example.org" (a host name only: no https://, no port, no path). Every key of that mode is derived from the signature of that message, so the name is part of the keys: changing it later changes every derived key, and swaps opened under the old name can then only be reached with the old name or a recovery file. Leave it unset unless the project has published the name; while it is unset the page offers only the recovery file.',
+      'The site name written into the message a wallet signs in the optional wallet-key mode (a host name only: no https://, no port, no path). Every key of that mode is derived from the signature of that message, so the name is part of the keys. It is deliberately the same on the official site and on every self-hosted copy, so that your wallet derives the same keys wherever you use it. Do not change it: a different name gives different keys, and swaps opened under one name can only be reached again under that name or with a recovery file. Set it to "" to switch the wallet-key mode off on your copy.',
   },
   {
     table: 'ui',
@@ -664,7 +670,7 @@ export const PAGE_SETTINGS: readonly PageSettingDef[] = [
   { key: 'theme', defaultJson: '"system"', bundle: null, effect: 'Appearance: `system`, `light` or `dark`.' },
   { key: 'pollMs', defaultJson: '4000', bundle: '`[ui] poll_ms`', effect: 'How often the page re-reads chain state, in milliseconds. Raise it if your RPC provider rate-limits you.' },
   { key: 'sweepMaxFee', defaultJson: '""', bundle: null, effect: 'Override of the Monero sweep fee cap, in piconero. Empty uses the protocol cap. For test networks only.' },
-  { key: 'walletKeySite', defaultJson: '""', bundle: '`[ui] wallet_key_site`, when it is set', effect: 'The site name in the wallet-key message. Empty means the owner has not chosen it: the wallet-key mode is shown as unavailable.' },
+  { key: 'walletKeySite', defaultJson: '""', bundle: '`[ui] wallet_key_site` (default `"immortalswap.io"`); left out when that is set to ""', effect: 'The site name in the wallet-key message. Empty switches the wallet-key mode off: the page shows it as unavailable.' },
   { key: 'hostedWatcherUrl', defaultJson: '""', bundle: '`[ui] hosted_watcher_url`, when it is set', effect: "The watcher this site offers to its visitors. Empty means none." },
   { key: 'watcherUrl', defaultJson: '""', bundle: "the page's own address, when `[ui] watcher_upstream` is set", effect: 'A watcher you run yourself. You enter it on the Settings page; it is offered when you open a swap whose offer allows a pause.' },
   { key: 'watcherKey', defaultJson: '""', bundle: null, effect: "The Solana key your own watcher must answer with. If set, a watcher at that address answering with another key is refused." },

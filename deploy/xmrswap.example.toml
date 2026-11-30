@@ -67,14 +67,15 @@ monero_network = "mainnet"
 # Environment: XMRSWAP_UI_OWN_NODE
 own_node = false
 
-# The site name written into the message a wallet signs in the optional wallet-key mode, for
-# example "swap.example.org" (a host name only: no https://, no port, no path). Every key of that
-# mode is derived from the signature of that message, so the name is part of the keys: changing it
-# later changes every derived key, and swaps opened under the old name can then only be reached
-# with the old name or a recovery file. Leave it unset unless the project has published the name;
-# while it is unset the page offers only the recovery file.
-# Environment: XMRSWAP_UI_WALLET_KEY_SITE. Default: unset: the project owner has not chosen the name, and the wallet-key mode shows as unavailable.
-wallet_key_site = ""
+# The site name written into the message a wallet signs in the optional wallet-key mode (a host
+# name only: no https://, no port, no path). Every key of that mode is derived from the signature
+# of that message, so the name is part of the keys. It is deliberately the same on the official
+# site and on every self-hosted copy, so that your wallet derives the same keys wherever you use
+# it. Do not change it: a different name gives different keys, and swaps opened under one name can
+# only be reached again under that name or with a recovery file. Set it to "" to switch the
+# wallet-key mode off on your copy.
+# Environment: XMRSWAP_UI_WALLET_KEY_SITE. Default: the project's site name; the same on every copy, on purpose.
+wallet_key_site = "immortalswap.io"
 
 # Address of a watcher service that the page offers to every visitor as "this site's watcher", for
 # example "https://watcher.example.org". The page asks that service for its keys and shows them

@@ -217,6 +217,88 @@ What to know:
 
 Set the bound to the most you would ever knowingly pay when the network is congested, and keep the fee itself low in normal times. A fee that is too low when the network is busy is how deadlines are missed; a bound that is too low is how you are stopped from raising it in time. A change to the fee takes effect without a restart. Whether a change to the bound does was not checked here; restart the daemon after changing it.
 
+## Refilling inventory: the wXMR bridge by default
+
+A maker runs out of one side: after selling XMR it holds SOL, ETH or USDC and needs XMR again. The daemon's rebalancer refills through *venues*. **By default one venue is switched on: the wXMR bridge (wxmr.io). It comes first in the routing order, and every other venue is off.**
+
+**No refill has ever been run against the live bridge from this code.** The adapter was built and tested against the bridge's published program interface (kept in the repository as `packages/rebalancer/vendor/wxmr_bridge.json`) and against recorded and simulated data only. Treat the first real refill as a test: small, watched, and with the approval step left on.
+
+### What the default does
+
+wXMR is a token on Solana that the bridge issues against XMR it holds.
+
+- **To get XMR:** the daemon buys wXMR with USDC or SOL on a Solana exchange, then redeems the wXMR through the bridge, which sends XMR to your inventory wallet. It redeems at once, so that you do not sit on wXMR.
+- **To get rid of XMR (the reverse path):** the daemon sends XMR to the bridge's deposit address for your Solana wallet, waits for the wXMR to be issued, and sells it on the exchange.
+
+Before each refill the daemon prices the whole route (the exchange leg, the bridge fee and network fees) against the reference price, and goes ahead only if the total cost is inside your limit. Otherwise it splits the order into smaller pieces, waits, or stops.
+
+### Every refill waits for your approval
+
+The default mode is `approve`: the daemon works out a refill, shows it in the console with its route, size and cost, and **does nothing until you approve it**. It does not move funds on its own.
+
+The other modes are `alert` (it only tells you a refill is due) and `auto` (it refills without asking). Do not switch to `auto` before you have approved several refills yourself and seen them arrive.
+
+### The bridge's terms
+
+These are the bridge's own published terms as the project's design document records them. They are the bridge operator's to change, and they were **not verified independently**. Read wxmr.io yourself before relying on them.
+
+| Item | Term |
+| --- | --- |
+| Fee | 0.1% in each direction, charged in wXMR |
+| Minimum | 0.1 XMR in each direction |
+| XMR to wXMR | You send XMR to a reusable deposit address tied to your Solana wallet. The wXMR is issued after 10 Monero confirmations (about 20 minutes) |
+| wXMR to XMR | One Solana transaction that names a Monero address; the bridge then sends the XMR |
+| A redemption that gets stuck | A pending request can be cancelled after an on-chain waiting period. The wXMR comes back; the fee does not |
+| Reserve proofs | Published daily. Anyone can check one with a Monero wallet and a synced node |
+| Liveness | The bridge publishes a heartbeat. It counts as offline after 6 minutes without an update, and the daemon checks this before each refill |
+
+### The risks
+
+- **Custody.** During a redemption your value sits with the bridge operator: you have given up the wXMR and not yet received the XMR. The XMR reserve behind all wXMR is held by the bridge. Its operator is not named, and its documents do not say how the reserve is held, whether issuing or redeeming can be paused, or who can change its program. Redeeming at once keeps this exposure to the length of one redemption, but does not remove it. If the bridge fails mid-redemption, the cancel path returns wXMR, which is then worth what the bridge is worth.
+- **Thin pools.** The exchange pools for wXMR are small. A large refill moves the price against you, so large refills are split into pieces or simply cannot be done at your cost limit. Do not size your offers on the assumption that inventory can always be refilled quickly.
+- **Refills are public.** The bridge's records link your Solana wallet to your Monero destination, with the amount and the time. Anyone can read them. A maker's Solana identity is public anyway; this ties it to a Monero address.
+
+### The settings
+
+In the maker file, under `[rebalance]` (all of this can also be set in the console):
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `[rebalance] mode` | `"approve"` | `"approve"`, `"alert"` or `"auto"`, as above |
+| `[rebalance] max_cost_pct` | not set | The largest total cost of a refill against the reference price, in percent. **Set it.** With no limit, an approved refill runs at whatever the route costs; `config:check` warns about this |
+| `[rebalance] max_in_transit_usd` | not set | The most value allowed to be on its way through venues at once. Set it |
+| `[rebalance] test_transfer_usd` | `0` | Size of a small test transfer sent first to a new venue or address. Set it above zero |
+| `[rebalance.venues.wxmr_bridge] enabled` | `true` | The bridge venue |
+| `[rebalance.venues.wxmr_bridge] max_cost_pct` | the global value | A cost limit for this venue alone |
+| `[rebalance.venues.wxmr_bridge] max_piece_pct_of_pool` | | The largest piece of one order, as a share of the exchange pool's depth |
+| `[rebalance.venues.wxmr_bridge] max_wxmr_held` | | The most wXMR the daemon may hold at any time |
+| `[rebalance.venues.wxmr_bridge] redeem_immediately` | | Redeem bought wXMR at once |
+| `[rebalance.venues.wxmr_bridge] require_heartbeat` | | Refuse a refill while the bridge's heartbeat is stale |
+| `[rebalance.venues.wxmr_bridge] reserve_proof_check_above_xmr` | | Check the bridge's latest reserve proof before a refill above this size |
+| `[rebalance.venues.wxmr_bridge] stalled_redeem_minutes` | | After this long without the XMR arriving, cancel the redemption |
+| `[rebalance.routing] priority` | the bridge first | The order in which enabled venues are tried |
+
+Refills pay out only to addresses on the allow-list (`[rebalance.allowlist]`), which by default holds your own inventory wallet and your operator and payout addresses.
+
+Where no default is shown above, the daemon's own configuration check is the reference for the value in effect. It prints every rebalancing warning for your file:
+
+```sh
+pnpm --filter @xmrswap/daemon run config:check /full/path/to/maker.toml
+```
+
+### Switching it off, or adding other venues
+
+To use no venue at all, so that the daemon never proposes a refill through the bridge:
+
+```toml
+[rebalance.venues.wxmr_bridge]
+enabled = false
+```
+
+With every venue off, the daemon still tells you when inventory is low, and you refill by hand and record it in the console.
+
+To add another venue, enable it and give it its credentials through environment variables (never in the file): a centralised exchange on your own account under `[rebalance.venues.exchange]`, or an instant-swap service under `[rebalance.venues.changenow]`, `[rebalance.venues.fixedfloat]`, `[rebalance.venues.stealthex]` or `[rebalance.venues.houdiniswap]`. Then put the venues in the order you want under `[rebalance.routing] priority`, or set `choose = "best_quote"` to take the best net quote among them. Each of those holds your funds for the length of a refill and has its own limits and reviews; none of them has been used against its live service from this code either.
+
 ## Tor for makers
 
 With on-chain messaging the daemon needs no inbound connection and no Tor. To also accept messages over Tor, enable `[tor]` in the maker file and add an onion service to **your own** Tor client's configuration. The daemon prints the two lines to add:

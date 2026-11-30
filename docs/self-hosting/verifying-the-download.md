@@ -291,7 +291,7 @@ The page and the relay act on one Solana program and one Ethereum contract. The 
 
    If it prints `warn  Program id differs from the one this release pins`, stop: the settings file or the environment overrides the program id. Remove `program_id` from `deploy/xmrswap.toml` and unset `RELAY_PROGRAM_ID`.
 
-Once the project publishes a program id, compare with at least two independent sources (for example the project's announcement and a block explorer page for the program), and compare the whole string, not just the first and last characters.
+The project's site is immortalswap.io. Nothing is deployed and nothing is published there yet, so today there is no published program id to compare with. Once the project publishes one, compare with at least two independent sources (for example the project's announcement and a block explorer page for the program), and compare the whole string, not just the first and last characters.
 
 The page takes the program id, the contract address and the Ethereum chain id from the bundle at every load. If you ever changed one of them on the page's Settings page, that field is marked "Changed in this browser"; press "Use the site's value" unless you are testing.
 

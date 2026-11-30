@@ -28,7 +28,7 @@ You choose one on the page's Settings page, under "Connection mode". The bundle 
 
 | Mode | Who runs the relay | Who learns your IP address through the message channel | Use it when |
 | --- | --- | --- | --- |
-| Hosted | The operator of the site you are using | That operator | Convenience matters most to you |
+| Hosted | The operator of the site you are using (for the project's own site, immortalswap.io, the project) | That operator | Convenience matters most to you |
 | Self-hosted | You, on your own machine | Nobody on the relay side | You want no third party in the path. This is what the bundle sets up |
 | Tor Browser, direct | Nobody: no relay | Nobody | You already use Tor Browser. It needs makers to accept requests from the page directly, and it is **untested** |
 | On-chain only | Nobody: no relay | Your Solana RPC provider, which sees each message being posted | You have no Tor, or the maker lists no onion address. Solana swaps only. Each message costs a transaction fee, and who messaged whom, and when, is public on-chain (the content stays encrypted) |
@@ -38,6 +38,8 @@ You choose one on the page's Settings page, under "Connection mode". The bundle 
 "Sees" means the party can observe it if it chooses to; it does not mean it keeps a record.
 
 ### Using someone else's site (hosted page, hosted relay)
+
+This is what using the project's site, immortalswap.io, will be once it exists; nothing is deployed there yet. It is the same for any other site that runs this software for you.
 
 | Party | What it sees |
 | --- | --- |
@@ -113,12 +115,15 @@ So a fresh payout address keeps the proceeds out of the wallet you connected. It
 
 ## The wallet-key mode and phishing
 
-By default your swap keys come from a recovery file. The optional wallet-key mode derives them instead from one signature made by your wallet over a fixed message, so that the wallet alone can resume your swaps on any device. It is off by default, and in this version it shows as **unavailable**, because the project owner has not yet chosen the site name that the message must contain (`[ui] wallet_key_site` in the [configuration reference](configuration.md)).
+By default your swap keys come from a recovery file. The optional wallet-key mode derives them instead from one signature made by your wallet over a fixed message, so that the wallet alone can resume your swaps on any device. It is off until you choose it.
 
-When it becomes available, know its one large risk:
+The message names the project's site, **immortalswap.io**, and it names that site on every copy of the software, including one you run yourself, so that the same wallet gives the same keys everywhere. (Nothing is deployed at that address yet.)
+
+Know the mode's one large risk:
 
 - **Anyone who obtains that signature can take XMR you have not yet collected and act on your open swaps.** The signature is the key. A phishing site only has to get you to sign the same message once.
-- The message names one site. **Sign it only on that site, or on a copy you run yourself.** A page served from any other address warns you before asking; do not continue past that warning on a page you do not run.
+- **Only sign this message on immortalswap.io, or on a copy you run yourself.** On a copy opened at `127.0.0.1` or `localhost` the page asks without further warning. On any other address the page warns you first that it is not immortalswap.io; do not continue past that warning on a page you do not run.
+- A look-alike address is the obvious attack. Check the address bar letter by letter before signing; the message naming immortalswap.io proves nothing about the page that is asking.
 - Wallets show the message before signing. Read it. A request to sign "unlock your XMR swap keys" on a site you did not open for swapping is an attack.
 - The signature is never sent anywhere or stored by the page. That does not help if you sign it for an attacker's page.
 - If you lose the wallet, you lose access to those swaps, unless you also exported a recovery file. The page offers "Export recovery file" in this mode; use it.
