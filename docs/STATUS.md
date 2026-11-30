@@ -1,28 +1,30 @@
 # Status
 
-2026-11-23.
+2026-11-29.
 
-Everything in the design is built: the core crate, the Solana program, the Ethereum contract, the SDK, the maker daemon and console, the taker web UI, the relay, the rebalancer and the self-hosting bundle, and the end-to-end suite that runs them together on local test chains is green. **None of it has been audited and none of it has ever run on a live network**: no deployment, no real Tor, no real venue, no real Monero outside a private regtest. It is an experimental system that passes its own tests; it is not ready to hold anyone's money.
+Everything in the design and in Amendment 1 (beta caps, fresh payout address, wallet-derived key, model checking, a checkable build, and the watcher with its keyless freeze) is built, and the end-to-end suite that runs all of it together on local test chains is green. **None of it has been audited and none of it has ever run on a live network**: no deployment, no real Tor, no real venue, no real Monero outside a private regtest. It is an experimental system that passes its own tests and proofs; it is not ready to hold anyone's money.
 
 ## What is built
 
-The repository records no per-package test totals, so none are given here; the figures below are the ones its own records state.
-
 | Package | What it is | Recorded evidence |
 | --- | --- | --- |
-| `crates/swap-core` | All cryptography and encodings, the Monero sweep, the reference state machine, the vector generator | Vectors regenerate identically; the model has a hand-written table test and a property test of the no-race rule |
-| `packages/core-wasm`, `packages/protocol` | The core for Node and browsers; types, constants, codecs | The wasm build matches the native results on every vector; codecs are checked byte for byte against Anchor's |
-| `solana/` | The Solana program | Replays all 405 Solana rows of `transitions.json` and every sequence, with SOL and with USDC, in-process on LiteSVM; no row skipped or special-cased |
-| `ethereum/` | The Ethereum contract (one proxy, an implementation, two linked libraries) | Replays its 399 rows with no special cases; storage layout pinned slot by slot |
+| `crates/escrow-logic` | The pure escrow rules (gates, payout plans, cap accounting, amount arithmetic, byte validators) shared by the reference model and the Solana program | Kani proofs (below); the model's table and property tests |
+| `crates/swap-core` | Cryptography and encodings, the Monero sweep, the reference model on `escrow-logic`, the vector generator | Vectors regenerate identically |
+| `packages/core-wasm`, `packages/protocol` | The core for Node and browsers; types, constants, codecs | The wasm build matches the native results on every vector |
+| `solana/` | The Solana program, now calling `escrow-logic` for every rule | Replays every Solana row and sequence of the vectors with SOL and USDC, in-process; an invariant-3 walk of 51 exit paths under every switch |
+| `ethereum/` | The Ethereum contract (one proxy, an implementation, two linked libraries) | Replays its vectors with no special cases; storage layout pinned slot by slot; stateful invariants; an exit walk under 8 switch settings |
 | `tools/svm-rpc` | Test-only JSON-RPC facade over an in-memory LiteSVM | Rust tests and a web3.js suite |
-| `packages/sdk` | Chain clients, Monero verification, taker and maker decision flows, router | Unit suite replays the vectors through the core; integration suite against the built program, contract and regtest found no bug in them |
+| `packages/sdk` | Chain clients, Monero verification, taker, maker and watcher decision flows, router, wallet-derived key | Unit suite replays the vectors through the core; integration suite against the built program, contract and regtest, with a gas matrix |
 | `packages/relay` | Tor relay and allow-listed Monero proxy | Unit tests against a fake SOCKS server |
 | `packages/rebalancer` | Venue adapter interface, router, six adapters | Unit tests against hand-written fixtures only |
-| `packages/daemon` | The maker daemon | Unit tests including a crash matrix; an integration test of four full swaps |
-| `apps/console` | The maker console | Component tests against a mock daemon; the daemon's API-contract test passes against its client |
+| `packages/daemon` | The maker daemon | Unit tests including a crash matrix (with frozen swaps); an integration test of full swaps |
+| `packages/watcher` | The watcher service: view-only lock verification and one permitted call, `freeze` | Unit tests on fakes plus the real program and contract; an integration run with real XMR on regtest |
+| `apps/console` | The maker console | Component tests against a mock daemon held to the daemon's contract |
 | `apps/web` | The taker web UI | Component tests; browser tests on Solana against `svm-rpc` and regtest |
-| `tests/e2e` | End-to-end suite | 31 scenario ids: 19 covered, 9 partly, 2 package-only, 1 not covered (`tests/e2e/COVERAGE.md`) |
-| `deploy`, `docs/self-hosting` | Self-hosting bundle and documentation | Acceptance test on loopback fakes, including the Status page in Chromium |
+| `tests/e2e` | End-to-end suite | 41 scenario ids (`tests/e2e/COVERAGE.md`); see below |
+| `deploy`, `docs/self-hosting` | Self-hosting bundle, release and verify tooling, documentation | Acceptance test on loopback fakes; a double build of the current commit compared |
+| `releases/` | Release records (today one development snapshot) | Checked by `run verify` |
+| `scripts/` | Rootless Docker set-up for the program build | Used for the snapshot's program hash |
 
 ## Test counts
 
@@ -43,39 +45,53 @@ Counts from the integrator's own re-runs on 2026-11-23, after the last change to
 | `apps/web` | unit and build | 108 pass; browser 6 pass (author's figure; 5 re-run earlier) |
 | `deploy` | acceptance | 79 pass |
 | `tests/e2e` | full system | 74 pass in 19.0 min, no known failures |
+| `crates/escrow-logic` | `cargo test -p escrow-logic` | (to be filled) |
+| `crates/escrow-logic`, `crates/swap-core` | `cargo kani` (about 40 minutes) | (to be filled; the package's record says 53 harnesses, 53 proved) |
+| `ethereum` | Halmos, `test/Symbolic.t.sol` (not in acceptance) | (to be filled; the package's record says 11 of 13 proved, 2 solver timeouts) |
+| `packages/watcher` | unit, with the real program and contract | (to be filled) |
+| `packages/watcher` | integration (regtest) | (to be filled) |
+| `deploy` | determinism (`run test:determinism`) | (to be filled) |
+
+The rows above the six new ones are the figures of 2026-11-23 and predate Amendment 1; the integrator replaces them after the current run. The end-to-end suite was reported at 109 scenarios on Amendment 1 by the package's author.
 
 ## What is proven, and how
 
-- **Both contracts implement the same state machine.** Each replays the vectors generated from one reference model, row by row and in multi-step sequences, including the second either side of every deadline, parked payouts and zero deposits.
-- **The cryptography agrees across implementations.** Rust, wasm, the Solana program, Solidity, viem and `cast` produce the same bytes on the shared vectors (key derivation, proofs of knowledge, twin keys, Merkle pool, EIP-712, notice and envelope encryption).
-- **The SDK drives the real program and contract.** Its integration suite runs against the built program, the contract on anvil and real XMR on a two-node regtest: every refusal it predicted was the one given, and balances matched to the unit.
-- **The whole system completes and unwinds swaps.** The end-to-end suite runs the real daemon, relay, built UIs in Chromium, the program, the contract and regtest Monero together. Covered at system level (19 scenarios): happy paths in both directions on all four markets, approval modes, advance approvals, every row of the design's refund table, the 60-day split, false notices in both directions, pay-or-park, a real duplicate one-time key, daemon crashes, a three-maker large swap and the UI's safety gates. Every scenario checks final balances, where the XMR went, the maker's public counters, and that no process log holds a secret.
-- **The suite found four real bugs** (one in the SDK, one in the console, two in the daemon, including two locks spending the same Monero output). All four are fixed and their tests are now ordinary scenarios.
+- **Both contracts implement the same state machine.** Each replays the vectors generated from one reference model, row by row and in sequences, including the second either side of every deadline, parked payouts, caps boundaries and every exit under hostile switches.
+- **The cryptography agrees across implementations.** Rust, wasm, the Solana program, Solidity, viem and `cast` produce the same bytes on the shared vectors.
+- **The SDK drives the real program and contract**, with real XMR on a two-node regtest; refusals and balances match its predictions.
+- **The whole system completes and unwinds swaps.** End to end, with the real daemon, relay, watcher service, both built UIs in Chromium, the program, the contract and regtest Monero. Of the 31 scenario ids that predate the amendment: 19 covered, 9 partly, 2 package-only, 1 not covered. Of the 10 the amendment added: 8 covered, 2 partly.
+- **Model checking (Kani).** 53 harnesses, 53 proved, over `escrow-logic` and the model: conservation of the escrow on every call; at most one party's secret-bearing call enabled at any instant; an exit for each party from every funded state; no admin or maker switch changes any call but `lock` and `take`; the open value equals the sum of the open swaps; a watcher can only freeze and a freeze never shortens the locker's window; no overflow. Stated bounds: every record the types admit (times within 2^40 s, amounts below 2^124); whole-run properties by induction, with two steps done by hand; sequence cross-checks at 8 calls only for amounts below 2^12, and at 3 calls for the deadline order; exactness of fee and price arithmetic only at widths of 2^8 to 2^24. **Not covered:** curve arithmetic, proofs of knowledge and DLEQ, account handling, token movement, the Solana runtime, the Monero side, and all Solidity. The Solana program is covered only as far as it calls the shared crate.
+- **Kani found three real flaws in the amendment's first text**, all fixed before either chain implemented them: a freeze could shorten the locker's window; one refund gate relied on an ordering it should have enforced; the open-value add could wrap.
+- **Symbolic checks on Ethereum (Halmos).** 11 of 13 proved; two ended in solver timeouts, which is neither proof nor counterexample. The contract's transition gates are not checked symbolically.
+- **Seven bugs found by the end-to-end suite, all fixed:** BUG-1 (SDK) a confirmed refund request was overtaken by setting ready; BUG-2 (console) a save was refused for a configuration the daemon accepts; BUG-3 (daemon) a valid operator instruction was refused during the daemon's own pass; BUG-4 (daemon) two locks could spend the same Monero output; BUG-5 (taker UI) "Deliver to the payout address" never delivered on Solana; BUG-6 (daemon and console) a pool's "averaging window still filling" state never reached the console; BUG-7 (SDK) gas caps were below what two calls need on USDC, refusing valid transactions.
 
 ## What is not proven
 
-- **No audit** of the contracts, the core crate or anything else. The cross-curve DLEQ library (`sigma_fun` 0.9.0) has no independent audit, and the two-address key commitment on Ethereum is this project's own construction.
-- **Never run on any live network.** No devnet, Sepolia or mainnet deployment; mainnet behaviour of the Solana program is inferred from an in-process runtime. No real Tor (a fake SOCKS server stands in). No real venue API. No Monero stagenet or mainnet. No real browser-wallet extension.
-- **The rebalancer and all six venue adapters** are tested against hand-written fixtures only and are outside the end-to-end suite. The wXMR bridge adapter runs on documented assumptions: the bridge's IDL is not in the repository. The Kraken driver is unverified against the live API.
-- **End-to-end gaps** (from `COVERAGE.md`): oversized quotes on request (M-3) were never run at system level; a dishonest maker on Ethereum; a lock replaced by a fork; the Ethereum timing scenario (X-2) at depth 10 (only depth 2 ran); recovery combined with two key rotations; approval-binding races (M-4) and extreme deadlines (B-y) are package tests only; the console's owner-key, key-rotation, rebalancing and inventory-split actions were never driven in a browser.
-- **The bundle's compose file and Dockerfiles have never been built.** Release artifacts are a directory with checksums: no signature, no publication channel.
+- **No audit** of the contracts, the core crates or anything else. The cross-curve DLEQ library (`sigma_fun` 0.9.0) has no independent audit, and the two-address key commitment on Ethereum is this project's own construction.
+- **Never run on any live network.** No devnet, Sepolia or mainnet deployment. No real Tor (a fake SOCKS server stands in). No real venue API. No Monero stagenet or mainnet. No real browser-wallet extension.
+- **The watcher has never run as a hosted service**, against a live chain, or reached through `allowed_origins` rather than the bundle's own forward.
+- **Reproducibility was shown on one machine only.** The program's Docker build matched itself across two directories here; nothing was compared across machines. The local program build is path-dependent, and the wasm build is reproducible only through the release tooling. Release records are unsigned and there is nothing on-chain to compare a hash with.
+- **The rebalancer and all six venue adapters** are tested against hand-written fixtures and are outside the end-to-end suite; no refill has ever run. The wXMR bridge adapter is unchecked against the owner's IDL in the repository. The Kraken driver is unverified against the live API.
+- **End-to-end gaps** (`COVERAGE.md`): oversized quotes on request; a dishonest maker on Ethereum; a lock replaced by a fork; the Ethereum timing scenario at depth 10; recovery combined with two key rotations; the watcher's wrong-freeze and maker-side scenarios on Ethereum; the wallet-derived key on Ethereum (the UI does not offer it); approval-binding races and extreme deadlines (package tests only); the console's owner-key, rotation, rebalancing and split actions in a browser.
 - The browser sweep has run only in Chromium and only on regtest. The next Monero hard fork will require updating the sweep.
 
 ## Risks inherent in the design
 
-These are not defects; they follow from the design and no amount of testing removes them.
+These follow from the design; testing does not remove them.
 
-- **Closed tab.** A taker paying SOL, ETH or USDC whose tab is closed between the refund cutoff and the maker's claim delay loses everything to a maker that posted a false lock notice.
-- **Maker downtime in the sell direction.** A daemon offline for roughly 45 minutes of a funded swap can lose its escrow to a taker's false notice.
-- **False notice, then withhold.** A maker can post a false notice, wait for the refund and withhold the deposit: the taker loses up to 5% (half after 60 days). The maker gains nothing but pays only in reputation.
+- **Closed tab.** A taker paying SOL, ETH or USDC whose tab is closed between the refund cutoff and the maker's claim delay loses everything to a maker that posted a false lock notice. This is mitigated **only** when all of these hold: the offer allows a pause long enough to add time, a watcher acknowledged the swap, the watcher actually freezes, and the taker returns and refunds before the pause ends. What remains: offers without a window (the default); a watcher that is down, late or colluding; a taker away longer than the window (at most 72 hours); and the deposit a refund after a pause can cost.
+- **Maker downtime in the sell direction.** A daemon offline for roughly 45 minutes of a funded swap can lose its escrow to a taker's false notice. The same conditions apply with the maker's own watcher; what remains is an outage longer than the window or a watcher that fails too.
+- **The longer free option a freeze window gives.** With a window, one side can keep the other's funds tied up, free to walk away, for up to the claim delay plus the window instead of the claim delay alone (17 times longer at 24 hours). In the buy direction the maker prices this with the deposit; in the sell direction there is no maker bond, so takers of such offers carry it.
+- **False notice, then withhold.** A maker can post a false notice, wait for the refund and withhold the deposit: the taker loses up to 5% (half after 60 days), the maker pays only in reputation.
 - **The treasury gains from unreleased withholds**, a conflict of interest for whoever controls it.
 - **USDC freeze.** The issuer can freeze the escrow or pause the token mid-swap; atomicity is then lost.
-- **Thin wXMR pool.** The pool is small enough to be pushed off-market cheaply, and refills through it must be split. Since 2026-11-26 the maker may choose it as a primary price source, even the only one; a maker who does relies on the pool's minimum-liquidity and averaging settings and the ordinary guardrails, and the console says so before saving.
-- Also: shallow confirmation depth and Monero reorgs; a compromised browser page; a stolen operator key in the sell direction; secrets that land late; finality stalls; public maker activity; and, until frozen, trust in the upgrade key.
+- **A pool as the only price source.** Since 2026-11-26 a maker may price from a wXMR pool alone; a thin pool can be pushed off-market cheaply by someone who then takes the quote. The daemon warns and averages; it does not prevent it.
+- **The wallet-derived key's phishing exposure.** Anyone who gets the user to sign the same message elsewhere holds every uncollected swap of that wallet; wallets do not tie a message signature to a site.
+- Also: shallow confirmation depth and Monero reorgs; a compromised browser page; a stolen operator key in the sell direction; secrets that land late; finality stalls; a hosted watcher learning each watched swap's Monero transaction; public maker activity; and, until frozen, trust in the upgrade and caps key.
 
 ## Owner decisions outstanding
 
-All 40 items of "Interpretations pending owner sign-off" in `docs/SPEC.md`, numbered as there. None has been signed off.
+All 54 items of "Interpretations pending owner sign-off" in `docs/SPEC.md`, numbered as there. None has been signed off. Those marked **Blocks real use** must be settled before anything real; so must three items outside the list: **the wXMR bridge IDL** has not been supplied, **no licence** has been chosen, and **nobody has been named to hold the admin, upgrade, treasury and owner keys**.
 
 1. Explicit approval on every Ethereum swap ("auto-accept" is the daemon approving after it verifies the taker's proof) **Built:** On.
 2. Ethereum lock-notice window **Built:** 10 min + 20 min finality allowance = 30 min.
@@ -99,11 +115,11 @@ All 40 items of "Interpretations pending owner sign-off" in `docs/SPEC.md`, numb
 20. Sell direction: a notice after the deadline is still accepted, and a maker refund after it always holds the deposit **Built:** Accepted until `T_nl`.
 21. Sell direction: after the expiry anyone can return a stranded take deposit; the maker's escrow is parked for it **Built:** On.
 22. Rejections the maker attributes to unusable taker input or a leaf collision are counted apart from ordinary rejections and left out of the approval rate (the maker's own statement, shown beside the ordinary count) **Built:** On.
-23. Seed derived from a wallet signature **Built:** Not offered.
+23. Seed derived from a wallet signature **Built:** Offered as an option, **off by default** (Amendment 1, section 11.3).
 24. Solana quotes on request are public on-chain accounts paid for by the maker, not signed blobs **Built:** On-chain `Quote` account.
 25. Third parties can never close a settled Solana swap that holds a revealed share; the taker can after 30 days **Built:** As stated.
 26. Zero-amount swaps are refused on both chains (a dust take that rounds to zero would lock the taker's XMR against nothing) **Built:** Refused, `AmountOutOfRange`.
-27. Generic exchange driver **Built:** Kraken (`name = "kraken"`), unverified against the live API.
+27. Generic exchange driver **Built:** Kraken (`name = "kraken"`), unverified against the live API. **Blocks real use:** the exchange driver.
 28. On Ethereum an operator address can serve one maker only; someone can register a record naming another maker's intended operator first, forcing that maker to pick another key **Built:** As built.
 29. Router ranks offers by `price × (1 + dep_bps × withhold rate)` and treats a maker with no history as withholding every time **Built:** As built.
 30. Rebalancer package defaults when a key is absent: alert only, every venue off, floating rate, priority routing, empty allow-list unless the daemon supplies one **Built:** As built.
@@ -117,16 +133,28 @@ All 40 items of "Interpretations pending owner sign-off" in `docs/SPEC.md`, numb
 38. Solana wallets through the Wallet Standard only; no vendor adapters **Built:** As built.
 39. Opposite-side flow is an alert only, and measured refill cost is not fed into the offer deviation automatically **Built:** As built (listed as a follow-up).
 40. Not adopted, for the owner to decide whether to cost: verifying ed25519 directly in the EVM on the taker's refund path, which would remove the taker's DLEQ proof and allow true auto-accept on Ethereum **Built:** Not built.
-
-Separately: the wXMR bridge IDL has not been supplied (`packages/rebalancer/vendor/wxmr_bridge.json`), and no licence has been chosen.
+41. Amendment 1: a fresh deployment starts with caps on and zero, so nothing can open until the admin sets them; caps left on when the configuration is frozen are permanent **Built:** Fail closed.
+42. Amendment 1: the cap values themselves, per asset **Built:** None chosen (the owner sets them at deployment). **Blocks real use:** the cap values, and who holds the admin key that sets them.
+43. Amendment 1: held deposits and parked payouts do not count toward the open value; a direction-B take reserves the maker's whole amount **Built:** As specified.
+44. Amendment 1: only the sell direction gets a payout address; on a claim the take deposit goes to it too; anyone may deliver parked proceeds to it **Built:** As specified.
+45. Amendment 1: the site name inside the wallet-key message (one fixed string for hosted and self-hosted copies) **Built:** Placeholder until chosen. **Blocks real use:** `WALLET_KEY_SITE` is a placeholder; changing it later changes every derived key.
+46. Amendment 1: freeze window per offer, 0 (no watcher) by default, 1 to 72 hours otherwise; unfreezing by setting ready is allowed; the maker may name a watcher in the sell direction, where a refund after a freeze can never hold the take deposit **Built:** As specified.
+47. Amendment 1: whether the site operator runs a hosted watcher (it would see each watched swap's amount, timing and Monero lock transaction) **Built:** Not decided; the software supports it.
+48. The frozen-final time is `max(t_Z + W_z, T_co)`, so a freeze window shorter than the claim delay less the cutoff protects nothing and the UI offers no watcher there **Built:** As built (a correction found by model checking).
+49. Watcher service limits: a watch request at most 1 hour old; 200 watched swaps; per-swap and per-day fee limits; node disagreement freezes at the cutoff **Built:** As built.
+50. Ethereum signing bounds for unattended keys: pinned chain id, 300 gwei fee cap, a gas-limit ceiling of twice the worst measured request (at least 400,000) **Built:** As built.
+51. The taker UI offers the wallet-derived key for Solana wallets only **Built:** As built.
+52. The published program hash is the Docker build's; stock `solana-verify verify-from-repo` cannot build this repository layout, so third-party verification needs the project's script **Built:** As built. **Blocks real use:** deploy the Docker-built program binary so the published hash is the reproducible one.
+53. An SMT back end for Kani (to prove the arithmetic exactness at full width) and Halmos in acceptance are not installed or required **Built:** Not added.
+54. The daemon makes no balance check before sending an Ethereum transaction and sets no gas cap of its own **Built:** As built.
 
 ## Before any real use, in this order
 
-1. **Owner sign-offs**: the 40 items above. Changing a protocol constant means regenerating the vectors and re-running both replays.
-2. **Supply the bridge IDL** and check the adapter against it and against the deployed bridge.
-3. **External audit** of the Solana program, the Ethereum contract (including the linked libraries and the storage layout) and the core crate, with the DLEQ library and the two-address commitment named in scope.
-4. **Trial on test networks**: Solana devnet, Sepolia and Monero stagenet, with real Tor, a real wallet extension, and each venue the owner means to enable, closing the end-to-end gaps listed above.
-5. **Decide on a mainnet deployment** and who holds the upgrade-authority key (and the Ethereum owner, treasury and Solana admin keys).
-6. **Freeze**: revoke the Solana upgrade authority, renounce the Ethereum owner, publish verifiable builds and signed releases.
+1. **Owner sign-offs**: the 54 items, the blocking ones first. Fix `WALLET_KEY_SITE` before anyone uses the wallet-derived key. Changing a protocol constant means regenerating the vectors and re-running the replays and proofs.
+2. **Supply the bridge IDL**, choose the exchange, choose the licence.
+3. **External audit** of the Solana program, the Ethereum contract (linked libraries, storage layout, gas-starved pushes), `escrow-logic` and the core crate, with the DLEQ library, the two-address commitment and the token-account creation inside a claim named in scope.
+4. **Trial on test networks**: Solana devnet, Sepolia and Monero stagenet, with real Tor, a real wallet extension, a watcher run as a service, and each venue the owner means to enable; close the end-to-end gaps above.
+5. **Decide on a mainnet deployment**: who holds each key, the cap values, and deploy the **Docker-built** program binary so the published hash is the reproducible one; record the release and sign it.
+6. **Raise or switch off the caps** when the beta ends, then **freeze**: revoke the Solana upgrade authority, renounce the Ethereum owner, publish the final verifiable builds.
 
-Open follow-up work is listed under "Post-M4" in `docs/research/m1-followups.md`.
+Open follow-up work is under "Post-Amendment-1" in `docs/research/m1-followups.md`.

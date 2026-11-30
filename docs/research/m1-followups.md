@@ -74,3 +74,40 @@ Found while folding the M3 and M4 deviation files into the specification. None b
 | P11 | `packages/daemon` | daemon BUG-4 notes | Move proof generation to a worker thread (one proof still stalls the loop for about 0.2 s; the proof at `fund` is inline). | Latency of the maker endpoint. |
 | P12 | `packages/rebalancer` | rebalancer A1, A2, A10 | Check the bridge adapter against the owner's IDL in the repository; record real fixtures for each venue with the owner's keys; verify the Kraken driver against the live API. | Everything venue-side is tested against hand-written fixtures. |
 
+## Status of the Post-M4 items (2026-11-29)
+
+| # | Status |
+| --- | --- |
+| P1 | **Open** in part: M-3, M-4, X-2 at depth 10, a dishonest maker on Ethereum, a fork-replaced lock, V-1 with rotations and the console's owner-key pages are still not run at system level |
+| P2 | **Open** (opposite-side flow and refill-cost feedback) |
+| P3 | Closed for parked payouts (`parked[]` with amount, account and action; `deliver-owed`). **Open** for a held-wXMR figure |
+| P4 | **Open** (relay budget for the Monero proxy) |
+| P5 | **Open** (lookup-table address needs a deployment) |
+| P6 | **Open** (see N7 below) |
+| P7 | **Open** unless the harness was changed; the SDK and e2e harnesses mine to 720 themselves |
+| P8 | Closed in part: the compose file was built once with rootless Docker and the program's Docker build compared across two directories. **Open**: cross-machine comparison, signing |
+| P9 | **Open** (real wallet extensions) |
+| P10 | **Open** (two UI wording items) |
+| P11 | Closed in part: the Ethereum key pool is generated in the background. **Open**: a worker thread (N8) |
+| P12 | **Open** (bridge IDL, real fixtures, Kraken) |
+
+Amendment 1 itself (work packages A1 to A10) is done; the watch-request format and the notice-key functions moved into the core.
+
+## Post-Amendment-1
+
+| # | Package | Source | What should change | Why |
+| --- | --- | --- | --- | --- |
+| N1 | `apps/web` | e2e report | Say when an offer's size is limited by the protocol cap. Once the daemon has shrunk an offer to fit the cap, the page presents the smaller size as the offer's own and the cap wording shows only briefly. | The user cannot tell a maker's limit from the protocol's. The daemon already publishes `capacity_limit` and `cap_reached`; the on-chain offer carries only a capacity. |
+| N2 | `apps/web`, `packages/sdk` | e2e report | An associated token account given as a payout is refused as "not an address"; it should be refused as a token account, with the hint to give the wallet that owns it. | Wrong reason shown. |
+| N3 | `tests/e2e` | COVERAGE.md | Run at system level: Z-2 and Z-3 on Ethereum; the wallet-key mode on Ethereum (needs N4); a watcher reached through `allowed_origins`; an actual venue refill; plus everything still open under P1. | Unproven beyond package tests. |
+| N4 | `apps/web` | web A9 | Offer the wallet-derived key for Ethereum wallets (the SDK and core implement it), or record the owner's decision not to (sign-off 51). | Half of section 11.3 is unreachable from the UI. |
+| N5 | `packages/daemon`, `packages/protocol` | console requests | `SwapDetail.last_error` is free text; give it a code beside the sentence, as the other refusals have. | The console cannot act on it. |
+| N6 | `packages/core-wasm` | deploy Q6 | Pass `--remap-path-prefix` for the workspace root and the cargo home in the package's own build script. | Today only builds made through `run release` / `run verify` are comparable; an ordinary web build differs per directory and user. |
+| N7 | `tools/svm-rpc` and test helpers | web hand-over, e2e | Port-0 binds can land on ports that `fetch` and Chromium refuse; skip them in the helper. | Intermittent test failures. |
+| N8 | `packages/daemon` | daemon notes | A worker thread for DLEQ proof generation (one proof still stalls the loop for about 0.2 s; the proof at `fund` is inline). | Maker endpoint latency. |
+| N9 | `solana/` layout or `deploy` | deploy E14, E15 | Make the program buildable by stock `solana-verify` (for example by vendoring `escrow-logic` into the program's tree at release time, or a workspace layout the tool accepts), so a third party can verify from the repository without the project's script; and remove the path dependence of the local build. | Third-party verification is the point of a published hash. |
+| N10 | `crates/escrow-logic` | KANI.md | Decide on an SMT back end for the arithmetic-exactness and long-sequence harnesses; have the solver do the two induction steps now done by hand, if one can. | Sign-off 53. |
+| N11 | `ethereum/` | ethereum A10 | Resolve the two Halmos timeouts (split the checks or change solver); consider symbolic checks of the gates. | 11 of 13 is not 13. |
+| N12 | `packages/watcher`, `deploy` | watcher and deploy notes | Run the watcher as a real service on a test network: funded keys, a public reverse proxy, alerting on `window_missed`. | Never done. |
+| N13 | `docs/DESIGN.md` | daemon price-source note | The Decisions table still says a wXMR pool is a cross-check only; the owner changed that on 2026-11-26. | DESIGN and the build disagree. |
+
