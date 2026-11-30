@@ -17,6 +17,7 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import { WebSocketServer } from 'ws';
 import { REFRESH_CU, loadConfig, updateCost } from '../config/load.js';
 import { ConfigRejected, type Daemon } from '../daemon.js';
+import { RebalanceRefused } from '../rebalance/index.js';
 import { depositViews } from '../deposits/index.js';
 import { swapCosts } from '../stats/costs.js';
 import { type ChainCounters, feesView, statsView } from '../stats/index.js';
@@ -479,6 +480,7 @@ export async function startApi(d: Daemon, opts: { bind?: string } = {}): Promise
       return await fn();
     } catch (e) {
       const m = errMsg(e);
+      if (e instanceof RebalanceRefused) return fail(409, e.code, m);
       if (/unknown refill/.test(m)) return fail(404, 'unknown_refill', m);
       return fail(409, /allow-list/.test(m) ? 'not_allowed' : 'refill_refused', m);
     }
@@ -500,6 +502,42 @@ export async function startApi(d: Daemon, opts: { bind?: string } = {}): Promise
     if (!ASSETS.includes(b.from) || !ASSETS.includes(b.to) || b.from === b.to || !amountOk(b.amount_in) || !amountOk(b.amount_out)) return fail(400, 'bad_request', 'from, to, amount_in and amount_out are required.');
     return d.rebalance.manual(b);
   });
+  /**
+   * The wXMR bridge, read only (not in the frozen API): every account the adapter relies on against what it expects.
+   * No transaction is built and nothing is signed. Also run by the daemon before the first refill through the bridge.
+   */
+  route('post', '/api/rebalance/venues/wxmr_bridge/probe', async () => {
+    try {
+      return await d.rebalance.probe();
+    } catch (e) {
+      return fail(409, e instanceof RebalanceRefused ? e.code : 'probe_unreadable', errMsg(e));
+    }
+  });
+  /**
+   * Redeem wXMR the maker is left holding (not in the frozen API). Under the same caps, allow-list and mode as a refill:
+   * in approve mode the answer is a proposal (`state: "awaiting_approval"`) and nothing is sent until it is approved.
+   */
+  const redeemOr = async <T>(fn: () => Promise<T>): Promise<T> => {
+    try {
+      return await fn();
+    } catch (e) {
+      const m = errMsg(e);
+      if (e instanceof RebalanceRefused) return fail(409, e.code, m);
+      if (/unknown refill/.test(m)) return fail(404, 'unknown_refill', m);
+      return fail(409, 'refill_refused', m);
+    }
+  };
+  const redeemOutcome = (v: Awaited<ReturnType<Daemon['rebalance']['redeemHeld']>>) => ({ ...v, outcome: v.state === 'awaiting_approval' ? 'pending' : v.state === 'failed' ? 'refused' : v.state === 'cancelled' ? 'cancelled' : 'carried_out' });
+  route('post', '/api/rebalance/redeem-held', (req) => {
+    const amount = body(req)['amount'];
+    if (amount !== undefined && !amountOk(amount)) return fail(400, 'bad_request', 'amount is atomic wXMR as a decimal string (12 decimals), or absent for everything held.');
+    return redeemOr(async () => redeemOutcome(await d.rebalance.redeemHeld(amount !== undefined ? { amount: BigInt(amount as string) } : {})));
+  });
+  route('post', '/api/rebalance/redeem-held/:id/approve', (req) => {
+    needLive('the redemption');
+    return redeemOr(async () => redeemOutcome(await d.rebalance.approveRedeem(req.params['id']!)));
+  });
+  route('post', '/api/rebalance/redeem-held/:id/cancel', (req) => redeemOr(async () => redeemOutcome(await d.rebalance.cancelRedeem(req.params['id']!))));
   /** Acknowledge a failed or held refill once the maker has checked it; `choice` resolves a held order (not in the frozen API). */
   route('post', '/api/rebalance/ack/:id', (req) => refillOr(() => d.rebalance.acknowledge(req.params['id']!, body(req)['choice'] === 'continue' || body(req)['choice'] === 'refund' ? (body(req)['choice'] as 'continue' | 'refund') : undefined)));
 

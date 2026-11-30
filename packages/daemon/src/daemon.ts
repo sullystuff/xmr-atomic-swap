@@ -298,6 +298,10 @@ export class Daemon {
     this.rebalance = new Rebalance({
       store: this.store, journal: this.journal, alerts: this.alerts, keystore: this.keystore, inventory: this.inventory, wallet: this.wallet, settings: () => this.config.rebalance, usd: (asset) => this.prices.usd(asset),
       solana: () => this.sol, ethereum: () => this.eth, connection: () => this.connection, ...(this.o.bridgeRpc ? { bridgeRpc: this.o.bridgeRpc } : {}), http: this.o.venueHttp ?? fetchHttpClient(), env: this.env, live: () => this.live,
+      poolVaults: () => {
+        const p = this.config.raw.pricing.sources.wxmr_pool;
+        return p && poolSourceUsable(this.config.raw, 'wxmr_pool') ? { wxmr: p.base_vault!, quote: p.quote_vault!, quoteAsset: p.quote === 'sol' ? ('sol' as const) : ('usdc_sol' as const) } : null;
+      },
       payouts: async () => {
         const sol = this.sol ? (await this.sol.maker().catch(() => null))?.payout : undefined;
         const eth: string | undefined = this.eth ? (await this.eth.maker().catch(() => null))?.payout : undefined;

@@ -262,7 +262,15 @@ describe('console contract', () => {
     expect(r).toMatchObject({ mode: 'approve', in_transit_usd: 0, max_in_transit_usd: 2000, refills: [] });
     expect(r.levels.map((l: { asset: string }) => l.asset)).toEqual(['xmr', 'sol', 'eth', 'usdc_sol', 'usdc_eth']);
     expect(r.venues).toHaveLength(6);
-    expect(r.venues[0]).toEqual({ id: 'wxmr_bridge', enabled: false, mode: 'approve', healthy: false, reason: 'not enabled', cooldown_until: null });
+    // The bridge is the default venue; this world gives the daemon no Solana connection for it, and the status says so.
+    expect(r.venues[0]).toEqual({ id: 'wxmr_bridge', enabled: false, mode: 'approve', healthy: false, reason: 'enabled, but the daemon has no Solana connection to read the bridge through', cooldown_until: null });
+    expect(r.venues[1]).toEqual({ id: 'exchange', enabled: false, mode: 'approve', healthy: false, reason: 'not enabled', cooldown_until: null });
+    expect(r).toMatchObject({ priority: ['wxmr_bridge'], limits: { max_cost_pct: 1.5, max_per_tx_usd: 1000, max_per_day_usd: 10000, test_transfer_usd: 50, max_wxmr_held: 5 }, allowlist: { xmr: [w.xmr.walletAddress], sol: [w.keystore.solana.publicKey, w.sim.maker().payout], eth: [] }, bridge_probe: null, redeems: [] });
+    // The bridge's own routes exist and refuse with a code while the venue is unavailable (A35, A36).
+    for (const p of ['/api/rebalance/venues/wxmr_bridge/probe', '/api/rebalance/redeem-held']) {
+      const res = await fetch(`${api.url}${p}`, { method: 'POST', headers: { Authorization: `Bearer ${d.token}`, 'Content-Type': 'application/json' }, body: '{}' });
+      expect([res.status, (await res.json()).error], p).toEqual([409, 'venue_unavailable']);
+    }
     const manual = await call(client, 'rebalanceManual', { body: { from: 'usdc_sol', to: 'xmr', amount_in: '1500000000', amount_out: (10n * XMR).toString(), note: 'desk' } });
     expect(manual).toMatchObject({ venue: 'manual', state: 'done', from: 'usdc_sol', to: 'xmr', detail: 'desk' });
     // No venue is enabled: a run is recorded as not started, with the reason.
