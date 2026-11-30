@@ -4,21 +4,25 @@ pragma solidity ^0.8.24;
 import {IXmrSwap} from "xmrswap-interfaces/ethereum/IXmrSwap.sol";
 import {SwapMath} from "../src/lib/SwapMath.sol";
 import {SwapStore} from "../src/lib/SwapStore.sol";
+import {XmrSwap} from "../src/XmrSwap.sol";
+import {ERC1967Proxy} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
+import {Vm} from "forge-std/Vm.sol";
 
 /// Symbolic checks of the contract's own internal functions (SPEC 11.4, the Ethereum part), for
 /// Halmos:
 ///
 ///   python3 -m venv .venv && .venv/bin/pip install halmos==0.3.3
-///   .venv/bin/halmos --contract SymbolicChecks --loop 4
+///   .venv/bin/halmos --match-contract Symbolic --loop 4
 ///
 /// `forge test` does not run them (they are `check_` functions, not tests); the forge invariants
 /// of test/Invariant.t.sol and test/Exits.t.sol are the evidence that runs in the acceptance
 /// command. Each check takes fully symbolic arguments and calls the very library function the
 /// contract uses.
 ///
-/// Result on the build machine (Halmos 0.3.3 with the Z3 it installs, 2026-11-27): 11 of the 13
-/// checks are proved. Two end in a solver **timeout** (no counterexample, no proof) at 120 s and
-/// again at 360 s per assertion: `check_bounds_giveTheDeadlineOrder` (163 paths through
+/// Result on the build machine (Halmos 0.3.3 with the Z3 it installs, 2026-11-30): 15 of the 17
+/// checks are proved, the four fee checks of Amendment 2 among them (`check_fee_*` here and
+/// `SymbolicFee`, which runs `setFeeBps` on the real contract behind a proxy). Two end in a solver **timeout** (no counterexample, no proof) at 60 s, 120 s
+/// and 360 s per assertion: `check_bounds_giveTheDeadlineOrder` (163 paths through
 /// `checkBounds`) and `check_bps_neverExceedsTheAmount` (a 128-bit multiply-divide). Those two
 /// properties are therefore not established symbolically here; the first is covered by the
 /// `derive` vectors and the boundary sequences of the replay and proved for the model by Kani
@@ -250,5 +254,93 @@ contract SymbolicChecks {
         assert(v == values[0] || v == values[1] || v == values[2]);
         assert(above[0] == 0);
         if (values[2] != 0 && xmr >= above[2]) assert(v == values[2]);
+    }
+
+    // ------------------------------------------------------------------ Amendment 2: the fee
+
+    /// Zero is exact: at a fee of zero the fee of every amount is zero.
+    function check_fee_zeroIsExact(uint128 amount) public pure {
+        assert(SwapMath.bpsOf(amount, 0) == 0);
+    }
+
+    /// The fee a swap opened with shares record slot 6 with the maker's key, the notice deadline
+    /// and the deposit share. The writes `approve` and `fund` make to that slot later leave it
+    /// as it was, and `getSwap` (`_load`) reports it.
+    function check_fee_pinnedFeeSurvivesTheLaterWritesOfItsSlot(
+        uint16 feeBps,
+        uint16 depBps,
+        address makerKey,
+        uint64 tNoteDeadline
+    ) public {
+        r.depBps = depBps;
+        r.feeBps = feeBps;
+        r.makerKey = makerKey; // fund
+        r.tNoteDeadline = tNoteDeadline; // approve, fund
+        assert(r.feeBps == feeBps);
+        assert(r.depBps == depBps);
+        IXmrSwap.Swap memory s = SwapStore._load(r);
+        assert(s.feeBps == feeBps);
+        assert(s.makerKey == makerKey);
+    }
+
+    /// The fee in force shares root slot 14 with the cap switch: neither write disturbs the other,
+    /// and neither the open-value add nor the subtract touches the fee in force or the swap's fee.
+    function check_fee_inForceIsUntouchedByTheCapSwitchAndTheAccounting(
+        address token,
+        uint16 feeBps,
+        bool on,
+        uint128 openValue,
+        uint128 amount
+    ) public {
+        SwapStore.Layout storage $ = SwapStore.layout();
+        $.feeBps = feeBps;
+        $.capsOn = on;
+        assert($.feeBps == feeBps);
+        $.feeBps = feeBps;
+        assert($.capsOn == on);
+        $.caps[token].openValue = openValue;
+        $.caps[token].maxSwap = type(uint128).max;
+        $.caps[token].maxOpen = type(uint128).max;
+        r.token = token;
+        r.amount = amount;
+        r.flags = 32;
+        r.feeBps = feeBps;
+        SwapStore._addOpenValue($, token, amount, amount);
+        SwapStore._uncount($, r);
+        assert($.feeBps == feeBps);
+        assert(r.feeBps == feeBps);
+    }
+}
+
+/// The fee setting itself, on the real contract behind a proxy: for any caller and any value the
+/// fee in force stays within the ceiling and only the owner changes it.
+contract SymbolicFee {
+    Vm internal constant vm = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
+    XmrSwap internal swap;
+
+    function setUp() public {
+        XmrSwap impl = new XmrSwap();
+        swap = XmrSwap(
+            address(
+                new ERC1967Proxy(
+                    address(impl), abi.encodeCall(XmrSwap.initialize, (address(this), address(0xBEEF), address(0xCAFE)))
+                )
+            )
+        );
+    }
+
+    function check_setFeeBps_staysWithinTheCeiling_andIsTheOwners(address caller, uint16 first, uint16 second) public {
+        assert(swap.feeBps() == 0);
+        if (first <= 5) swap.setFeeBps(first);
+        uint16 before = swap.feeBps();
+        vm.prank(caller);
+        try swap.setFeeBps(second) {
+            assert(caller == address(this));
+            assert(second <= 5);
+            assert(swap.feeBps() == second);
+        } catch {
+            assert(swap.feeBps() == before);
+        }
+        assert(swap.feeBps() <= swap.MAX_FEE_BPS());
     }
 }

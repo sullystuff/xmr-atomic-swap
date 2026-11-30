@@ -75,7 +75,7 @@ contract GasTest is Base {
                 value,
                 abi.encodeCall(
                     IXmrSwap.take,
-                    (o.q, o.sig, o.xmr, o.limit, o.nonce, o.sessionKey, o.budget, o.tk, o.a, o.approvalSig, taker)
+                    (o.q, o.sig, o.xmr, o.limit, o.nonce, o.sessionKey, o.budget, o.tk, o.a, o.approvalSig, taker, 5)
                 ),
                 700_000
             );
@@ -135,5 +135,18 @@ contract GasTest is Base {
 
     function test_gas_directionB_usdc() public {
         _happyPath(1, address(usdc), "(B, USDC)");
+    }
+
+    /// At a protocol fee of zero (a fresh deployment): the claim writes nothing for the treasury.
+    function test_gas_directionA_eth_noFee() public {
+        vm.prank(owner);
+        swap.setFeeBps(0);
+        _happyPath(0, ETH, "(A, ETH, fee 0)");
+    }
+
+    function test_gas_directionB_usdc_noFee() public {
+        vm.prank(owner);
+        swap.setFeeBps(0);
+        _happyPath(1, address(usdc), "(B, USDC, fee 0)");
     }
 }

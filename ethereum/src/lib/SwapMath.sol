@@ -9,7 +9,9 @@ import {SwapStore} from "./SwapStore.sol";
 /// `merkle.json`, `notice.json`, `eip712.json`).
 library SwapMath {
     // ---------------------------------------------------------------- protocol constants (SPEC 3.1)
-    uint256 internal constant FEE_BPS = 5;
+    /// The ceiling of the protocol fee (Amendment 2). The fee in force is the owner's setting,
+    /// zero after `initialize`; a swap keeps the fee it opened with.
+    uint256 internal constant MAX_FEE_BPS = 5;
     uint256 internal constant MAX_DEPOSIT_BPS = 500;
     uint256 internal constant HOLD_SECS = 1_800;
     uint256 internal constant SPLIT_SECS = 5_184_000;

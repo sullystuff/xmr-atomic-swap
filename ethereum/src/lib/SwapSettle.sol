@@ -382,7 +382,8 @@ library SwapSettle {
         }
 
         uint256 amount = s.amount;
-        uint256 fee = SwapMath.bpsOf(amount, SwapMath.FEE_BPS);
+        // The fee the swap opened with, whatever the fee in force is now (Amendment 2).
+        uint256 fee = SwapMath.bpsOf(amount, s.feeBps);
         // The fee is deducted from the claimer's payout; in B the take deposit returns with it.
         uint256 paid = isA ? amount - fee : amount - fee + s.deposit;
         address maker = s.maker;
@@ -394,7 +395,8 @@ library SwapSettle {
             uint256 volume = uint256($.volume[maker][token]) + amount;
             $.volume[maker][token] = volume > type(uint128).max ? type(uint128).max : uint128(volume);
         }
-        $.treasuryAccrued[token] += fee;
+        // A fee of zero is exact: nothing is accrued, written or sent for the treasury.
+        if (fee != 0) $.treasuryAccrued[token] += fee;
         emit IXmrSwap.Claimed(swapId, maker, counter, secret, paid, fee);
 
         // A: the payout address set by the maker's cold key, never the operator. B: the payout

@@ -92,6 +92,7 @@ contract Eip712Test is Base {
         q.keyRoot = vm.parseJsonBytes32(json, string.concat(m, ".keyRoot"));
         q.quoteId = uint64(vm.parseJsonUint(json, string.concat(m, ".quoteId")));
         q.freezeWindow = uint32(vm.parseJsonUint(json, string.concat(m, ".freezeWindow")));
+        q.maxFeeBps = uint16(vm.parseJsonUint(json, string.concat(m, ".maxFeeBps")));
     }
 
     function _approvalOf(string memory c) internal view returns (IXmrSwap.Approval memory a) {
@@ -135,6 +136,7 @@ contract Eip712Test is Base {
         o.sessionKey = session;
         o.tk = _takerKeys(o.q.direction);
         o.sender = vTaker;
+        o.maxFee = 5;
     }
 
     function sendOpen(Open memory o) external returns (bytes32) {
@@ -196,7 +198,7 @@ contract Eip712Test is Base {
             vm.revertToState(snap);
             withDigest++;
         }
-        assertEq(withDigest, 17);
+        assertEq(withDigest, 19);
     }
 
     /// SPEC 9.1: a signature produced by `cast` from typed-data JSON is accepted. The JSON is
@@ -259,7 +261,8 @@ contract Eip712Test is Base {
             '{"name":"claimDelay","type":"uint32"},{"name":"claimWindow","type":"uint32"},',
             '{"name":"finalWindow","type":"uint32"},{"name":"validUntil","type":"uint64"},',
             '{"name":"epoch","type":"uint32"},{"name":"keyRoot","type":"bytes32"},',
-            '{"name":"quoteId","type":"uint64"},{"name":"freezeWindow","type":"uint32"}]'
+            '{"name":"quoteId","type":"uint64"},{"name":"freezeWindow","type":"uint32"},',
+            '{"name":"maxFeeBps","type":"uint16"}]'
         );
         string memory m1 = string.concat(
             _field("maker", vm.toString(q.maker), true),
@@ -287,7 +290,9 @@ contract Eip712Test is Base {
             '"quoteId":"',
             vm.toString(q.quoteId),
             '","freezeWindow":',
-            vm.toString(q.freezeWindow)
+            vm.toString(q.freezeWindow),
+            ',"maxFeeBps":',
+            vm.toString(q.maxFeeBps)
         );
         return string.concat(
             '{"types":{',
@@ -411,7 +416,7 @@ contract Eip712Test is Base {
         _expectOpen(_vectorOpen(c, 2e12), _selector(vm.parseJsonString(json, string.concat(c, ".error"))));
 
         // Each field of a quote is covered by the signature.
-        for (uint256 field; field < 22; ++field) {
+        for (uint256 field; field < 23; ++field) {
             Open memory o = _open(0, ETH, 2e12, 61e15);
             _tamper(o.q, field);
             _expectOpen(o, IXmrSwap.BadSigner.selector);
@@ -441,6 +446,7 @@ contract Eip712Test is Base {
         if (field == 19) q.tierPrice[2] = 1;
         if (field == 20) q.depth[1] = 3;
         if (field == 21) q.freezeWindow = 3600;
+        if (field == 22) q.maxFeeBps = 4;
         if (field == 0) q.direction = 0; // field 0 on this maker is a no-op; flip the price instead
         if (field == 0) q.tierPrice[1] = 9;
     }
@@ -557,7 +563,7 @@ contract Eip712Test is Base {
         (, uint256 stake) = _stake(o);
         vm.prank(vTaker);
         vm.expectRevert(IXmrSwap.WrongDirection.selector);
-        swap.take{value: stake}(o.q, o.sig, o.xmr, 0, o.nonce, session, 0, _takerKeys(1), o.a, o.approvalSig, vTaker);
+        swap.take{value: stake}(o.q, o.sig, o.xmr, 0, o.nonce, session, 0, _takerKeys(1), o.a, o.approvalSig, vTaker, 5);
 
         MockUSDC other = new MockUSDC();
         o = _open(0, address(other), 2e12, 61e15);

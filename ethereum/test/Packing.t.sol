@@ -12,7 +12,7 @@ import {XmrSwapSeeder} from "./utils/Mocks.sol";
 contract PackingTest is Base {
     // keccak256(abi.encode(uint256(keccak256("xmrswap.storage.v1")) - 1)) & ~bytes32(uint256(0xff))
     bytes32 internal constant NAMESPACE = 0x72d7395cd54647fc1d07503abee35a2743d3fbf166f40f42b88abee6111c6600;
-    uint256 internal constant FIELDS = 53;
+    uint256 internal constant FIELDS = 54;
     uint256 internal constant MAX128 = type(uint128).max;
 
     XmrSwapSeeder internal seeder;
@@ -98,6 +98,7 @@ contract PackingTest is Base {
         if (i == 50) v.watcher = a;
         if (i == 51) v.freezeSecs = type(uint32).max;
         if (i == 52) v.tFreeze = type(uint64).max;
+        if (i == 53) v.feeBps = type(uint16).max;
     }
 
     /// Each field alone at its maximum, every other field zero: the field comes back whole and
@@ -189,6 +190,7 @@ contract PackingTest is Base {
         v.watcher = address(uint160(_r(seed, 53)));
         v.freezeSecs = uint32(_r(seed, 54));
         v.tFreeze = uint64(_r(seed, 55));
+        v.feeBps = uint16(_r(seed, 56));
         assertEq(v.noticeCiphertext.length, 104);
         _roundTrip(v, "fuzz");
     }
@@ -398,6 +400,8 @@ contract PackingTest is Base {
         assertEq(address(uint160(w & a)), s.makerKey);
         assertEq((w >> 160) & u64, s.tNoteDeadline);
         assertEq((w >> 224) & 0xffff, s.depBps);
+        assertEq(w >> 240, s.feeBps, "Amendment 2: slot 6, offset 30");
+        assertEq(s.feeBps, 5);
         w = _slot(id, 7);
         assertEq(address(uint160(w & a)), s.makerKey2);
         assertEq((w >> 160) & u64, s.tClaimDeadline);
@@ -509,9 +513,20 @@ contract PackingTest is Base {
         assertEq(uint256(vm.load(address(swap), bytes32(uint256(capSlot) + 1))), 0, "openValue");
         _swapIn(0, ETH, PENDING); // 2 XMR at 0.061 ETH
         assertEq(uint256(vm.load(address(swap), bytes32(uint256(capSlot) + 1))), 122e15, "openValue");
-        assertEq(uint256(vm.load(address(swap), bytes32(uint256(NAMESPACE) + 14))), 1, "capsOn");
-        vm.prank(owner);
+        // Slot 14: capsOn at offset 0, the protocol fee (Amendment 2) at offset 1, two bytes.
+        bytes32 slot14 = bytes32(uint256(NAMESPACE) + 14);
+        uint256 v = uint256(vm.load(address(swap), slot14));
+        assertEq(v & 0xff, 1, "capsOn");
+        assertEq((v >> 8) & 0xffff, 5, "feeBps");
+        assertEq(v >> 24, 0, "nothing else in the slot");
+        vm.startPrank(owner);
         swap.setCapsOn(false);
-        assertEq(uint256(vm.load(address(swap), bytes32(uint256(NAMESPACE) + 14))), 0);
+        swap.setFeeBps(3);
+        vm.stopPrank();
+        v = uint256(vm.load(address(swap), slot14));
+        assertEq(v, 3 << 8, "the switch off, the fee 3");
+        vm.prank(owner);
+        swap.setFeeBps(0);
+        assertEq(uint256(vm.load(address(swap), slot14)), 0);
     }
 }

@@ -269,7 +269,7 @@ contract VectorsTest is Base {
         assertEq(SwapMath.BLOCK_ALLOWANCE_SECS, vm.parseJsonUint(json, string.concat(k, ".BLOCK_ALLOWANCE_SECS")));
         assertEq(SwapMath.CUT_MARGIN_SECS, vm.parseJsonUint(json, string.concat(k, ".CUT_MARGIN_SECS")));
         assertEq(SwapMath.EXPIRY_SECS, vm.parseJsonUint(json, string.concat(k, ".EXPIRY_SECS")));
-        assertEq(SwapMath.FEE_BPS, vm.parseJsonUint(json, string.concat(k, ".FEE_BPS")));
+        assertEq(SwapMath.MAX_FEE_BPS, vm.parseJsonUint(json, string.concat(k, ".MAX_FEE_BPS")));
         assertEq(SwapMath.FINALITY_SECS, vm.parseJsonUint(json, string.concat(k, ".FINALITY_SECS")));
         assertEq(SwapMath.HOLD_SECS, vm.parseJsonUint(json, string.concat(k, ".HOLD_SECS")));
         assertEq(SwapMath.LINK_DELAY_SECS, vm.parseJsonUint(json, string.concat(k, ".LINK_DELAY_SECS")));

@@ -71,6 +71,7 @@ abstract contract Base is Test {
         address sender;
         address payout; // direction B; zero = the sender's own address
         address watcher; // direction A; zero = none
+        uint16 maxFee; // direction B: the highest protocol fee the taker accepts
     }
 
     function setUp() public virtual {
@@ -104,6 +105,10 @@ abstract contract Base is Test {
         vm.startPrank(owner);
         swap.setCaps(ETH, type(uint128).max, type(uint128).max);
         swap.setCaps(address(usdc), type(uint128).max, type(uint128).max);
+        // A fresh deployment has a protocol fee of zero. The tests' world runs at the ceiling
+        // (5 bps), the fee every vector that predates Amendment 2 was generated at; test/Fee.t.sol
+        // covers zero and everything between.
+        swap.setFeeBps(5);
         vm.stopPrank();
     }
 
@@ -228,6 +233,7 @@ abstract contract Base is Test {
         q.epoch = swap.getMaker(makerOwner).quoteEpoch;
         q.keyRoot = direction == 0 ? poolRoot : bytes32(0);
         q.quoteId = nextQuoteId++;
+        q.maxFeeBps = 5; // the maker accepts any fee up to the ceiling
     }
 
     // Tests read the clock with vm.getBlockTimestamp(): with via-IR the optimizer may reuse an
@@ -268,6 +274,7 @@ abstract contract Base is Test {
         o.sessionKey = session;
         o.tk = _takerKeys(direction);
         o.sender = taker;
+        o.maxFee = 5;
     }
 
     function _id(Open memory o) internal pure returns (bytes32) {
@@ -301,7 +308,7 @@ abstract contract Base is Test {
             address payout_ = o.payout == address(0) ? o.sender : o.payout;
             vm.prank(o.sender);
             id = swap.take{value: value}(
-                o.q, o.sig, o.xmr, o.limit, o.nonce, o.sessionKey, o.budget, o.tk, o.a, o.approvalSig, payout_
+                o.q, o.sig, o.xmr, o.limit, o.nonce, o.sessionKey, o.budget, o.tk, o.a, o.approvalSig, payout_, o.maxFee
             );
         }
     }

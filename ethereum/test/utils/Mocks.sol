@@ -196,6 +196,7 @@ library TestStore {
         r.watcher = v.watcher;
         r.freezeSecs = v.freezeSecs;
         r.tFreeze = v.tFreeze;
+        r.feeBps = v.feeBps;
     }
 }
 

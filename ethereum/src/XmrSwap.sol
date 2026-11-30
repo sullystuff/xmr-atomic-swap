@@ -228,9 +228,12 @@ contract XmrSwap is
         TakerKeys calldata tk,
         Approval calldata a,
         bytes calldata approvalSig,
-        address payout
+        address payout,
+        uint16 maxFeeBps
     ) external payable nonReentrant returns (bytes32 swapId) {
-        return SwapOpen.take(q, sig, xmr, minReceive, swapNonce, sessionKey, sessionBudget, tk, a, approvalSig, payout);
+        return SwapOpen.take(
+            q, sig, xmr, minReceive, swapNonce, sessionKey, sessionBudget, tk, a, approvalSig, payout, maxFeeBps
+        );
     }
 
     /// @inheritdoc IXmrSwap
@@ -364,6 +367,29 @@ contract XmrSwap is
     function setCapsOn(bool on) external onlyOwner {
         SwapStore.layout().capsOn = on;
         emit CapsSwitched(on);
+    }
+
+    // ------------------------------------------------------------------ protocol fee (Amendment 2)
+    // The owner sets the fee in force, at most MAX_FEE_BPS and zero after `initialize`. `lock` and
+    // `take` copy it into the swap; no other call reads it, so a change reaches no open swap.
+    // After `renounceOwnership` nobody can call `setFeeBps`: the fee stays what it was, for good.
+
+    /// @inheritdoc IXmrSwap
+    uint16 public constant MAX_FEE_BPS = uint16(SwapMath.MAX_FEE_BPS);
+
+    /// @inheritdoc IXmrSwap
+    function setFeeBps(uint16 newFeeBps) external {
+        if (msg.sender != owner()) revert Unauthorized();
+        if (newFeeBps > MAX_FEE_BPS) revert FeeTooHigh();
+        SwapStore.Layout storage $ = SwapStore.layout();
+        uint16 old = $.feeBps;
+        $.feeBps = newFeeBps;
+        emit FeeChanged(old, newFeeBps);
+    }
+
+    /// @inheritdoc IXmrSwap
+    function feeBps() external view returns (uint16) {
+        return SwapStore.layout().feeBps;
     }
 
     /// @inheritdoc IXmrSwap

@@ -12,7 +12,7 @@ import {SwapStore} from "./SwapStore.sol";
 /// are computed by `XmrSwap` (they need its domain) and passed in.
 library SwapOpen {
     bytes32 private constant QUOTE_TYPEHASH = keccak256(
-        "Quote(address maker,address taker,address token,uint8 direction,uint8 approvalMode,uint64 minXmr,uint64 maxXmr,uint64[3] tierXmr,uint256[3] tierPrice,uint64[3] depthXmr,uint8[3] depth,uint16 depositBps,uint32 approvalWindow,uint32 noticeWindow,uint32 claimDelay,uint32 claimWindow,uint32 finalWindow,uint64 validUntil,uint32 epoch,bytes32 keyRoot,uint64 quoteId,uint32 freezeWindow)"
+        "Quote(address maker,address taker,address token,uint8 direction,uint8 approvalMode,uint64 minXmr,uint64 maxXmr,uint64[3] tierXmr,uint256[3] tierPrice,uint64[3] depthXmr,uint8[3] depth,uint16 depositBps,uint32 approvalWindow,uint32 noticeWindow,uint32 claimDelay,uint32 claimWindow,uint32 finalWindow,uint64 validUntil,uint32 epoch,bytes32 keyRoot,uint64 quoteId,uint32 freezeWindow,uint16 maxFeeBps)"
     );
     bytes32 private constant APPROVAL_TYPEHASH = keccak256(
         "Approval(address maker,address taker,address token,uint8 direction,uint64 maxXmr,uint64 notBefore,uint64 validUntil,uint32 epoch,bytes32 approvalId)"
@@ -64,7 +64,8 @@ library SwapOpen {
                         q.epoch,
                         q.keyRoot,
                         q.quoteId,
-                        q.freezeWindow
+                        q.freezeWindow,
+                        q.maxFeeBps
                     )
                 )
             )
@@ -107,7 +108,8 @@ library SwapOpen {
     ) external returns (bytes32 swapId) {
         SwapStore.Layout storage $ = SwapStore.layout();
         SwapStore.Record storage s;
-        (swapId, s) = _open($, q, sig, xmr, maxPay, swapNonce, a, approvalSig, 0, watcher);
+        // Direction A: the maker pays the fee; its limit is in the quote it signed.
+        (swapId, s) = _open($, q, sig, xmr, maxPay, swapNonce, a, approvalSig, 0, watcher, q.maxFeeBps);
         if (!SwapMath.viewValid(tk.viewShare)) revert IXmrSwap.ViewInvalid();
         // The named leaf of the quote's key pool: written provisionally, consumed at approval.
         if (leaf.key == address(0) || leaf.key2 == address(0) || leaf.spendPub == 0) revert IXmrSwap.BadKey();
@@ -134,11 +136,13 @@ library SwapOpen {
         IXmrSwap.TakerKeys calldata tk,
         IXmrSwap.Approval calldata a,
         bytes calldata approvalSig,
-        address payout
+        address payout,
+        uint16 maxFeeBps
     ) external returns (bytes32 swapId) {
         SwapStore.Layout storage $ = SwapStore.layout();
         SwapStore.Record storage s;
-        (swapId, s) = _open($, q, sig, xmr, minReceive, swapNonce, a, approvalSig, 1, payout);
+        // Direction B: the taker pays the fee and states its own limit; the quote's is not read.
+        (swapId, s) = _open($, q, sig, xmr, minReceive, swapNonce, a, approvalSig, 1, payout, maxFeeBps);
         // Direction B: the locker's view share is the maker's, supplied by `fund`.
         if (tk.viewShare != 0) revert IXmrSwap.ViewInvalid();
         // The claim pays this address and no other; the slot is written only when it is not the
@@ -158,7 +162,8 @@ library SwapOpen {
         IXmrSwap.Approval calldata a,
         bytes calldata approvalSig,
         uint8 direction,
-        address named // direction A: the watcher; direction B: the payout address
+        address named, // direction A: the watcher; direction B: the payout address
+        uint16 maxFeeBps // the highest protocol fee the paying party (the claimer) accepts
     ) private returns (bytes32 swapId, SwapStore.Record storage s) {
         swapId = SwapMath.swapIdOf(msg.sender, swapNonce);
         s = $.swaps[swapId];
@@ -229,6 +234,10 @@ library SwapOpen {
         } else if (named == address(0) || named == address(this)) {
             revert IXmrSwap.BadValue(); // the payout address
         }
+        // The fee in force is pinned into the swap; the party that will pay it set a limit
+        // (Amendment 2). A limit above the ceiling means "any fee".
+        uint16 feeBps = $.feeBps;
+        if (feeBps > maxFeeBps) revert IXmrSwap.FeeAboveMax();
         SwapStore._addOpenValue($, q.token, amount, direction == 0 ? amount : amount + deposit);
         if (m.openPending >= SwapMath.MAX_OPEN_PENDING) revert IXmrSwap.TooManyPending();
         unchecked {
@@ -246,6 +255,7 @@ library SwapOpen {
         s.flags = SwapStore.FLAG_COUNTED;
         s.depth = uint8(depth);
         s.depBps = q.depositBps;
+        s.feeBps = feeBps;
         s.xmr = xmr;
         s.amount = SwapStore._u128(amount);
         s.deposit = SwapStore._u128(deposit);

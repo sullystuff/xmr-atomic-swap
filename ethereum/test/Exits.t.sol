@@ -27,6 +27,9 @@ contract ExitsTest is Base {
     uint256 internal counted;
     uint256 internal walked;
     uint256 internal callsMade;
+    uint256 internal regimeNow;
+    uint16 internal openFee;
+    uint256 internal feeChanges;
 
     // ------------------------------------------------------------------ the hostile settings
 
@@ -37,7 +40,14 @@ contract ExitsTest is Base {
     /// 6: as 3, then ownership renounced: the caps stay zero and on for good.
     /// 7: as 3, and the maker starts unlinking its Solana key.
     function _hostile(uint256 regime) internal {
+        regimeNow = regime;
         if (regime == 0) return;
+        // Amendment 2: under every hostile setting the owner also changes the protocol fee, here
+        // and again after every single call of the walk (`_churnFee`), for as long as there is an
+        // owner. The swap keeps the fee it opened with.
+        vm.prank(owner);
+        swap.setFeeBps(uint16((openFee + 3) % 6));
+        feeChanges++;
         vm.startPrank(owner);
         swap.setCaps(ETH, 0, 0);
         swap.setCaps(address(usdc), 0, 0);
@@ -82,7 +92,7 @@ contract ExitsTest is Base {
                     IXmrSwap.lock,
                     (o.q, o.sig, o.xmr, o.limit, o.nonce, session, 0, o.tk, _leaf(7), o.a, "", address(0))
                 )
-                : abi.encodeCall(IXmrSwap.take, (o.q, o.sig, o.xmr, 0, o.nonce, session, 0, o.tk, o.a, "", taker));
+                : abi.encodeCall(IXmrSwap.take, (o.q, o.sig, o.xmr, 0, o.nonce, session, 0, o.tk, o.a, "", taker, 5));
             uint256 snap = vm.snapshotState();
             vm.prank(taker);
             (bool ok, bytes memory ret) = address(swap).call{value: token == ETH ? stake : 0}(data);
@@ -101,10 +111,23 @@ contract ExitsTest is Base {
 
     // ------------------------------------------------------------------ the walks
 
+    /// Between any two calls of a walk the owner (whoever it is by then: the original one, also
+    /// with a transfer pending, or the new one) sets another protocol fee.
+    function _churnFee() internal {
+        if (regimeNow == 0) return;
+        address current = swap.owner();
+        if (current == address(0)) return; // renounced: the fee is fixed for good
+        vm.prank(current);
+        swap.setFeeBps(uint16((callsMade + regimeNow) % 6));
+        feeChanges++;
+    }
+
     /// After every call of a walk: the swap is counted in the open value exactly while it is in an
-    /// open state, and the escrow covers it.
+    /// open state, the escrow covers it, and it still carries the fee it opened with.
     function _after() internal {
         callsMade++;
+        assertEq(_get(id).feeBps, openFee, "the fee a swap opened with never changes");
+        _churnFee();
         IXmrSwap.Swap memory s = _get(id);
         bool open = (s.state >= PENDING && s.state <= ABORTED_HOLD) || s.state == FROZEN;
         assertEq(s.flags & 32 != 0, open, "counted exactly while open");
@@ -231,6 +254,10 @@ contract ExitsTest is Base {
         if (path == 4 || path == 5 || path == 7) if (!a) return false; // A7a, A8, A10g
         if (path == 22 || path == 24 || path == 25) if (a) return false; // B11, B9b, payout parked
 
+        regimeNow = 0;
+        callsMade = 0;
+        vm.prank(owner);
+        swap.setFeeBps(openFee);
         Open memory o = _open(direction, token, uint64(2 * ONE_XMR), _defaultPrice(token));
         if (watched) {
             o.q.freezeWindow = uint32(FREEZE_WINDOW);
@@ -464,12 +491,14 @@ contract ExitsTest is Base {
             vm.warp(_get(id).tClaimOpen);
             _doClaim();
         } else if (path == 29) {
-            // The treasury pulls what a claim accrued.
+            // The treasury pulls what a claim accrued (the fee the swap opened with).
             _doActivate();
             _doNotice();
             _doReady();
             _doClaim();
             vm.prank(treasury);
+            // A swap opened at a fee of zero accrued nothing: there is nothing to pull.
+            if (openFee == 0) vm.expectRevert(IXmrSwap.NothingOwed.selector);
             swap.withdrawTreasury(token, treasury);
             _after();
         } else {
@@ -489,37 +518,42 @@ contract ExitsTest is Base {
     function _run(address token_) internal {
         token = token_;
         vm.deal(watcherKey, 0);
-        for (uint8 direction; direction < 2; ++direction) {
-            for (uint256 path; path < PATHS; ++path) {
-                bytes32 baseline;
-                for (uint256 regime; regime < REGIMES; ++regime) {
-                    uint256 snap = vm.snapshotState();
-                    bool exists = _walk(path, direction, regime);
-                    bytes32 print = exists ? _fingerprint() : bytes32(0);
-                    vm.revertToState(snap);
-                    if (!exists) break;
-                    walked++;
-                    if (regime == 0) {
-                        baseline = print;
-                    } else {
-                        assertEq(
-                            print,
-                            baseline,
-                            string.concat(
-                                "path ",
-                                vm.toString(path),
-                                direction == 0 ? " A" : " B",
-                                " under regime ",
-                                vm.toString(regime),
-                                ": an admin switch altered an exit"
-                            )
-                        );
+        // Once with swaps opened at no fee and once at the ceiling.
+        for (uint16 fee; fee <= 5; fee += 5) {
+            openFee = fee;
+            for (uint8 direction; direction < 2; ++direction) {
+                for (uint256 path; path < PATHS; ++path) {
+                    bytes32 baseline;
+                    for (uint256 regime; regime < REGIMES; ++regime) {
+                        uint256 snap = vm.snapshotState();
+                        bool exists = _walk(path, direction, regime);
+                        bytes32 print = exists ? _fingerprint() : bytes32(0);
+                        vm.revertToState(snap);
+                        if (!exists) break;
+                        walked++;
+                        if (regime == 0) {
+                            baseline = print;
+                        } else {
+                            assertEq(
+                                print,
+                                baseline,
+                                string.concat(
+                                    "path ",
+                                    vm.toString(path),
+                                    direction == 0 ? " A" : " B",
+                                    " under regime ",
+                                    vm.toString(regime),
+                                    ": an admin switch altered an exit"
+                                )
+                            );
+                        }
                     }
                 }
             }
         }
-        // 30 paths, 3 of them direction A only and 3 direction B only, under 8 settings.
-        assertEq(walked, (27 + 27) * REGIMES);
+        // 30 paths, 3 of them direction A only and 3 direction B only, under 8 settings, opened
+        // at two fees.
+        assertEq(walked, (27 + 27) * REGIMES * 2);
     }
 
     function test_everyExit_underEveryAdminSwitch_eth() public {

@@ -342,12 +342,14 @@ contract AmendmentTest is Base {
         IXmrSwap.TakerKeys memory tk = _takerKeys(1);
         vm.startPrank(taker);
         vm.expectRevert(IXmrSwap.BadValue.selector);
-        swap.take{value: token == ETH ? stake : 0}(o.q, o.sig, o.xmr, 0, o.nonce, session, 0, tk, o.a, "", address(0));
+        swap.take{value: token == ETH ? stake : 0}(
+            o.q, o.sig, o.xmr, 0, o.nonce, session, 0, tk, o.a, "", address(0), 5
+        );
         vm.expectRevert(IXmrSwap.BadValue.selector);
         swap.take{value: token == ETH ? stake : 0}(
-            o.q, o.sig, o.xmr, 0, o.nonce, session, 0, tk, o.a, "", address(swap)
+            o.q, o.sig, o.xmr, 0, o.nonce, session, 0, tk, o.a, "", address(swap), 5
         );
-        swap.take{value: token == ETH ? stake : 0}(o.q, o.sig, o.xmr, 0, o.nonce, session, 0, tk, o.a, "", payoutTo);
+        swap.take{value: token == ETH ? stake : 0}(o.q, o.sig, o.xmr, 0, o.nonce, session, 0, tk, o.a, "", payoutTo, 5);
         vm.stopPrank();
         assertEq(_get(_id(o)).payout, payoutTo);
     }

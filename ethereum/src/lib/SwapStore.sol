@@ -127,6 +127,7 @@ library SwapStore {
         address makerKey;
         uint64 tNoteDeadline;
         uint16 depBps;
+        uint16 feeBps; // Amendment 2: the protocol fee in force at the open; a claim takes this
         // slot 7
         address makerKey2;
         uint64 tClaimDeadline;
@@ -193,6 +194,9 @@ library SwapStore {
         // Amendment 1 (SPEC 11.1), appended: slots 13 and 14.
         mapping(address => Cap) caps; // token => caps and open value
         bool capsOn; // on after `initialize`, with every cap zero: fail closed
+        // Amendment 2: slot 14, offset 1. The protocol fee in force, at most MAX_FEE_BPS; zero
+        // after `initialize`. Only `lock` and `take` read it.
+        uint16 feeBps;
     }
 
     // keccak256(abi.encode(uint256(keccak256("xmrswap.storage.v1")) - 1)) & ~bytes32(uint256(0xff))
@@ -270,6 +274,7 @@ library SwapStore {
         s.watcher = r.watcher;
         s.freezeSecs = r.freezeSecs;
         s.tFreeze = r.tFreeze;
+        s.feeBps = r.feeBps;
     }
 
     /// Where a direction-B claim pays: the payout address named at `take`, by default the taker.

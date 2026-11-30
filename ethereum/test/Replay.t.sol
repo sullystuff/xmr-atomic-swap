@@ -111,8 +111,8 @@ contract ReplayTest is Base {
         // The summary block of the file.
         assertEq(rowsOk + rowsRejected, vm.parseJsonUint(summary, ".summary.ethereum.rows"), "ethereum rows replayed");
         assertEq(rowsRejected, vm.parseJsonUint(summary, ".summary.ethereum.rows_rejected"), "ethereum rows rejected");
-        assertEq(rowsOk + rowsRejected, 596);
-        assertEq(rowsRejected, 309);
+        assertEq(rowsOk + rowsRejected, 610);
+        assertEq(rowsRejected, 315);
     }
 
     /// Sequences of one swap and sequences of several (`multi_sequences`).
@@ -139,8 +139,8 @@ contract ReplayTest is Base {
         vm.closeFile(FILE);
         assertEq(sequences, vm.parseJsonUint(summary, ".summary.ethereum.sequences"), "ethereum sequences replayed");
         assertEq(multiSequences, vm.parseJsonUint(summary, ".summary.ethereum.multi_sequences"), "multi-swap sequences");
-        assertEq(sequences, 324);
-        assertEq(multiSequences, 2);
+        assertEq(sequences, 373);
+        assertEq(multiSequences, 4);
         assertEq(hostile, 41, "invariant-3 walks");
         assertGt(sequenceSteps, 1500);
     }
@@ -315,7 +315,17 @@ contract ReplayTest is Base {
         _setReceive(payout, makerCan);
         _setReceive(operator, makerCan);
         _setReceive(payoutOther, vm.parseJsonBool(l, string.concat(env, ".payout_can_receive")));
-        assertTrue(vm.parseJsonBool(l, string.concat(env, ".treasury_can_receive")), "treasury accrual cannot fail");
+        // On Ethereum the treasury's share only accrues, so whether the treasury can receive never
+        // matters to a swap call; the vectors say so at a fee of zero, and the replay makes the
+        // treasury address really unable to receive.
+        _setReceive(treasury, vm.parseJsonBool(l, string.concat(env, ".treasury_can_receive")));
+        // "fee_bps: the protocol fee in force. ABSENT MEANS 5."
+        string memory fk = string.concat(env, ".fee_bps");
+        uint16 wantFee = vm.keyExistsJson(l, fk) ? uint16(vm.parseJsonUint(l, fk)) : 5;
+        if (swap.feeBps() != wantFee) {
+            vm.prank(owner);
+            swap.setFeeBps(wantFee);
+        }
 
         // The admin's switches, exactly as the step's env has them.
         bool wantOn = vm.parseJsonBool(l, string.concat(env, ".caps.on"));
@@ -528,6 +538,12 @@ contract ReplayTest is Base {
         n.q.claimWindow = uint32(vm.parseJsonUint(l, string.concat(a, ".w_c")));
         n.q.finalWindow = uint32(vm.parseJsonUint(l, string.concat(a, ".w_f")));
         n.q.freezeWindow = uint32(vm.parseJsonUint(l, string.concat(a, ".w_z")));
+        // "max_fee_bps: the highest fee the paying party accepts (absent means 5). lock (A): of
+        // the maker's quote. take (B): the taker's argument." In B the quote's own limit is not
+        // read; it is set to zero there so that a contract that did read it would fail.
+        string memory mf = string.concat(a, ".max_fee_bps");
+        uint16 maxFee = vm.keyExistsJson(l, mf) ? uint16(vm.parseJsonUint(l, mf)) : 5;
+        n.q.maxFeeBps = direction == 0 ? maxFee : 0;
         // A quote is signed for the maker's current epoch, pause or no pause.
         n.q.epoch = swap.getMaker(makerOwner).quoteEpoch;
         n.sig = _signQuote(n.q);
@@ -570,7 +586,20 @@ contract ReplayTest is Base {
         } else {
             c.data = abi.encodeCall(
                 IXmrSwap.take,
-                (n.q, n.sig, n.xmr, n.limit, n.nonce, n.sessionKey, n.budget, n.tk, n.a, n.approvalSig, payoutTo)
+                (
+                    n.q,
+                    n.sig,
+                    n.xmr,
+                    n.limit,
+                    n.nonce,
+                    n.sessionKey,
+                    n.budget,
+                    n.tk,
+                    n.a,
+                    n.approvalSig,
+                    payoutTo,
+                    maxFee
+                )
             );
         }
         return c;
@@ -760,7 +789,7 @@ contract ReplayTest is Base {
         assertEq(s.depositState, _u(l, p, ".deposit_state"), string.concat(what, "deposit_state"));
         assertEq(s.depth, _u(l, p, ".depth"), string.concat(what, "depth"));
         assertEq(s.direction, _eq(vm.parseJsonString(l, string.concat(p, ".direction")), "A") ? 0 : 1, what);
-        assertEq(_u(l, p, ".fee_bps"), 5, string.concat(what, "fee_bps"));
+        assertEq(s.feeBps, _u(l, p, ".fee_bps"), string.concat(what, "fee_bps"));
         assertEq(s.flags, _u(l, p, ".flags"), string.concat(what, "flags"));
         assertEq(s.mode, _u(l, p, ".mode"), string.concat(what, "mode"));
         assertEq(s.outcome, _u(l, p, ".outcome"), string.concat(what, "outcome"));

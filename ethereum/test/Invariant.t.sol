@@ -9,11 +9,12 @@ import {MockUSDC, Receiver} from "./utils/Mocks.sol";
 
 /// Drives random swaps through random calls at random times, with recipients that randomly stop
 /// being able to receive and an admin and a maker that randomly flip every switch they have
-/// (caps to zero, the cap switch, the pause, the epochs, an ownership transfer). It owns a whole
+/// (caps to zero, the cap switch, the protocol fee, the pause, the epochs, an ownership transfer). It owns a whole
 /// world (proxy, token, maker, takers).
 ///
 /// Every call on an existing swap is made twice: once in a copy of the world where the switches
-/// are neutral (caps off, maker not paused), which is then rolled back, and once for real. The
+/// are neutral (caps off, maker not paused) and the protocol fee is another one, which is then
+/// rolled back, and once for real. The
 /// two must agree on success and on the error: no switch blocks, delays or alters an exit.
 contract Handler is Base {
     uint256 internal constant MAX_SWAPS = 24;
@@ -42,6 +43,11 @@ contract Handler is Base {
     uint256 public parkedPayouts;
     uint256 public exitsCompared;
     uint256 public exitsUnderHostileSwitches;
+    /// Amendment 2: the fee each swap opened with, and what the treasury must have accrued: the
+    /// pinned fee of every claim and the treasury's half of every split, less what it withdrew.
+    mapping(bytes32 => uint16) public feeAtOpen;
+    mapping(address => uint256) public accruedExpected;
+    uint256 public feeChanges;
 
     constructor() {
         setUp();
@@ -96,6 +102,21 @@ contract Handler is Base {
         vm.stopPrank();
     }
 
+    /// The owner sets the protocol fee: any value up to the ceiling, and sometimes one above it,
+    /// which must be refused.
+    function adminFee(uint256 seed) external {
+        uint16 fee = uint16(seed % 8);
+        address current = swap.owner();
+        vm.prank(current);
+        if (fee > 5) {
+            vm.expectRevert(IXmrSwap.FeeTooHigh.selector);
+            swap.setFeeBps(fee);
+            return;
+        }
+        swap.setFeeBps(fee);
+        feeChanges++;
+    }
+
     /// The maker pauses, unpauses and bumps its epochs.
     function makerSwitches(uint256 seed) external {
         vm.prank(seed & 1 == 0 ? makerOwner : operator);
@@ -129,8 +150,11 @@ contract Handler is Base {
     /// neutral. Returns the real result.
     function _exit(address from, uint256 value, bytes memory data) internal returns (bool ok, bytes memory ret) {
         uint256 snap = vm.snapshotState();
-        vm.prank(swap.owner());
+        vm.startPrank(swap.owner());
         swap.setCapsOn(false);
+        // The neutral copy also runs at another protocol fee: a fee change must not show either.
+        swap.setFeeBps(uint16((swap.feeBps() + 1 + exitsCompared % 5) % 6));
+        vm.stopPrank();
         if (swap.getMaker(makerOwner).paused) {
             vm.prank(makerOwner);
             swap.setPaused(false);
@@ -163,6 +187,11 @@ contract Handler is Base {
         // Half the quotes accept a watcher; in direction A the taker then names one.
         uint32[4] memory windows = [uint32(0), 0, 3_600, 86_400];
         o.q.freezeWindow = windows[(seed >> 12) % 4];
+        // The payer's fee limit: usually any fee, sometimes a low one (the open is then refused
+        // whenever the fee in force is above it).
+        uint16[4] memory limits = [uint16(5), 65535, 5, 1];
+        o.q.maxFeeBps = limits[(seed >> 16) % 4];
+        o.maxFee = limits[(seed >> 18) % 4];
         o.sig = _signQuote(o.q);
         o.sender = takers[(seed >> 2) % 3];
         o.leafIndex = uint32((seed >> 8) % POOL);
@@ -170,6 +199,7 @@ contract Handler is Base {
         if (direction == 1 && (seed >> 15) & 1 == 0) o.payout = payoutOther;
         bytes32 id = _send(o);
         ids.push(id);
+        feeAtOpen[id] = swap.feeBps();
         takerSecretOf[id] = takerSecret;
         if (direction == 0) makerSecretOf[id] = makerSecrets[o.leafIndex];
     }
@@ -251,7 +281,11 @@ contract Handler is Base {
     function claim(uint256 seed) public some {
         bytes32 id = _pick(seed);
         uint256 secret = _get(id).direction == 0 ? makerSecretOf[id] : takerSecretOf[id];
-        if (_secretCall(abi.encodeCall(IXmrSwap.claim, (id, secret)), secret)) claims++;
+        IXmrSwap.Swap memory s = _get(id);
+        if (_secretCall(abi.encodeCall(IXmrSwap.claim, (id, secret)), secret)) {
+            claims++;
+            accruedExpected[s.token] += s.amount * feeAtOpen[id] / 10_000;
+        }
     }
 
     /// A secret-bearing call with the right secret may fail only because of the state or the time.
@@ -296,7 +330,10 @@ contract Handler is Base {
     }
 
     function splitDeposit(uint256 seed) public some {
-        _exit(anyone, 0, abi.encodeCall(IXmrSwap.splitDeposit, (_pick(seed))));
+        bytes32 id = _pick(seed);
+        IXmrSwap.Swap memory s = _get(id);
+        (bool ok,) = _exit(anyone, 0, abi.encodeCall(IXmrSwap.splitDeposit, (id)));
+        if (ok) accruedExpected[s.token] += s.deposit / 2; // not a fee: unchanged by Amendment 2
     }
 
     function withdrawOwed(uint256 seed) external {
@@ -316,7 +353,8 @@ contract Handler is Base {
 
     function withdrawTreasury(uint256 seed) public {
         address tok = seed & 1 == 0 ? ETH : address(usdc);
-        _exit(treasury, 0, abi.encodeCall(IXmrSwap.withdrawTreasury, (tok, treasury)));
+        (bool ok,) = _exit(treasury, 0, abi.encodeCall(IXmrSwap.withdrawTreasury, (tok, treasury)));
+        if (ok) accruedExpected[tok] = 0;
     }
 
     /// A step that fits the swap's state (with the wait it needs), so that runs reach the late
@@ -435,6 +473,9 @@ contract Handler is Base {
         swap.setCaps(ETH, 0, 0);
         swap.setCaps(address(usdc), 0, 0);
         swap.setCapsOn(true);
+        // One last fee change: after the renounce it is fixed for good, and every swap still
+        // settles at the fee it opened with.
+        swap.setFeeBps(uint16((swap.feeBps() + 3) % 6));
         swap.renounceOwnership();
         vm.stopPrank();
         vm.startPrank(makerOwner);
@@ -501,7 +542,7 @@ contract InvariantTest is Test {
         usdc = handler.token();
         targetContract(address(handler));
         // `open` and `advance` are listed several times: they are what moves a run forward.
-        bytes4[45] memory list = [
+        bytes4[48] memory list = [
             Handler.open.selector,
             Handler.open.selector,
             Handler.open.selector,
@@ -546,7 +587,10 @@ contract InvariantTest is Test {
             Handler.adminCaps.selector,
             Handler.adminCaps.selector,
             Handler.makerSwitches.selector,
-            Handler.ownership.selector
+            Handler.ownership.selector,
+            Handler.adminFee.selector,
+            Handler.adminFee.selector,
+            Handler.adminFee.selector
         ];
         bytes4[] memory selectors = new bytes4[](list.length);
         for (uint256 i; i < list.length; ++i) {
@@ -624,6 +668,23 @@ contract InvariantTest is Test {
     /// under way, every call on an existing swap gives the answer it gives with no switch set.
     function invariant_noSwitchAltersAnExit() public view {
         assertFalse(handler.switchAlteredAnExit(), "an admin or maker switch changed a call on an existing swap");
+    }
+
+    /// Amendment 2: the fee in force never exceeds the ceiling; every swap carries the fee that
+    /// was in force when it opened, whatever the fee did since; and the treasury has accrued
+    /// exactly the pinned fee of every claim (plus its half of every split): conservation across
+    /// random fee changes.
+    function invariant_feeIsBoundedPinnedAndExactlyAccrued() public view {
+        assertLe(swap.feeBps(), swap.MAX_FEE_BPS());
+        uint256 n = handler.count();
+        for (uint256 i; i < n; ++i) {
+            bytes32 id = handler.ids(i);
+            uint16 fee = swap.getSwap(id).feeBps;
+            assertEq(fee, handler.feeAtOpen(id), "a swap keeps the fee it opened with");
+            assertLe(fee, 5);
+        }
+        assertEq(swap.treasuryAccrued(address(0)), handler.accruedExpected(address(0)), "ETH accrued");
+        assertEq(swap.treasuryAccrued(address(usdc)), handler.accruedExpected(address(usdc)), "USDC accrued");
     }
 
     /// A watcher never receives funds and is never owed any.

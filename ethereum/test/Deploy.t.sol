@@ -42,7 +42,7 @@ contract DeployTest is Test {
         assertTrue(on);
         assertEq(uint256(maxSwap) + maxOpen + openValue, 0, "nothing can open");
 
-        d = script.deployOpen(treasury, false);
+        d = script.deployOpen(treasury, false, 0);
         assertTrue(d.capsOn && d.capsSet);
         (on, maxSwap, maxOpen,) = XmrSwap(d.proxy).capsOf(address(0));
         assertTrue(on);
@@ -52,11 +52,25 @@ contract DeployTest is Test {
         assertEq(maxSwap, 250_000e6);
         assertEq(maxOpen, 2_500_000e6);
 
-        d = script.deployOpen(treasury, true);
+        d = script.deployOpen(treasury, true, 5);
         assertTrue(d.capsSet && !d.capsOn);
         (on, maxSwap,,) = XmrSwap(d.proxy).capsOf(address(0));
         assertFalse(on);
         assertEq(maxSwap, 0);
+    }
+
+    /// The protocol fee: zero on a plain deployment and by default; the script sets it explicitly.
+    function test_fee_zeroByDefault_setExplicitly() public {
+        DeployAnvil.Deployment memory d = script.deploy(owner, treasury, address(0));
+        assertEq(XmrSwap(d.proxy).feeBps(), 0);
+        assertEq(d.feeBps, 0);
+        d = script.deployOpen(treasury, false, 0);
+        assertEq(XmrSwap(d.proxy).feeBps(), 0);
+        d = script.deployOpen(treasury, false, 5);
+        assertEq(d.feeBps, 5);
+        assertEq(XmrSwap(d.proxy).feeBps(), 5);
+        vm.expectRevert(IXmrSwap.FeeTooHigh.selector);
+        script.deployOpen(treasury, false, 6);
     }
 
     function test_refusesEveryOtherChain() public {

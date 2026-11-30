@@ -1,6 +1,6 @@
 # Storage layout of XmrSwap
 
-Recorded by work package 3 after the swap record was packed (M1 follow-up 5) and updated by A3 for Amendment 1 (record slots 24 and 25, root slots 13 and 14, all appended; nothing existing moved). **This layout must not change once a proxy is deployed**: an upgrade keeps the proxy's storage, so a new implementation may only append fields at the end of `SwapStore.Layout`, or after the last field of a record that is reached through a mapping, and may never reorder, resize or remove one.
+Recorded by work package 3 after the swap record was packed (M1 follow-up 5) and updated for Amendment 1 (record slots 24 and 25, root slots 13 and 14, all appended; nothing existing moved) and for Amendment 2 (the protocol fee: two fields in spare bytes of existing slots, no new slot). **This layout must not change once a proxy is deployed**: an upgrade keeps the proxy's storage, so a new implementation may only append fields at the end of `SwapStore.Layout`, or after the last field of a record that is reached through a mapping, and may never reorder, resize or remove one.
 
 ## Where the state lives
 
@@ -24,7 +24,7 @@ forge inspect StorageLayoutProbe storage-layout
 - A swap's record starts at `keccak256(abi.encode(swapId, uint256(S) + 1))`.
 - A maker's record starts at `keccak256(abi.encode(maker, uint256(S)))`.
 
-`test/Packing.t.sol` pins the swap record against raw storage slot by slot (`test_layout_isTheRecordedOne`, `test_layout_amendmentSlots`, `test_layout_capsSlots`), checks which slots `lock` and `take` write, and round-trips every field at its extremes through `getSwap`.
+`test/Packing.t.sol` pins the swap record against raw storage slot by slot (`test_layout_isTheRecordedOne`, `test_layout_amendmentSlots`, `test_layout_capsSlots`, which also pins the fee in slot 14), checks which slots `lock` and `take` write, and round-trips every field at its extremes through `getSwap`.
 
 ## The packed swap record
 
@@ -34,6 +34,7 @@ forge inspect StorageLayoutProbe storage-layout
 - Slot 2 is the status slot: every transition writes `state` there, and the transition that settles the swap writes `outcome` and `tSettled` in the same slot.
 - Slots 24 and 25 (Amendment 1): slot 24 holds the payout address (written by `take` only when it is not the taker's own; `getSwap` returns the taker otherwise), `tFreeze` (written by `freeze`) and `freezeSecs` (written by `lock`/`take` only when the quote's `freezeWindow` is not zero); slot 25 holds the watcher (written by `lock` or `fund` only when one is named). A swap with the default payout, no freeze window and no watcher writes neither.
 - `flags` value 32 = counted in the asset's open value; `state` 10 = FROZEN.
+- Amendment 2: `feeBps` at slot 6, offset 30 (the two bytes that were spare after `depBps`) is the protocol fee in force when the swap opened. `lock` and `take` write it in the write that stores `depBps`; nothing writes it again (`fund` and `approve` write other fields of slot 6 and keep it), and a claim takes `floor(amount × feeBps / 10^4)` whatever the fee in force is by then.
 - Slot 17 is first written by the notice, slot 18 by a keyed refund, slots 19 and 20 (and the four data slots of the 104-byte ciphertext at `keccak256(slot 20)`) by the notice, 21 and 22 by evidence, 23 by the call that reveals a secret.
 
 ### Fields
@@ -66,6 +67,7 @@ forge inspect StorageLayoutProbe storage-layout
 | 6 | 0 | 20 | `makerKey` | `address` |
 | 6 | 20 | 8 | `tNoteDeadline` | `uint64` |
 | 6 | 28 | 2 | `depBps` | `uint16` |
+| 6 | 30 | 2 | `feeBps` | `uint16` |
 | 7 | 0 | 20 | `makerKey2` | `address` |
 | 7 | 20 | 8 | `tClaimDeadline` | `uint64` |
 | 8 | 0 | 16 | `amount` | `uint128` |
@@ -134,6 +136,7 @@ forge inspect StorageLayoutProbe storage-layout
 | 12 | 0 | 32 | `makerOfOperator` | `mapping(address => address)` |
 | 13 | 0 | 32 | `caps` | `mapping(address => struct SwapStore.Cap)` |
 | 14 | 0 | 1 | `capsOn` | `bool` |
+| 14 | 1 | 2 | `feeBps` | `uint16` |
 
 15 slots.
 
@@ -145,27 +148,29 @@ Slots 13 and 14 were appended by Amendment 1 (SPEC 11.1, 11.8). A token's caps a
 | 0 | 16 | 16 | `maxOpen` | `uint128` |
 | 1 | 0 | 16 | `openValue` | `uint128` |
 
+**The protocol fee (Amendment 2)** is `feeBps` at slot 14, offset 1, beside `capsOn`: the fee in force, in basis points, at most `MAX_FEE_BPS` = 5 (a constant of the code, no storage) and **zero after `initialize`**. Only the owner sets it (`setFeeBps`), only `lock` and `take` read it (they already read slot 14 for the cap switch). **After `renounceOwnership` nobody can set it: the fee in force is fixed forever at whatever it was**, as the caps are, so the owner must set the intended long-term fee before renouncing.
+
 `capsOn` is true after `initialize` and every cap is zero: a fresh deployment is fail-closed. `openValue` is the sum of `amount` (direction A) or `amount + deposit` (direction B) over the swaps in an open state; the add at `lock`/`take` is exact and the one subtraction, on entering HOLD or DONE, saturates.
 
 `volume` and `withheldVolume` saturate at `2^128 − 1`. `makerOfOperator` is the operator index (DEVIATIONS.md, row 5).
 
 ## Gas
 
-A whole transaction (`forge test --isolate --match-contract GasTest -vv`), ETH / USDC. "Unpacked" is the first version (the interface struct as the storage struct), "packed" the 24-slot record, "Amendment 1" the contract as it is now, measured with another swap of the asset open, as in steady state.
+A whole transaction (`forge test --isolate --match-contract GasTest -vv`), ETH / USDC. "Unpacked" is the first version (the interface struct as the storage struct), "packed" the 24-slot record, "Amendment 1" with caps, payout address and freeze, "Amendment 2" the contract as it is now with the fee in force at 5 bps; the last three are measured with another swap of the asset open, as in steady state.
 
-| Call | Unpacked | Packed | Amendment 1 |
-| --- | --- | --- | --- |
-| `lock` (A) | 617,071 / 672,712 | 528,905 / 564,646 | 541,315 / 577,044 |
-| `take` (B) | 499,142 / 554,771 | 432,390 / 468,119 | 445,089 / 480,818 |
-| `approve` (A) | 93,424 | 98,293 | 98,246 |
-| `fund` (B) | 193,832 / 220,511 | 176,819 / 203,498 | 178,083 / 204,774 |
-| `postNotice` | 220,936 (A), 223,213 (B) | 220,717 (A), 220,980 (B) | 220,689 (A), 223,128 (B) |
-| `setReady` | 70,524 (A), 70,176 (B) | 67,854 (A), 67,887 (B) | 67,983 (A), 68,006 (B) |
-| `claim` (A) | 113,174 / 132,834 | 110,584 / 130,244 | 116,734 / 136,394 |
-| `claim` (B) | 115,259 / 134,919 | 110,474 / 130,134 | 118,869 / 138,529 |
-| `refund` (A, READY after T_cd) | 109,124 / 128,784 | 126,291 / 145,951 | 132,509 / 152,169 |
-| `refund` (B, READY after T_cd) | 125,940 / 145,600 | 143,157 / 162,817 | 149,404 / 169,064 |
+| Call | Unpacked | Packed | Amendment 1 | Amendment 2 (5 bps) |
+| --- | --- | --- | --- | --- |
+| `lock` (A) | 617,071 / 672,712 | 528,905 / 564,646 | 541,315 / 577,044 | 542,368 / 578,097 |
+| `take` (B) | 499,142 / 554,771 | 432,390 / 468,119 | 445,089 / 480,818 | 445,001 / 480,730 |
+| `approve` (A) | 93,424 | 98,293 | 98,246 | 98,301 |
+| `fund` (B) | 193,832 / 220,511 | 176,819 / 203,498 | 178,083 / 204,774 | 178,160 / 204,851 |
+| `claim` (A) | 113,174 / 132,834 | 110,584 / 130,244 | 116,734 / 136,394 | 116,946 / 136,606 |
+| `claim` (B) | 115,259 / 134,919 | 110,474 / 130,134 | 118,869 / 138,529 | 121,081 / 140,741 |
+| `refund` (A, READY after T_cd) | 109,124 / 128,784 | 126,291 / 145,951 | 132,509 / 152,169 | 132,564 / 152,224 |
+| `refund` (B, READY after T_cd) | 125,940 / 145,600 | 143,157 / 162,817 | 149,404 / 169,064 | 149,459 / 169,119 |
 
 Packing: two calls cost more than unpacked. `approve` writes three already-used slots instead of two (about 5,000 gas). A keyed refund writes `tRefund` into a slot of its own (about 17,000 gas): the eight address slots have room for eight of the thirteen 64-bit fields, four more share slot 17, and the one left over is the refund time, which only the uncommon path writes.
 
 Amendment 1: an open reads the cap switch and the asset's caps and adds to the open value (about 12,500 gas with other swaps open; about 17,000 more when the asset's open value was zero, since the slot is then set from zero), and the transition that takes the swap out of the open states subtracts from it (about 6,000 gas). A swap with a freeze window, a watcher or another payout address writes slot 24 or 25 for the first time (about 22,000 gas each). No other call reads or writes anything new.
+
+Amendment 2: the fee costs no storage access at an open (it is read from slot 14 with the cap switch and written into slot 6 with `depBps`); `lock` grows by about 1,000 gas for the one more word of the quote in calldata and in the EIP-712 hash, `take` is unchanged. A claim reads the swap's fee from slot 6: nothing more in direction A (the slot is read for the maker's key anyway), about 2,200 gas in direction B. **At a fee of zero a claim writes nothing for the treasury and costs about 5,200 gas less**: `claim` (A, ETH) 111,778; `claim` (B, USDC) 135,573; `lock` and `take` cost the same at any fee.

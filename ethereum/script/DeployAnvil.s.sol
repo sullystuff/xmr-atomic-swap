@@ -22,6 +22,8 @@ import {MockUSDC} from "../test/utils/Mocks.sol";
 ///   XMRSWAP_DEPLOY_OUT file to write the addresses to, inside ethereum/deployments/
 ///                      (default: deployments/anvil.json; set to "-" to write nothing)
 ///   XMRSWAP_CAPS_OFF   "true" switches the beta caps off instead of setting them
+///   XMRSWAP_FEE_BPS    the protocol fee to set, 0 to 5 (default 0: no protocol fee, as on a
+///                      fresh deployment; set 5 so an integration suite exercises a fee)
 ///
 /// Beta caps (SPEC 11.1). A fresh XmrSwap is fail-closed: the cap switch is on and every cap is
 /// zero, so nothing can open. This script makes the test deployment usable and says how: it sets
@@ -29,6 +31,9 @@ import {MockUSDC} from "../test/utils/Mocks.sol";
 /// through the checks, or switches the caps off when XMRSWAP_CAPS_OFF is set. Only the owner
 /// can do either; when XMRSWAP_OWNER is not the sender the deployment stays closed and the
 /// output says so.
+///
+/// Protocol fee (Amendment 2). The script sets the fee explicitly, also when it is zero, and
+/// prints it. Swaps copy the fee in force when they open; changing it later is one owner call.
 ///
 /// forge deploys the two linked logic libraries (SwapOpen, SwapSettle) first and links them.
 contract DeployAnvil is Script {
@@ -49,6 +54,7 @@ contract DeployAnvil is Script {
         address treasury;
         bool capsOn;
         bool capsSet; // false: still fail-closed (every cap zero), the owner must set caps
+        uint16 feeBps; // the protocol fee in force after this script
     }
 
     function run() external returns (Deployment memory d) {
@@ -61,7 +67,10 @@ contract DeployAnvil is Script {
             vm.envOr("XMRSWAP_USDC", address(0))
         );
         // Only the owner can open the deployment; the broadcaster is the owner by default.
-        if (d.owner == sender) d = _openCaps(d, vm.envOr("XMRSWAP_CAPS_OFF", false));
+        if (d.owner == sender) {
+            d = _openCaps(d, vm.envOr("XMRSWAP_CAPS_OFF", false));
+            d = _setFee(d, uint16(vm.envOr("XMRSWAP_FEE_BPS", uint256(0))));
+        }
         vm.stopBroadcast();
 
         console.log("XmrSwap proxy:   ", d.proxy);
@@ -79,6 +88,12 @@ contract DeployAnvil is Script {
             console.log("  ETH  max swap / max open (wei):       ", ETH_MAX_SWAP, ETH_MAX_OPEN);
             console.log("  USDC max swap / max open (10^-6 USDC):", USDC_MAX_SWAP, USDC_MAX_OPEN);
         }
+        if (d.owner == sender) {
+            console.log("protocol fee:     set by this script (setFeeBps), basis points:", d.feeBps);
+        } else {
+            console.log("protocol fee:     0 basis points (a fresh deployment; only the owner can set it)");
+        }
+        console.log("                  ceiling MAX_FEE_BPS = 5; swaps keep the fee they opened with.");
         string memory out = vm.envOr("XMRSWAP_DEPLOY_OUT", string("deployments/anvil.json"));
         if (keccak256(bytes(out)) != keccak256("-")) _write(d, out);
     }
@@ -91,9 +106,17 @@ contract DeployAnvil is Script {
     }
 
     /// Deploy with this contract as the owner and open the caps as `run` does (tests).
-    function deployOpen(address treasury, bool capsOff) external returns (Deployment memory d) {
+    function deployOpen(address treasury, bool capsOff, uint16 feeBps) external returns (Deployment memory d) {
         _requireAnvil();
-        d = _openCaps(_deploy(address(this), treasury, address(0)), capsOff);
+        d = _setFee(_openCaps(_deploy(address(this), treasury, address(0)), capsOff), feeBps);
+    }
+
+    /// Set the protocol fee explicitly (zero included). The caller must be the owner; a value above
+    /// the ceiling reverts with `FeeTooHigh`.
+    function _setFee(Deployment memory d, uint16 feeBps) internal returns (Deployment memory) {
+        XmrSwap(d.proxy).setFeeBps(feeBps);
+        d.feeBps = feeBps;
+        return d;
     }
 
     /// Make the deployment usable: set the caps of ETH and of its USDC, or switch the caps off.
@@ -133,6 +156,7 @@ contract DeployAnvil is Script {
         vm.serializeAddress(k, "implementation", d.implementation);
         vm.serializeAddress(k, "usdc", d.usdc);
         vm.serializeAddress(k, "owner", d.owner);
+        vm.serializeUint(k, "feeBps", d.feeBps);
         vm.serializeBool(k, "capsOn", d.capsOn);
         vm.serializeBool(k, "capsSet", d.capsSet);
         vm.serializeString(k, "ethMaxSwap", vm.toString(uint256(d.capsSet && d.capsOn ? ETH_MAX_SWAP : 0)));
