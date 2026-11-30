@@ -134,6 +134,8 @@ describe('a maker priced by wXMR pools alone', () => {
     const viaSdk = await taker.open('sol', 0, XMR / 4n);
     expect(viaSdk.amount).toBe(382_500_000n);
     await untilState(w, ref, 'NOTICED');
+    // Both locks are out before a block is mined (the notice is on-chain a moment before the XMR leaves).
+    await untilPhase(w, ref, 'xmr_relayed');
     await untilPhase(w, viaSdk.ref, 'xmr_relayed');
     await w.mine(2);
     const noticed = (await readSwap(w, ref))!;

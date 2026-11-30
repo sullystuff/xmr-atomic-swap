@@ -215,6 +215,7 @@ describe('C-1 in the browser: the page words the cap as the protocol\'s, asks th
 
     // The first swap settles: its value leaves the open value, the daemon offers again, and the next swap opens.
     await untilState(w, first.ref, 'NOTICED');
+    await untilPhase(w, first.ref, 'xmr_relayed');
     await w.mine(2);
     const noticed = (await readSwap(w, first.ref))!;
     await advanceTo(w, noticed, deadlines(noticed).tReadyMin!);
