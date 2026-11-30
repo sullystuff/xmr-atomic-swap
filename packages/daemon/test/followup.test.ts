@@ -172,7 +172,7 @@ describe('status.degraded', () => {
     // Monero: a node down; the wallet RPC down.
     w.xmr.down = true;
     await d.refreshMonero();
-    expect((await degradedOf(d)).reasons).toEqual([{ code: 'monero_node_down', message: 'Monero nodes not answering: fake-a, fake-b' }]);
+    expect((await degradedOf(d)).reasons).toEqual([{ code: 'monero_node_down', nodes: ['fake-a', 'fake-b'], message: 'Monero nodes not answering: fake-a, fake-b' }]);
     w.xmr.down = false;
     await d.refreshMonero();
     (d as unknown as { walletOk: boolean }).walletOk = false;
@@ -186,12 +186,12 @@ describe('status.degraded', () => {
     const operator = w.keystore.solana.publicKey;
     const rich = w.sim.fake.accounts.get(operator)!;
     w.sim.fake.setAccount(operator, rich.owner, rich.data, 1_000_000n);
-    expect((await degradedOf(d)).reasons).toEqual([{ code: 'fee_runway', chain: 'solana', message: expect.stringMatching(/covers 0\.0 days, under the 7-day threshold/) }]);
+    expect((await degradedOf(d)).reasons).toEqual([{ code: 'fee_runway', chain: 'solana', days: expect.closeTo(0.0347, 3), threshold_days: 7, message: expect.stringMatching(/covers 0\.0 days, under the 7-day threshold/) }]);
     w.sim.fake.setAccount(operator, rich.owner, rich.data, rich.lamports);
 
     // A pass over the open swaps that took too long.
     d.executor.lastPass = { at: Date.now(), ms: Daemon.PASS_SLOW_MS + 1_500 };
-    expect((await degradedOf(d)).reasons).toEqual([{ code: 'executor_slow', message: expect.stringMatching(/took 31\.5 s \(the bound is 30 s\)/) }]);
+    expect((await degradedOf(d)).reasons).toEqual([{ code: 'executor_slow', pass_ms: 31_500, bound_ms: 30_000, message: expect.stringMatching(/took 31\.5 s \(the bound is 30 s\)/) }]);
     await d.executor.tick();
     expect(d.executor.lastPass!.ms).toBeLessThan(Daemon.PASS_SLOW_MS);
 
@@ -202,7 +202,7 @@ describe('status.degraded', () => {
     await d.executor.tick();
     await d.watcher.probe();
     const g = await degradedOf(d);
-    expect(g).toEqual({ state: true, reasons: [{ code: 'watcher_not_watching', swap_ref: s.pda, message: expect.stringMatching(/has not acknowledged this funded swap \(it is unreachable/) }] });
+    expect(g).toEqual({ state: true, reasons: [{ code: 'watcher_not_watching', swap_ref: s.pda, reachable: false, error_code: 'unavailable', message: expect.stringMatching(/has not acknowledged this funded swap \(it is unreachable/) }] });
     wt.down = false;
     await new Promise((r) => setTimeout(r, 5));
     await d.executor.tick();
@@ -212,7 +212,7 @@ describe('status.degraded', () => {
     const realNow = Date.now;
     Date.now = () => (Number(w.sim.now) + 500) * 1000;
     try {
-      expect((await degradedOf(d)).reasons).toEqual([{ code: 'chain_behind', chain: 'solana', message: 'the solana endpoint is 500 s behind the local clock: it serves old state' }]);
+      expect((await degradedOf(d)).reasons).toEqual([{ code: 'chain_behind', chain: 'solana', behind_secs: 500, bound_secs: 120, message: 'the solana endpoint is 500 s behind the local clock: it serves old state' }]);
     } finally {
       Date.now = realNow;
     }

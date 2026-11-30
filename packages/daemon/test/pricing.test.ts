@@ -134,7 +134,7 @@ describe('DESIGN formula: offer price = reference × (1 + deviation + size tier 
   });
 
   const offer = (toml: string, market = 'usdc_sol', direction = 'sell_xmr'): ResolvedOffer => loadConfig(toml).config!.offers.find((o) => o.market === market && o.direction === direction)!;
-  const ref = (over: Partial<ReturnType<PriceEngine['reference']>> = {}) => ({ xmrUsd: 400, assetUsd: 1, unit: 'usd' as const, source: 'coingecko' as const, ageSecs: 1, pausedBy: [], widenPct: 0, movePct: 0, disagreementPct: null, ...over });
+  const ref = (over: Partial<ReturnType<PriceEngine['reference']>> = {}) => ({ xmrUsd: 400, assetUsd: 1, unit: 'usd' as const, source: 'coingecko' as const, ageSecs: 1, pausedBy: [], widenPct: 0, movePct: 0, disagreementPct: null, wait: null, ...over });
   const DESIGN_OFFER = '[markets.usdc_sol.sell_xmr]\nenabled = true\ndeviation_pct = 1.5\nsize_tiers = [{ above_xmr = 50, extra_pct = 0.5 }]\nmin_xmr = 0.1\nmax_xmr = 200\ninventory_skew_max_pct = 1\n';
 
   it('prices every size tier of DESIGN\'s example offer', () => {

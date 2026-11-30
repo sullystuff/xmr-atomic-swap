@@ -43,7 +43,16 @@ export interface ComputedOffer {
   limit: 'inventory' | 'max_swap' | 'max_open' | 'config';
   /** The deployment's cap that stops this offer (not even its smallest swap fits), or `null`. Never set by a limit of the maker's own. */
   capReached: 'SwapCapExceeded' | 'OpenCapExceeded' | null;
+  /** Why the offer is not published, as a code (`reason` is the same in words); `null` when it is. */
+  code: OfferOffCode | null;
 }
+/**
+ * `switched_off` / `config`: the file. `operator_pause`: the pause switch. `price_waiting`: a source is filling its
+ * averaging window and quoting starts by itself. `price_paused`: a price guardrail. `no_price`: no source has a price.
+ * `no_inventory` / `no_paying_balance`: the maker's own capacity. `cap_reached` / `caps_unreadable`: the deployment's caps.
+ */
+export type OfferOffCode = 'switched_off' | 'config' | 'operator_pause' | 'price_waiting' | 'price_paused' | 'no_price' | 'no_inventory' | 'no_paying_balance' | 'cap_reached' | 'caps_unreadable';
+const GUARDRAIL_WAITS = ['stale', 'disagreement', 'volatility_pause', 'price_band'];
 
 export interface OfferEngineOptions {
   store: Store;
@@ -115,8 +124,15 @@ export class OfferEngine {
       const ref = this.o.prices.reference(offer);
       const priced = priceOffer(offer, ref, { inventoryXmr: this.o.inventoryXmr(), targetXmr, band });
       let reason: string | null = offer.enabled ? null : (offer.disabledReason ?? 'switched off');
-      if (!reason && this.o.risk.paused) reason = `paused${this.o.risk.pauseReason ? `: ${this.o.risk.pauseReason}` : ''}`;
-      if (!reason && priced.blocked) reason = priced.blocked;
+      let code: OfferOffCode | null = reason === null ? null : offer.configured ? 'config' : 'switched_off';
+      if (!reason && this.o.risk.paused) {
+        reason = `paused${this.o.risk.pauseReason ? `: ${this.o.risk.pauseReason}` : ''}`;
+        code = 'operator_pause';
+      }
+      if (!reason && priced.blocked) {
+        reason = priced.blocked;
+        code = priced.wait?.code === 'averaging_window' ? 'price_waiting' : priced.wait && GUARDRAIL_WAITS.includes(priced.wait.code) ? 'price_paused' : 'no_price';
+      }
       let capacityXmr = 0n;
       let limit: ComputedOffer['limit'] = 'config';
       let capReached: ComputedOffer['capReached'] = null;
@@ -138,17 +154,24 @@ export class OfferEngine {
         const own = limits.reduce((a, b) => (b.xmr < a.xmr ? b : a));
         capacityXmr = own.xmr;
         limit = own.kind;
-        if (capacityXmr < offer.minXmr) reason = offer.direction === 'sell_xmr' ? 'no capacity: not enough unlocked XMR outputs, or a limit is reached' : 'no capacity: the paying balance, its cap or a limit is reached';
+        if (capacityXmr < offer.minXmr) {
+          reason = offer.direction === 'sell_xmr' ? 'no capacity: not enough unlocked XMR outputs, or a limit is reached' : 'no capacity: the paying balance, its cap or a limit is reached';
+          code = offer.direction === 'sell_xmr' ? 'no_inventory' : 'no_paying_balance';
+        }
       }
       if (!reason) {
         // Then the deployment's caps (SPEC 11.1): never publish a size the chain would refuse. Direction B counts amount + deposit.
         const reading = this.o.caps.of(offer.market);
-        if (!reading && this.o.caps.connected(offer.market)) reason = `the on-chain caps could not be read${this.o.caps.errorOf(offer.chain) ? ` (${this.o.caps.errorOf(offer.chain)})` : ''}: nothing is published until they can`;
+        if (!reading && this.o.caps.connected(offer.market)) {
+          reason = `the on-chain caps could not be read${this.o.caps.errorOf(offer.chain) ? ` (${this.o.caps.errorOf(offer.chain)})` : ''}: nothing is published until they can`;
+          code = 'caps_unreadable';
+        }
         else if (reading) {
           const fit = this.o.caps.fit(reading.caps, offer, (xmr) => tierPriceAt(priced, xmr), offer.minXmr, capacityXmr);
           if (fit.xmr === null) {
             capReached = fit.limit ?? 'OpenCapExceeded';
             reason = Caps.reason(capReached, reading.caps, reading.frozen);
+            code = 'cap_reached';
             limit = capReached === 'SwapCapExceeded' ? 'max_swap' : 'max_open';
           } else if (fit.xmr < capacityXmr) {
             capacityXmr = fit.xmr;
@@ -157,7 +180,7 @@ export class OfferEngine {
         }
       }
       if (capReached && offer.configured) this.o.alerts.raise('warning', 'cap_reached', `${offer.market} ${offer.direction} is not published: ${reason}`, null, 3_600);
-      out.push({ offer, ref, priced, enabled: reason === null, reason, capacityXmr: reason === null ? capacityXmr : 0n, depthTiers: this.o.risk.depthTiers(offer), limit, capReached });
+      out.push({ offer, ref, priced, enabled: reason === null, reason, capacityXmr: reason === null ? capacityXmr : 0n, depthTiers: this.o.risk.depthTiers(offer), limit, capReached, code });
     }
     return out;
   }
@@ -506,11 +529,18 @@ export class OfferEngine {
         price_tiers: tiers, deviation_pct: c.priced.deviationPct, min_xmr: c.offer.minXmr.toString(), max_xmr: c.offer.maxXmr.toString(), capacity_xmr: c.capacityXmr.toString(), capacity_limit: c.limit, terms: effectiveTerms(c.offer), key_pool: pool,
         // Additions (Amendment 1): which cap stops the offer, if one does, and the freeze window beside the terms.
         ...({ cap_reached: c.capReached, freeze_window_secs: c.offer.freezeWindowSecs } as object),
+        // Why there is no price, as a code with its figures (`null` when there is one or the offer is off for another reason); the offer's state in one
+        // word (`waiting` = it starts by itself); the reason it is not published as a code; and the cap's own figures when a cap stops it.
+        ...({ price_wait: c.code === 'price_waiting' || c.code === 'price_paused' || c.code === 'no_price' ? c.priced.wait : null, state: offerState(c), disabled_code: c.code, cap: c.capReached ? this.capDetail(c) : null } as object),
         // Additions to the frozen shape: the price sources as the file names them (what runs), and the one pricing it right now.
         ...({ source: c.offer.source, fallbacks: c.offer.fallbacks, cross_check: c.offer.crossCheck, priced_by: c.ref.source, price_unit: c.ref.unit } as object),
         seq_or_quote_id: on ? on.seq.toString() : eth ? eth.quoteId.toString() : null, updated_at: on?.updatedAt ?? null, valid_until: on ? on.updatedAt + on.validSecs : (eth?.validUntil ?? null),
       };
     });
+  }
+  private capDetail(c: ComputedOffer): { code: string; max_swap: string; max_open: string; open_value: string; headroom: string; frozen: boolean } | null {
+    const r = this.o.caps.of(c.offer.market);
+    return r && c.capReached ? { code: c.capReached, max_swap: r.caps.maxSwap.toString(), max_open: r.caps.maxOpen.toString(), open_value: r.caps.openValue.toString(), headroom: (r.caps.maxOpen > r.caps.openValue ? r.caps.maxOpen - r.caps.openValue : 0n).toString(), frozen: r.frozen } : null;
   }
   private ethPoolView(c: ComputedOffer): { size: number; available: number } | null {
     const stored = this.o.store.quote<StoredEthQuote>(`ethboard:${key(c.offer)}`)?.payload;
@@ -522,6 +552,29 @@ export class OfferEngine {
   /** Whole-XMR figure of the largest swap the engine would quote now, for logs. */
   describe(): string {
     return this.computed.map((c) => `${key(c.offer)} ${c.enabled ? `on cap ${picoToXmr(c.capacityXmr)}` : `off (${c.reason})`}`).join('; ');
+  }
+}
+
+/** `live`; `waiting` (a price is on its way and quoting starts by itself); `paused` (a guardrail or the operator); `no_price`; `no_capacity`; `cap_reached`; `caps_unreadable`; `off` (the file). */
+export function offerState(c: Pick<ComputedOffer, 'enabled' | 'code'>): 'live' | 'waiting' | 'paused' | 'no_price' | 'no_capacity' | 'cap_reached' | 'caps_unreadable' | 'off' {
+  if (c.enabled || c.code === null) return 'live';
+  switch (c.code) {
+    case 'price_waiting':
+      return 'waiting';
+    case 'price_paused':
+    case 'operator_pause':
+      return 'paused';
+    case 'no_price':
+      return 'no_price';
+    case 'no_inventory':
+    case 'no_paying_balance':
+      return 'no_capacity';
+    case 'cap_reached':
+      return 'cap_reached';
+    case 'caps_unreadable':
+      return 'caps_unreadable';
+    default:
+      return 'off';
   }
 }
 

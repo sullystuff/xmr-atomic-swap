@@ -90,6 +90,8 @@ export function swapSummary(row: SwapRow, now: number, store?: Store): SwapSumma
     // Additions (Amendment 1): when the swap was paused, until when, and by whom as far as the chain tells; `null` = never paused.
     // `parked`: payouts waiting in the contract, with the action that applies; empty = nothing is parked (as of the last chain read).
     ...({ frozen, parked: parkedOf(v) } as object),
+    // `stuck`: transactions of this swap that are neither confirmed nor dead (what `needs_review` is about), each with its call and id.
+    ...({ stuck: store ? store.intents({ swapRef: row.ref, status: ['needs_review'] }).map((i) => ({ intent_id: String(i.id), call: typeof i.payload['call'] === 'string' ? i.payload['call'] : i.kind, tx: i.tx, since: i.created_at, reason: i.error })) : [] } as object),
   };
 }
 

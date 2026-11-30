@@ -594,7 +594,7 @@ retry_seconds = 1
     const wv = await get('/api/watcher');
     const ack = ad.store.watchAck(buyRef)!;
     expect(wv).toEqual({
-      status: { url: 'http://watcher.test', reachable: true, solana: wt.solana, ethereum: null, watching: 1, reported: { solana: wt.solana, ethereum: wt.ethereum } },
+      status: { url: 'http://watcher.test', reachable: true, solana: wt.solana, ethereum: null, watching: 1, last_error_code: null, reported: { solana: wt.solana, ethereum: wt.ethereum } },
       acks: [{ ref: buyRef, chain: 'solana', watcher: wt.solana, watching_until: ack.watching_until, sig: ack.sig, at: ack.at, open: true }],
     });
   });
@@ -623,7 +623,7 @@ retry_seconds = 1
     await ad.executor.tick();
     await ad.executor.tick();
     const g = (await call(ac, 'status')).degraded;
-    expect(g).toEqual({ state: true, reasons: [{ code: 'watcher_not_watching', swap_ref: fresh.pda, message: expect.stringMatching(/has not acknowledged this funded swap/) }] });
+    expect(g).toEqual({ state: true, reasons: [{ code: 'watcher_not_watching', swap_ref: fresh.pda, reachable: expect.anything(), error_code: 'unavailable', message: expect.stringMatching(/has not acknowledged this funded swap/) }] });
     wt.down = false;
     await new Promise((r) => setTimeout(r, 1_100));
     await ad.executor.tick();
@@ -631,5 +631,89 @@ retry_seconds = 1
     for (const x of (await call(ac, 'swaps')).swaps) expect(x.parked).toEqual([]);
     expect((await call(ac, 'swap', { params: { ref: buyRef } })).parked).toEqual([]);
     for (const c of st.caps) expect(c.caps === null ? typeof c.reason : 'string').toBe('string');
+  });
+});
+
+// ------------------------------------------------------------------------------------------------ BUG-6 (DEVIATIONS "Console contract" A30, A31)
+
+describe('offers say why they have no price, as a code (BUG-6)', () => {
+  it('a pool still filling its averaging window: state "waiting", price_wait with the figures and ready_at; live offers carry price_wait null', async () => {
+    const key = (n: number) => seedSigner(new Uint8Array(32).fill(n)).publicKey;
+    const pw = await makeWorld(`
+[daemon]
+mode = "live"
+
+[solana]
+maker_owner = "__OWNER__"
+rpc_url_env = "TEST_SOL_RPC"
+
+[monero]
+network = "regtest"
+node_url_envs = ["TEST_XMR_A", "TEST_XMR_B"]
+
+[pricing]
+refresh_seconds = 1
+max_age_seconds = 60
+cross_check = "none"
+
+[pricing.sources.wxmr_pool]
+base_vault = "${key(0x51)}"
+quote_vault = "${key(0x52)}"
+average_seconds = 150
+
+[markets.usdc_sol.sell_xmr]
+enabled = true
+max_xmr = 5
+source = "wxmr_pool"
+
+[liquidity]
+output_ladder = [{ size_xmr = 5, count = 4 }]
+`);
+    const vault = (address: string, amount: bigint) => {
+      const data = new Uint8Array(165);
+      new DataView(data.buffer).setBigUint64(64, amount, true);
+      pw.sim.fake.setAccount(address, 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA', data);
+    };
+    vault(key(0x51), 1_000n * 10n ** 12n);
+    vault(key(0x52), 150_000n * 10n ** 6n);
+    const pd = await pw.boot({ priceSources: undefined, priceHttp: { get: async () => ({ status: 500, body: '' }) } } as never);
+    await pd.start();
+    const papi = await startApi(pd, { bind: '127.0.0.1:0' });
+    const pc = new DaemonClient({ baseUrl: papi.url, token: pd.token });
+    try {
+      const started = Number(pw.sim.now);
+      pw.sim.warp(40);
+      await pd.offers.tick();
+      const waiting = (await call(pc, 'offers')).offers.find((o: { market: string; direction: string }) => o.market === 'usdc_sol' && o.direction === 'sell_xmr');
+      expect(waiting).toMatchObject({
+        enabled: false, live: false, state: 'waiting', disabled_code: 'price_waiting',
+        disabled_reason: 'no reference price: wxmr_pool: the averaging window is not filled yet (40 of 150 s)',
+        price_wait: { code: 'averaging_window', source: 'wxmr_pool', message: 'the averaging window is not filled yet (40 of 150 s)', filled_secs: 40, window_secs: 150, ready_at: started + 150, tried: [{ source: 'wxmr_pool', code: 'averaging_window', message: 'the averaging window is not filled yet (40 of 150 s)' }] },
+      });
+      // An offer the file switches off is "off", with no price_wait: not every unpublished offer is waiting.
+      const off = (await call(pc, 'offers')).offers.find((o: { market: string; direction: string }) => o.market === 'sol' && o.direction === 'sell_xmr');
+      expect(off).toMatchObject({ enabled: false, state: 'off', disabled_code: 'switched_off', price_wait: null });
+      // The window fills: the offer goes live by itself, at the time it said.
+      for (let t = 40; t < 165; t += 15) {
+        pw.sim.warp(15);
+        await pd.offers.tick();
+      }
+      expect(Number(pw.sim.now)).toBeGreaterThanOrEqual(started + 150);
+      const live = (await call(pc, 'offers')).offers.find((o: { market: string; direction: string }) => o.market === 'usdc_sol' && o.direction === 'sell_xmr');
+      expect(live).toMatchObject({ enabled: true, live: true, state: 'live', disabled_code: null, price_wait: null });
+      expect(live.disabled_reason).toBeUndefined();
+    } finally {
+      await papi.close();
+      pd.store.close();
+    }
+  });
+
+  it('every offer of the ordinary world carries state, disabled_code and price_wait', async () => {
+    for (const o of (await call(client, 'offers')).offers) {
+      expect(['live', 'waiting', 'paused', 'no_price', 'no_capacity', 'cap_reached', 'caps_unreadable', 'off']).toContain(o.state);
+      expect(o.state === 'live').toBe(o.enabled);
+      expect(o.enabled ? o.disabled_code : typeof o.disabled_code).toBe(o.enabled ? null : 'string');
+      expect('price_wait' in o && 'cap' in o).toBe(true);
+    }
   });
 });

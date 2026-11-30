@@ -8,7 +8,7 @@
  */
 import { PICONERO_PER_XMR } from '@xmrswap/protocol';
 import type { ResolvedOffer } from '../config/load.js';
-import type { Reference } from '../pricing/engine.js';
+import type { PriceWait, Reference } from '../pricing/engine.js';
 
 /**
  * Inventory skew, percent, signed for the formula's own sign convention. Inventory below
@@ -37,6 +37,8 @@ export function toAssetUnits(priceUsd: number, assetUsd: number, decimals: numbe
 export interface PricedOffer {
   /** Why the offer is off right now, or `null` when it can be published. */
   blocked: string | null;
+  /** The same, as a code with its figures (`OfferView.price_wait`); `null` when the offer has a price. */
+  wait: PriceWait | null;
   referenceUsd: number | null;
   /** Total deviation of tier 0, percent. */
   deviationPct: number;
@@ -49,9 +51,10 @@ export interface PricedOffer {
 
 /** Price one offer from its reference: every tier, the volatility widening and the hard price band. */
 export function priceOffer(o: ResolvedOffer, ref: Reference, ctx: { inventoryXmr: number; targetXmr: number | null; band: { min: number; max: number } | null }): PricedOffer {
-  const none: PricedOffer = { blocked: null, referenceUsd: ref.xmrUsd, deviationPct: o.deviationPct, tierAbove: [0n, 0n, 0n], tierPrice: [0n, 0n, 0n], tierUsd: [] };
-  if (ref.xmrUsd === null || ref.assetUsd === null) return { ...none, blocked: 'no reference price' };
-  if (ref.pausedBy.length > 0) return { ...none, blocked: `guardrail: ${ref.pausedBy.join(', ')}` };
+  const none: PricedOffer = { blocked: null, wait: null, referenceUsd: ref.xmrUsd, deviationPct: o.deviationPct, tierAbove: [0n, 0n, 0n], tierPrice: [0n, 0n, 0n], tierUsd: [] };
+  // The source's own reason travels with the generic one: the words for older readers, the code and figures for everyone else.
+  if (ref.xmrUsd === null || ref.assetUsd === null) return { ...none, blocked: ref.wait ? `no reference price: ${ref.wait.source}: ${ref.wait.message}` : 'no reference price', wait: ref.wait ?? { code: 'other', source: o.source, message: 'no reference price' } };
+  if (ref.pausedBy.length > 0) return { ...none, blocked: `guardrail: ${ref.pausedBy.join(', ')}`, wait: ref.wait ?? { code: 'other', source: ref.source ?? o.source, message: `paused by a guardrail: ${ref.pausedBy.join(', ')}` } };
   const skewPct = inventorySkewPct(o.direction, o.skewMaxPct, ctx.inventoryXmr, ctx.targetXmr);
   const volPct = o.volatilityWiden ? Math.min(o.volatilityWiden.maxPct, o.volatilityWiden.perPctMove * ref.movePct) : 0;
   const widenPct = ref.widenPct + volPct;
@@ -63,14 +66,14 @@ export function priceOffer(o: ResolvedOffer, ref: Reference, ctx: { inventoryXmr
     // A size tier is extra deviation above a swap size; it worsens the taker's price in both directions.
     const usd = offerPriceUsd(ref.xmrUsd, o.direction, { deviationPct: o.deviationPct, tierPct: tiers[i]!.extraPct, skewPct, widenPct });
     // The band is in USD per XMR; a reference in the asset itself (a SOL-quoted pool alone) has no USD figure, and the loader refuses a band there.
-    if (ctx.band && ref.unit !== 'asset' && (usd < ctx.band.min || usd > ctx.band.max)) return { ...none, blocked: `guardrail: price_band (${usd.toFixed(2)} USD per XMR is outside ${ctx.band.min}..${ctx.band.max})` };
+    if (ctx.band && ref.unit !== 'asset' && (usd < ctx.band.min || usd > ctx.band.max)) return { ...none, blocked: `guardrail: price_band (${usd.toFixed(2)} USD per XMR is outside ${ctx.band.min}..${ctx.band.max})`, wait: { code: 'price_band', source: ref.source ?? o.source, message: `${usd.toFixed(2)} USD per XMR is outside the hard price band ${ctx.band.min}..${ctx.band.max}` } };
     const units = toAssetUnits(usd, ref.assetUsd, o.decimals, o.direction);
-    if (units <= 0n) return { ...none, blocked: 'the computed price is not positive' };
+    if (units <= 0n) return { ...none, blocked: 'the computed price is not positive', wait: { code: 'other', source: ref.source ?? o.source, message: 'the computed price is not positive' } };
     tierAbove[i] = tiers[i]!.aboveXmr;
     tierPrice[i] = units;
     tierUsd.push(usd);
   }
-  return { blocked: null, referenceUsd: ref.xmrUsd, deviationPct: o.deviationPct + skewPct + widenPct, tierAbove, tierPrice, tierUsd };
+  return { blocked: null, wait: null, referenceUsd: ref.xmrUsd, deviationPct: o.deviationPct + skewPct + widenPct, tierAbove, tierPrice, tierUsd };
 }
 
 /** XMR (piconero) that `units` of the paying asset buy at `price` (asset base units per XMR): the buy side's capacity from its paying cap. */

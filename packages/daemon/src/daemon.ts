@@ -46,6 +46,25 @@ import { Emitter, decimalToUnits, errMsg, picoToXmr } from './util.js';
 
 export const DAEMON_VERSION = '0.1.0';
 
+/** One reason the daemon is degraded: a code, the figures that go with it, and the same in words. */
+export interface DegradedReason {
+  code: string;
+  message: string;
+  chain?: ChainName;
+  swap_ref?: string;
+  behind_secs?: number;
+  bound_secs?: number;
+  nodes?: string[];
+  days?: number;
+  threshold_days?: number;
+  swaps?: number;
+  threshold_swaps?: number;
+  pass_ms?: number;
+  bound_ms?: number;
+  reachable?: boolean | null;
+  error_code?: string | null;
+}
+
 export interface DaemonOptions {
   /** The configuration file. */
   configPath: string;
@@ -766,33 +785,33 @@ export class Daemon {
    * Whether the daemon can do its whole job right now, and if not, why (`status.degraded`). Every reason is something
    * the maker can act on; none of them stops the daemon, which keeps doing what it still can.
    */
-  async degraded(chains: ChainConnection[]): Promise<{ state: boolean; reasons: { code: string; message: string; chain?: ChainName; swap_ref?: string }[] }> {
-    const reasons: { code: string; message: string; chain?: ChainName; swap_ref?: string }[] = [];
+  async degraded(chains: ChainConnection[]): Promise<{ state: boolean; reasons: DegradedReason[] }> {
+    const reasons: DegradedReason[] = [];
     for (const c of chains) {
       if (!c.connected) reasons.push({ code: 'chain_unreachable', chain: c.chain, message: `the ${c.chain} endpoint cannot be reached${c.last_error ? `: ${c.last_error}` : ''}` });
-      else if (c.clock_skew_secs !== null && c.clock_skew_secs > Daemon.CHAIN_BEHIND_SECS) reasons.push({ code: 'chain_behind', chain: c.chain, message: `the ${c.chain} endpoint is ${c.clock_skew_secs} s behind the local clock: it serves old state` });
+      else if (c.clock_skew_secs !== null && c.clock_skew_secs > Daemon.CHAIN_BEHIND_SECS) reasons.push({ code: 'chain_behind', chain: c.chain, behind_secs: c.clock_skew_secs, bound_secs: Daemon.CHAIN_BEHIND_SECS, message: `the ${c.chain} endpoint is ${c.clock_skew_secs} s behind the local clock: it serves old state` });
       else if (c.connected && this.caps.errorOf(c.chain)) reasons.push({ code: 'caps_unreadable', chain: c.chain, message: `the ${c.chain} caps cannot be read (${this.caps.errorOf(c.chain)}): nothing is published there` });
     }
     if (this.moneroStatus.nodes.length === 0) await this.refreshMonero();
     const m = this.moneroStatus;
     const down = m.nodes.filter((n) => !n.ok).map((n) => n.label);
-    if (m.nodes.length === 0 || down.length > 0) reasons.push({ code: 'monero_node_down', message: m.nodes.length === 0 ? 'no Monero node answers' : `Monero node${down.length === 1 ? '' : 's'} not answering: ${down.join(', ')}` });
+    if (m.nodes.length === 0 || down.length > 0) reasons.push({ code: 'monero_node_down', nodes: down, message: m.nodes.length === 0 ? 'no Monero node answers' : `Monero node${down.length === 1 ? '' : 's'} not answering: ${down.join(', ')}` });
     else if (!m.agree) reasons.push({ code: 'monero_nodes_disagree', message: 'the Monero nodes report different chain tips: locks are not verified until they agree' });
     if (!this.walletOk) reasons.push({ code: 'wallet_rpc_down', message: 'the inventory wallet RPC cannot be reached: no XMR can be locked or swept' });
     const est = this.load.validation.update_cost;
     if (this.sol && est && this.live) {
       const balance = await this.sol.client.transport.getAccount(this.sol.operator).then((a) => a?.lamports ?? 0n, () => null);
       const days = balance === null ? null : Number(balance) / Math.max(1, Number(est.daily_lamports) + Number(this.dailySwapLamports()));
-      if (days !== null && days < this.config.raw.alerts.fee_runway_days) reasons.push({ code: 'fee_runway', chain: 'solana', message: `the Solana fee wallet covers ${days.toFixed(1)} days, under the ${this.config.raw.alerts.fee_runway_days}-day threshold` });
+      if (days !== null && days < this.config.raw.alerts.fee_runway_days) reasons.push({ code: 'fee_runway', chain: 'solana', days, threshold_days: this.config.raw.alerts.fee_runway_days, message: `the Solana fee wallet covers ${days.toFixed(1)} days, under the ${this.config.raw.alerts.fee_runway_days}-day threshold` });
     }
     if (this.eth && this.live && this.config.offers.some((o) => o.chain === 'ethereum' && o.enabled)) {
       const swaps = await this.ethRunwaySwaps().catch(() => null);
-      if (swaps !== null && swaps < 5) reasons.push({ code: 'fee_runway', chain: 'ethereum', message: `the Ethereum operator balance covers the gas of about ${Math.floor(swaps)} swap${Math.floor(swaps) === 1 ? '' : 's'}` });
+      if (swaps !== null && swaps < 5) reasons.push({ code: 'fee_runway', chain: 'ethereum', swaps: Math.floor(swaps), threshold_swaps: 5, message: `the Ethereum operator balance covers the gas of about ${Math.floor(swaps)} swap${Math.floor(swaps) === 1 ? '' : 's'}` });
     }
     const pass = this.executor.lastPass;
-    if (pass && pass.ms > Daemon.PASS_SLOW_MS) reasons.push({ code: 'executor_slow', message: `the last pass over the open swaps took ${(pass.ms / 1000).toFixed(1)} s (the bound is ${Daemon.PASS_SLOW_MS / 1000} s): deadlines are being met late` });
+    if (pass && pass.ms > Daemon.PASS_SLOW_MS) reasons.push({ code: 'executor_slow', pass_ms: pass.ms, bound_ms: Daemon.PASS_SLOW_MS, message: `the last pass over the open swaps took ${(pass.ms / 1000).toFixed(1)} s (the bound is ${Daemon.PASS_SLOW_MS / 1000} s): deadlines are being met late` });
     // A funded sell-XMR swap that names the watcher but has no acknowledgement: nothing pauses it if this daemon goes down.
-    for (const ref of this.watcher.unwatched()) reasons.push({ code: 'watcher_not_watching', swap_ref: ref, message: `the maker watcher has not acknowledged this funded swap${this.watcher.isReachable === false ? ' (it is unreachable' : ' (no acknowledgement yet'}${this.watcher.error ? `: ${this.watcher.error}` : ''}); the daemon must stay up through its claim-open time` });
+    for (const ref of this.watcher.unwatched()) reasons.push({ code: 'watcher_not_watching', swap_ref: ref, reachable: this.watcher.isReachable, error_code: this.watcher.errorCode, message: `the maker watcher has not acknowledged this funded swap${this.watcher.isReachable === false ? ' (it is unreachable' : ' (no acknowledgement yet'}${this.watcher.error ? `: ${this.watcher.error}` : ''}); the daemon must stay up through its claim-open time` });
     return { state: reasons.length > 0, reasons };
   }
 

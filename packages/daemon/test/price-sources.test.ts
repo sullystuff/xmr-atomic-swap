@@ -199,14 +199,23 @@ describe('a maker that quotes off the wXMR pool alone', () => {
     const { w, d, http } = await wxmrOnly();
     // Just started: one sample is not a price.
     expect(offer(w)).toBeNull();
-    expect(d.offers.latest().find((c) => c.offer.market === 'usdc_sol' && c.offer.direction === 'sell_xmr')).toMatchObject({ enabled: false, reason: 'no reference price' });
+    expect(d.offers.latest().find((c) => c.offer.market === 'usdc_sol' && c.offer.direction === 'sell_xmr')).toMatchObject({ enabled: false, code: 'price_waiting', reason: 'no reference price: wxmr_pool: the averaging window is not filled yet (0 of 300 s)' });
     expect(d.prices.sourceError('wxmr_pool')).toMatch(/averaging window is not filled yet/);
-    await run(w, d, 285);
+    // BUG-6: the reason reaches the API as a code with its figures, and the offer is WAITING, not off.
+    const started = Number(w.sim.now);
+    expect(d.offers.views().find((v) => v.market === 'usdc_sol' && v.direction === 'sell_xmr') as unknown as Record<string, unknown>).toMatchObject({
+      enabled: false, live: false, state: 'waiting', disabled_code: 'price_waiting', disabled_reason: 'no reference price: wxmr_pool: the averaging window is not filled yet (0 of 300 s)',
+      price_wait: { code: 'averaging_window', source: 'wxmr_pool', message: 'the averaging window is not filled yet (0 of 300 s)', filled_secs: 0, window_secs: 300, ready_at: started + 300, tried: [{ source: 'wxmr_pool', code: 'averaging_window', message: 'the averaging window is not filled yet (0 of 300 s)' }] },
+    });
+    await run(w, d, 90);
+    expect((d.offers.views().find((v) => v.market === 'usdc_sol' && v.direction === 'sell_xmr') as unknown as Record<string, unknown>)['price_wait']).toMatchObject({ code: 'averaging_window', filled_secs: 90, window_secs: 300, ready_at: started + 300 });
+    await run(w, d, 195);
     expect(offer(w)).toBeNull();
     await run(w, d, 30);
     // 150 USD per XMR from the vaults × (1 + 2%) in USDC base units.
     expect(offer(w)).toMatchObject({ enabled: 1, prices: [153_000_000n, 0n, 0n] });
     const view = d.offers.views().find((v) => v.market === 'usdc_sol' && v.direction === 'sell_xmr') as unknown as Record<string, unknown>;
+    expect(view).toMatchObject({ state: 'live', price_wait: null, disabled_code: null });
     expect(view).toMatchObject({ live: true, source: 'wxmr_pool', fallbacks: [], cross_check: null, priced_by: 'wxmr_pool', price_unit: 'usd', reference_price: '150000000' });
     expect(http.calls).toEqual([]); // CoinGecko and CoinMarketCap were never called
     // A swap against it runs as any other.
@@ -225,7 +234,9 @@ describe('a maker that quotes off the wXMR pool alone', () => {
     await run(w, d, 15);
     expect(offer(w)).toMatchObject({ enabled: 0, capacityXmr: 0n });
     expect(d.prices.sourceError('wxmr_pool')).toBe('wxmr_pool: pool liquidity $30000 is under the minimum $250000');
-    expect(d.offers.latest().find((c) => c.offer.market === 'usdc_sol' && c.offer.direction === 'sell_xmr')!.reason).toBe('no reference price');
+    expect(d.offers.latest().find((c) => c.offer.market === 'usdc_sol' && c.offer.direction === 'sell_xmr')!.reason).toBe('no reference price: wxmr_pool: pool liquidity $30000 is under the minimum $250000');
+    expect(d.offers.views().find((v) => v.market === 'usdc_sol' && v.direction === 'sell_xmr') as unknown as Record<string, unknown>).toMatchObject({ state: 'no_price', disabled_code: 'no_price', price_wait: { code: 'below_min_liquidity', source: 'wxmr_pool', message: 'pool liquidity $30000 is under the minimum $250000' } });
+    expect(d.prices.sourceFailure('wxmr_pool')).toEqual({ source: 'wxmr_pool', code: 'below_min_liquidity', message: 'pool liquidity $30000 is under the minimum $250000', fields: { liquidity_usd: 30_000, min_liquidity_usd: 250_000 } });
     // Liquidity returns: quoting resumes (the window stayed filled; the low reads were never samples).
     setPool(w, 150);
     await run(w, d, 15);
@@ -234,6 +245,7 @@ describe('a maker that quotes off the wXMR pool alone', () => {
     w.sim.fake.deleteAccount(VAULT.quote);
     await run(w, d, 15);
     expect(offer(w)!.enabled).toBe(0);
+    expect(d.offers.views().find((v) => v.market === 'usdc_sol' && v.direction === 'sell_xmr') as unknown as Record<string, unknown>).toMatchObject({ state: 'no_price', price_wait: { code: 'unavailable', source: 'wxmr_pool', message: 'a pool reserve account is missing or empty' } });
     setPool(w, 150);
     await run(w, d, 15);
     expect(offer(w)!.enabled).toBe(1);
@@ -242,6 +254,10 @@ describe('a maker that quotes off the wXMR pool alone', () => {
     await run(w, d, 900);
     expect(offer(w)!.enabled).toBe(0);
     expect(d.offers.latest().find((c) => c.offer.market === 'usdc_sol' && c.offer.direction === 'sell_xmr')!.reason).toMatch(/price_band|volatility/);
+    // Paused by a guardrail: told apart from waiting and from a source that is down.
+    const paused = d.offers.views().find((v) => v.market === 'usdc_sol' && v.direction === 'sell_xmr') as unknown as Record<string, unknown>;
+    expect(paused).toMatchObject({ state: 'paused', disabled_code: 'price_paused' });
+    expect(['price_band', 'volatility_pause']).toContain((paused['price_wait'] as { code: string }).code);
     d.store.close();
   });
 

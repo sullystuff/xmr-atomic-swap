@@ -13,7 +13,7 @@ import type { ResolvedOffer } from '../config/load.js';
 import type { RawConfig, SourceName } from '../config/schema.js';
 import { SOURCE_NAMES } from '../config/schema.js';
 import type { Store } from '../store/db.js';
-import type { PriceSourceClient, PricedAsset, UsdPrices } from './sources.js';
+import { type PriceSourceClient, type PricedAsset, type SourceFailure, SourceError, type UsdPrices } from './sources.js';
 
 export interface Sample {
   at: number;
@@ -35,6 +35,25 @@ export interface Reference {
   /** Largest move of the reference inside the volatility window, percent. */
   movePct: number;
   disagreementPct: number | null;
+  /** Why there is no usable price right now, with a code and its figures; `null` when the offer can be priced. */
+  wait: PriceWait | null;
+}
+/**
+ * Why an offer has no price (`OfferView.price_wait`). `averaging_window`: waiting, quoting starts by itself at `ready_at`.
+ * `disagreement`, `volatility_pause`, `price_band`, `stale`: paused by a guardrail. `missing_price`: the sources named
+ * cannot price this market. `unavailable`, `below_min_liquidity`: the source has no price to give. `other`: anything else.
+ */
+export interface PriceWait {
+  code: 'averaging_window' | 'stale' | 'unavailable' | 'below_min_liquidity' | 'disagreement' | 'volatility_pause' | 'price_band' | 'missing_price' | 'other';
+  /** The source the code is about: the one still filling its window if there is one, else the one tried last. */
+  source: string;
+  message: string;
+  filled_secs?: number;
+  window_secs?: number;
+  /** Unix seconds at which quoting is expected to start, when that can be known. */
+  ready_at?: number;
+  /** Every source tried, in order (the primary, then the fallbacks). */
+  tried?: { source: string; code: string; message: string }[];
 }
 
 const assetOf = (market: string): PricedAsset | null => (market === 'sol' ? 'sol' : market === 'eth' ? 'eth' : null);
@@ -51,7 +70,7 @@ interface Priced {
 export class PriceEngine {
   private latest = new Map<SourceName, Sample>();
   private lastAttempt = new Map<SourceName, number>();
-  private errors = new Map<SourceName, string>();
+  private errors = new Map<SourceName, SourceFailure>();
 
   constructor(
     private readonly sources: Partial<Record<SourceName, PriceSourceClient>>,
@@ -80,12 +99,16 @@ export class PriceEngine {
         const prices = await client.fetch(others);
         this.latest.set(name, { at: t, prices });
         this.errors.delete(name);
+        this.ownRefusal.delete(name);
         for (const [key, value] of Object.entries(prices)) this.store.recordPrice(name, key, value as number, t);
         if (keyed) for (const [k, v] of Object.entries(prices)) (others as Record<string, number>)[k] ??= v as number;
       } catch (e) {
-        this.errors.set(name, (e as Error).message);
+        // A failure keeps its code and figures from where it was raised; anything that is not a source's own refusal is the source being unreachable.
+        this.errors.set(name, e instanceof SourceError ? e.failure : { source: name, code: 'unavailable', message: (e as Error).message, fields: {} });
         // A keyed API that fails to answer keeps its last price until it is too old. A pool that refuses to price
         // (too little liquidity, window not filled) has judged its own price: it is unavailable at once.
+        if (e instanceof SourceError && !keyed) this.ownRefusal.add(name);
+        else this.ownRefusal.delete(name);
         if (!keyed) this.latest.delete(name);
       }
     }
@@ -95,8 +118,29 @@ export class PriceEngine {
   sample(name: SourceName): Sample | undefined {
     return this.latest.get(name);
   }
+  /** The last failure of a source in words, as the source worded it (`<source>: …` for a source's own refusal). */
   sourceError(name: SourceName): string | undefined {
+    const f = this.errors.get(name);
+    return f === undefined ? undefined : this.ownRefusal.has(name) ? `${f.source}: ${f.message}` : f.message;
+  }
+  /** The last failure of a source with its code and figures; `undefined` while it has a price. */
+  sourceFailure(name: SourceName): SourceFailure | undefined {
     return this.errors.get(name);
+  }
+  private ownRefusal = new Set<SourceName>();
+  /** Why one source does not price a market right now. */
+  private whyNot(market: string, name: SourceName, helper: (asset: PricedAsset) => number | undefined): { source: string; code: PriceWait['code']; message: string; fields: SourceFailure['fields'] } {
+    const failure = this.errors.get(name);
+    const latest = this.latest.get(name);
+    if (latest && !this.fresh(name)) {
+      const age = this.now() - latest.at;
+      return { source: name, code: 'stale', message: `its last price is ${age} s old (the limit is ${this.cfg().pricing.max_age_seconds} s)${failure ? `; ${failure.message}` : ''}`, fields: { age_secs: age } };
+    }
+    if (failure) return { source: name, code: failure.code === 'stale' ? 'stale' : failure.code, message: failure.message, fields: failure.fields };
+    if (!this.sources[name]) return { source: name, code: 'unavailable', message: 'the source is not set up (its addresses are missing or placeholders)', fields: {} };
+    if (!latest) return { source: name, code: 'unavailable', message: 'not read yet', fields: {} };
+    if (this.price(market, latest, helper) === null) return { source: name, code: 'missing_price', message: `it does not supply every price the ${market} market needs`, fields: {} };
+    return { source: name, code: 'other', message: 'no price', fields: {} };
   }
   private fresh(name: SourceName): Sample | undefined {
     const s = this.latest.get(name);
@@ -142,7 +186,17 @@ export class PriceEngine {
       priced = source ? this.price(o.market, sample, anyHelper) : null;
       if (!priced || g.stale_pause) pausedBy.push('stale_price');
     }
-    if (!priced || !sample || !source) return { xmrUsd: null, assetUsd: null, unit: 'usd', source: null, ageSecs: null, pausedBy: pausedBy.length ? pausedBy : ['stale_price'], widenPct: 0, movePct: 0, disagreementPct: null };
+    if (!priced || !sample || !source) {
+      const tried = order.map((n) => this.whyNot(o.market, n, freshHelper));
+      // A source still filling its averaging window will start by itself: that is the thing to say. Otherwise the source tried last.
+      const main = tried.find((t) => t.code === 'averaging_window') ?? tried[tried.length - 1]!;
+      const wait: PriceWait = {
+        code: main.code, source: main.source, message: main.message,
+        ...(main.fields.filled_secs !== undefined ? { filled_secs: main.fields.filled_secs } : {}), ...(main.fields.window_secs !== undefined ? { window_secs: main.fields.window_secs } : {}), ...(main.fields.ready_at !== undefined ? { ready_at: main.fields.ready_at } : {}),
+        tried: tried.map((t) => ({ source: t.source, code: t.code, message: t.message })),
+      };
+      return { xmrUsd: null, assetUsd: null, unit: 'usd', source: null, ageSecs: null, pausedBy: pausedBy.length ? pausedBy : ['stale_price'], widenPct: 0, movePct: 0, disagreementPct: null, wait };
+    }
 
     let widenPct = 0;
     let disagreementPct: number | null = null;
@@ -161,7 +215,13 @@ export class PriceEngine {
     const movePct = this.movePct(source, priced.xmr, vol ? vol.window_seconds : 600, priced.series);
     if (vol && movePct > vol.move_pct) pausedBy.push('volatility');
 
-    return { xmrUsd: priced.xmr, assetUsd: priced.asset, unit: priced.unit, source, ageSecs: this.now() - sample.at, pausedBy, widenPct, movePct, disagreementPct };
+    // A price exists but a guardrail stops quoting: the same field says which, in the order they were checked.
+    let wait: PriceWait | null = null;
+    const ageSecs = this.now() - sample.at;
+    if (pausedBy.includes('stale_price')) wait = { code: 'stale', source, message: `the newest price is ${ageSecs} s old (the limit is ${cfg.pricing.max_age_seconds} s)`, tried: order.map((n) => this.whyNot(o.market, n, freshHelper)).map((t) => ({ source: t.source, code: t.code, message: t.message })) };
+    else if (pausedBy.includes('disagreement')) wait = { code: 'disagreement', source, message: disagreementPct === null ? `the cross-check ${o.crossCheck} has no price to compare with` : `${source} and the cross-check ${o.crossCheck} differ by ${disagreementPct.toFixed(2)}% (the limit is ${cfg.pricing.max_disagreement_pct}%)` };
+    else if (pausedBy.includes('volatility') && vol) wait = { code: 'volatility_pause', source, message: `the price moved ${movePct.toFixed(2)}% within ${vol.window_seconds} s (the limit is ${vol.move_pct}%)` };
+    return { xmrUsd: priced.xmr, assetUsd: priced.asset, unit: priced.unit, source, ageSecs, pausedBy, widenPct, movePct, disagreementPct, wait };
   }
 
   /** Best USD price of an asset from any source in use, newest first (stats, the rebalancer, cost estimates). */

@@ -207,8 +207,11 @@ function resolveOffer(raw: RawConfig, market: MarketName, direction: DirectionNa
       const primary = readable[0]!;
       const miss = missingPrice(raw, market, primary, readable);
       if (miss) {
+        const before = errors.length;
         if (miss.has === null) err('source', `${where} needs ${miss.needs}; ${primary} cannot supply it — add coingecko or coinmarketcap as this market's source for ${miss.lacks}, or disable the market`);
         else err('source', `${where} needs ${miss.needs}; ${primary} supplies ${miss.has} and nothing here supplies ${miss.lacks} — add coingecko or coinmarketcap as this market's source for ${miss.lacks}, use a ${miss.needs === 'XMR/SOL' ? 'SOL-quoted pool (wxmr_pool_sol)' : 'USDC-quoted pool (wxmr_pool)'}, or disable the market`);
+        // The same, as a code with its figures, so no reader has to parse the sentence.
+        for (const issue of errors.slice(before)) Object.assign(issue, { code: 'missing_price', source: primary, needs: miss.needs, has: miss.has, lacks: miss.lacks });
       } else {
         for (const f of readable.slice(1)) if (missingPrice(raw, market, f, readable)) warn('fallbacks', `${f} cannot price this market by itself and is skipped as a fallback`);
         // A market priced in SOL straight from a SOL-quoted pool has no USD figure: guardrails stated in USD cannot be applied.

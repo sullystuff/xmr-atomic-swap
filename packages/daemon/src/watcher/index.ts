@@ -34,6 +34,8 @@ export class MakerWatcher {
   private nextTry = new Map<string, number>();
   private reachable: boolean | null = null;
   private lastError: string | null = null;
+  /** The same as a code: the SDK's (`unavailable`, `WatcherRefused`, `WatchAckInvalid`, `WatcherMalformed`, …) or `key_mismatch`. */
+  private lastErrorCode: string | null = null;
   private seen: { solana: string; ethereum: string } | null = null;
 
   constructor(private readonly o: MakerWatcherOptions) {}
@@ -98,12 +100,14 @@ export class MakerWatcher {
       );
       this.reachable = true;
       this.lastError = null;
+      this.lastErrorCode = null;
       this.nextTry.delete(ref);
       return this.ack(ref) ?? null;
     } catch (e) {
       if (e instanceof CrashError) throw e;
       this.reachable = (e as { code?: string }).code === 'unavailable' ? false : this.reachable;
       this.lastError = errMsg(e);
+      this.lastErrorCode = (e as { code?: string }).code ?? 'other';
       this.o.alerts.raise('warning', 'watcher_not_watching', `the watcher did not acknowledge this swap (${errMsg(e)}); it is NOT watched, and the daemon must stay up through its claim-open time. Trying again.`, ref, 600);
       return null;
     }
@@ -122,14 +126,17 @@ export class MakerWatcher {
       this.seen = { solana: info.solana, ethereum: info.ethereum };
       this.reachable = true;
       this.lastError = null;
+      this.lastErrorCode = null;
       const s = this.settings;
       if (info.solana !== s.solana_key || (s.ethereum_key && info.ethereum !== s.ethereum_key.toLowerCase())) {
         this.lastError = 'the service at [watcher] url answers with other keys than the file names; swaps are still sealed to and acknowledged by the keys in the file only';
+        this.lastErrorCode = 'key_mismatch';
         this.o.alerts.raise('critical', 'watcher_key_mismatch', this.lastError, null, 3_600);
       }
     } catch (e) {
       this.reachable = false;
       this.lastError = errMsg(e);
+      this.lastErrorCode = (e as { code?: string }).code ?? 'other';
     }
   }
 
@@ -142,6 +149,9 @@ export class MakerWatcher {
   }
   get error(): string | null {
     return this.lastError;
+  }
+  get errorCode(): string | null {
+    return this.lastErrorCode;
   }
 
   /** Open swaps the watcher acknowledged and whose promise has not run out. */
@@ -157,7 +167,7 @@ export class MakerWatcher {
       url: s.url ?? null, reachable: on ? this.reachable : null, solana: on ? s.solana_key! : null, ethereum: on && s.ethereum_key ? s.ethereum_key.toLowerCase() : null, watching: this.watching(now),
       ...(this.lastError ? { last_error: this.lastError } : {}),
       // Additions: what the service itself reports, so a mismatch with the file is visible.
-      ...({ reported: this.seen } as object),
+      ...({ reported: this.seen, last_error_code: this.lastErrorCode } as object),
     };
   }
 }
