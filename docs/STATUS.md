@@ -28,31 +28,29 @@ Everything in the design and in Amendment 1 (beta caps, fresh payout address, wa
 
 ## Test counts
 
-Counts from the integrator's own re-runs on 2026-11-23, after the last change to each package. Where a suite was not re-run by the integrator, the figure is the package author's and is marked so.
+Counts from the integrator's own re-runs on 2026-11-29 and 2026-11-30, after Amendment 1 and its fixes. Where a suite was not re-run by the integrator, the figure is the package author's and is marked so.
 
 | Package | Suite | Result |
 | --- | --- | --- |
-| `crates/swap-core` | `cargo test -p swap-core` | 118 pass (author's figure; 111 re-run before the follow-ups); 24 vector files reproducible (re-run) |
-| `solana` | in-process program tests | 99 pass |
-| `ethereum` | `forge test` | 156 pass |
+| `crates/swap-core` | `cargo test -p swap-core` | 135 pass; 26 vector files reproducible |
+| `crates/escrow-logic` | `cargo test -p escrow-logic` | 5 pass |
+| `crates/escrow-logic`, `crates/swap-core` | `cargo kani` (about 40 minutes) | 53 harnesses, 53 proved (author's figure; not re-run) |
+| `solana` | in-process program tests | 125 pass |
+| `ethereum` | `forge test` | 198 pass |
+| `ethereum` | Halmos, `test/Symbolic.t.sol` (not in acceptance) | 11 of 13 proved, 2 solver timeouts (author's figure; not re-run) |
 | `tools/svm-rpc` | TypeScript client tests | 13 pass; 26 Rust tests (author's figure) |
-| `packages/sdk` | unit | 228 pass |
-| `packages/sdk` | integration (program, anvil, regtest) | 28 pass (author's figure; 27 re-run before the last fix) |
+| `packages/sdk` | unit | 328 pass |
+| `packages/sdk` | integration (program, anvil, regtest) | 60 pass (author's figure; 49 re-run before the last three changes) |
 | `packages/relay` | unit | 73 pass |
 | `packages/rebalancer` | unit | 176 pass, 18 skipped (bridge IDL not supplied) |
-| `packages/daemon` | acceptance | 140 pass; integration 7 pass (author's figure) |
-| `apps/console` | unit and build | 286 pass |
-| `apps/web` | unit and build | 108 pass; browser 6 pass (author's figure; 5 re-run earlier) |
-| `deploy` | acceptance | 79 pass |
-| `tests/e2e` | full system | 74 pass in 19.0 min, no known failures |
-| `crates/escrow-logic` | `cargo test -p escrow-logic` | (to be filled) |
-| `crates/escrow-logic`, `crates/swap-core` | `cargo kani` (about 40 minutes) | (to be filled; the package's record says 53 harnesses, 53 proved) |
-| `ethereum` | Halmos, `test/Symbolic.t.sol` (not in acceptance) | (to be filled; the package's record says 11 of 13 proved, 2 solver timeouts) |
-| `packages/watcher` | unit, with the real program and contract | (to be filled) |
-| `packages/watcher` | integration (regtest) | (to be filled) |
-| `deploy` | determinism (`run test:determinism`) | (to be filled) |
-
-The rows above the six new ones are the figures of 2026-11-23 and predate Amendment 1; the integrator replaces them after the current run. The end-to-end suite was reported at 109 scenarios on Amendment 1 by the package's author.
+| `packages/watcher` | unit, with the real program and contract | 112 pass |
+| `packages/watcher` | integration (regtest) | 6 pass (author's figure; not re-run) |
+| `packages/daemon` | acceptance | 208 pass; contract test 30 and integration 15 pass (author's figures) |
+| `apps/console` | unit and build | 424 pass |
+| `apps/web` | unit and build | 263 pass; browser 12 pass (author's figure) |
+| `deploy` | acceptance | 119 pass |
+| `deploy` | determinism (double builds, both program build methods) | reproduced (author's figure; not re-run) |
+| `tests/e2e` | full system | 109 pass in 34.8 min, no known failures |
 
 ## What is proven, and how
 
