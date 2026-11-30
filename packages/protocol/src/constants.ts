@@ -297,11 +297,15 @@ export function capsRefusal(caps: AssetCaps, direction: Direction, amount: bigin
 // ------------------------------------------------------------------ wallet-derived key (Amendment 1, SPEC 11.3)
 
 /**
- * `SITE` of the wallet-key messages: the project's canonical site name, one fixed string per
- * release. It is deliberately not the page's origin, so a self-hosted copy derives the same
- * keys. **A placeholder until the project owner chooses the name.**
+ * `SITE` of the wallet-key messages: the project's canonical site name, chosen by the project
+ * owner (2026-11-30): a lower-case host with no scheme, port or path. It is deliberately not
+ * the page's origin, so a self-hosted copy derives the same keys.
+ *
+ * **Never change it.** It is part of the message every wallet signs, so a different value gives
+ * every user a different wallet-derived key: swaps opened under the old name could no longer be
+ * found or finished from the wallet alone.
  */
-export const WALLET_KEY_SITE = 'xmrswap.example';
+export const WALLET_KEY_SITE = 'immortalswap.io';
 /** `keyVersion` of the Ethereum message and the `v1` of the Solana one. */
 export const WALLET_KEY_VERSION = 1;
 /** The `notice` field of the Ethereum `WalletKey` message. */

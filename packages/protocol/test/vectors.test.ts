@@ -224,6 +224,25 @@ describe('Amendment 1: wallet_seed.json, caps and freeze constants', () => {
     expect(p.WALLET_KEY_WARNINGS[2]).toContain(p.WALLET_KEY_SITE);
   });
 
+  it('the site is the name the owner chose, and the vectors do not depend on it', () => {
+    // Changing this constant changes every wallet-derived key.
+    expect(p.WALLET_KEY_SITE).toBe('immortalswap.io');
+    // A lower-case host: no scheme, port, path or surrounding space.
+    expect(p.WALLET_KEY_SITE).toMatch(/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/);
+    expect(p.WALLET_KEY_WARNINGS[2]).toBe('Only sign this message on immortalswap.io.');
+    expect(p.walletKeyMessage('0x00000000000000000000000000000000000000aa').site).toBe('immortalswap.io');
+    expect(p.walletKeySolanaMessage({ genesisHash: 'g', programId: 'p', wallet: 'w' }).split('\n')[0]).toBe(
+      'Sign this only on immortalswap.io to unlock your XMR swap keys.',
+    );
+    // wallet_seed.json uses a stand-in on purpose, in every message it carries.
+    const sites = [
+      s.cases.find((x: any) => x.name === 'solana').message.site,
+      s.cases.find((x: any) => x.name === 'ethereum').message.typed_data.message.site,
+    ];
+    for (const site of sites) expect(site).not.toBe(p.WALLET_KEY_SITE);
+    expect(JSON.stringify(s)).not.toContain(p.WALLET_KEY_SITE);
+  });
+
   it('cap helpers: exactly at a cap is allowed, one unit above is not', () => {
     const caps: p.AssetCaps = { on: true, maxSwap: 1_000n, maxOpen: 5_000n, openValue: 3_990n };
     expect(p.capsHeadroom(caps)).toBe(1_010n);
