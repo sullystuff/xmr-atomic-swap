@@ -25,6 +25,7 @@ import {
   decodeFeeOverride, decodeTokenAmount, decodeUpgradeAuthority, decodeWithdrawalRecord, decodeWithdrawalState, nextWithdrawalNonce, parseBridgeEvents,
   requestWithdrawalIx, withdrawalNet,
 } from './program.js';
+import { type BridgeProbeReport, probeBridge } from './probe.js';
 import { type SolanaRpc, lamportDelta, tokenDelta } from './rpc.js';
 
 /** Total value of the pool the DEX leg trades against, in USD. */
@@ -139,6 +140,15 @@ export class WxmrBridgeAdapter implements VenueAdapter {
     if (!pd) throw new VenueError(this.id, 'the bridge program has no ProgramData account');
     const c = await this.config();
     return { upgradeAuthority: decodeUpgradeAuthority(pd), configAuthority: c.authority, feeBps: c.feeBps, defaultFeeBps: DEFAULT_WITHDRAW_FEE_BPS };
+  }
+
+  /**
+   * READ-ONLY check of the live bridge against what this adapter expects: config, fee,
+   * minimums, mint, heartbeat age, reserve-proof pointer, and the wallet's own bridge accounts.
+   * Sends nothing and signs nothing. Run it, and read every line, before enabling real refills.
+   */
+  probe(): Promise<BridgeProbeReport> {
+    return probeBridge({ rpc: this.d.rpc, wallet: this.wallet, program: this.program, settings: this.d.settings, now: this.now() });
   }
 
   /** wXMR in the wallet's token account. */

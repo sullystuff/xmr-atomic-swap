@@ -13,7 +13,8 @@ import { ALLOW, SOL_ADDR, XMR_ADDR, XMR_ADDR_2, fakeCtx, prices } from './helper
 
 const NOW = 1_800_000_000;
 const P = bridgePdas();
-const bridgeSettings = (over: Record<string, unknown> = {}) => parseRebalanceSettings({ venues: { wxmr_bridge: { enabled: true, max_cost_pct: 1.0, ...over } } }).settings.venues.wxmr_bridge;
+// max_wxmr_held is opened wide here (the default is 5) so that only the tests about that cap are shaped by it.
+const bridgeSettings = (over: Record<string, unknown> = {}) => parseRebalanceSettings({ venues: { wxmr_bridge: { enabled: true, max_cost_pct: 1.0, max_wxmr_held: 1000, ...over } } }).settings.venues.wxmr_bridge;
 const req = (over: Partial<RefillRequest> = {}): RefillRequest => ({ from: 'usdc_sol', to: 'xmr', amountIn: 400_000_000n, rate: 'float', payoutAddress: XMR_ADDR, refundAddress: SOL_ADDR, ...over });
 
 function setup(over: Partial<BridgeDeps> & { settings?: ReturnType<typeof bridgeSettings> } = {}) {

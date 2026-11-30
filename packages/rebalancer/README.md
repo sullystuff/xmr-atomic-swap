@@ -16,6 +16,40 @@ daemon's `ExecContext`:
 | API credentials | Environment variable **names** (`api_key_env`, `api_secret_env`), read at call time | A fake reader |
 | Reserve-proof verification | `ReserveProofVerifier` (the maker's own Monero node) | A fake |
 
+## Defaults
+
+The wXMR bridge is the default venue (owner decision, 2026-11-30). A settings file with no
+`[rebalance.venues.*]` table gets this:
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| Venues | `wxmr_bridge` only; `routing.priority = ["wxmr_bridge"]` | Every other venue is off until the maker enables it |
+| `mode` | `approve` | Every refill waits for the maker. `auto` is opt-in; `alert` moves nothing |
+| `[rebalance.allowlist]` | empty | **Nothing can be paid out** until the daemon supplies the maker's own addresses |
+| `max_cost_pct` | 1.5 | Total cost against the reference price; the bridge inherits it |
+| `routing.max_per_tx_usd` | 1,000 | One refill (the on-chain per-swap cap) |
+| `routing.max_per_day_usd` | 10,000 | Rolling 24 hours (the on-chain open-value cap) |
+| `max_in_transit_usd` | 2,000 | With third parties at once |
+| `test_transfer_usd` | 50 | First transfer to a new venue/address |
+| `wxmr_bridge.max_wxmr_held` | 5 | wXMR in the wallet at once |
+| `wxmr_bridge.redeem_immediately` | true | Redeem each piece as soon as it is bought |
+| `wxmr_bridge.require_heartbeat` | true | No refill while the bridge's heartbeat is stale |
+| `wxmr_bridge.max_piece_pct_of_pool` | 2.0 | Piece size against pool depth |
+| `wxmr_bridge.stalled_redeem_minutes` | 60 | Then cancel and retry elsewhere |
+| `wxmr_bridge.reserve_proof_check_above_xmr` | none | Needs the maker's own Monero node; on when a size is named |
+
+A file that has any venue table is read exactly as written: only the venues it enables are on,
+and `enabled = false` turns the bridge off. A refill larger than a cap is cut to the cap; the
+rest is not sent later on its own.
+
+## Before the first real refill
+
+The bridge adapter has never been run against the live bridge. `adapter.probe()` is read-only
+(no transaction, no signing): it reads the program, the config and its fee, the mint, the fee
+treasury, the heartbeat's age and payout capacity, the latest reserve-proof pointer, and the
+wallet's own wXMR, deposit record and nonce watermark, and reports each as `ok`, `info`, `warn`
+or `fail` against what the adapter expects. Read every line; then do one small refill.
+
 ## Use
 
 ```ts
@@ -33,7 +67,7 @@ await rebalancer.approve(id, ctx);   // approve mode
 
 | Venue | Status | Confidence |
 | --- | --- | --- |
-| `wxmr_bridge` | Refill (USDC or SOL to XMR) and reverse. Jupiter exact-in in pieces sized against pool depth, wXMR measured from the swap's own token balances, `request_withdrawal` for exactly that, tracking to the Monero txid, `cancel_withdrawal` for stalls, heartbeat and reserve-proof checks, fee and authorities read from chain. | Encodings follow `BRIDGE-ASSUMPTIONS.md`; **not yet checked against the owner-supplied IDL** (`vendor/wxmr_bridge.json` is absent), nor against the deployed program. |
+| `wxmr_bridge` (default venue) | Refill (USDC or SOL to XMR) and reverse. Jupiter exact-in in pieces sized against pool depth, wXMR measured from the swap's own token balances, `request_withdrawal` for exactly that, tracking to the Monero txid, `cancel_withdrawal` for stalls, heartbeat and reserve-proof checks, fee and authorities read from chain, read-only `probe()`. | Encodings are read from the IDL the bridge publishes on chain (`vendor/wxmr_bridge.json`). **Never run against the live bridge**; `BRIDGE-ASSUMPTIONS.md` lists what the IDL cannot confirm. |
 | `exchange` | Deposit, trade, withdraw as a restart-safe state machine over a thin driver. One driver: Kraken. | Request signing matches Kraken's published example. Everything else is from the docs and unverified live. |
 | `changenow` | Quote (standard and fixed-rate), limits, create, status, continue/refund for held orders. | Endpoints from the research; response fields unverified live. XMR is on the public currency list. |
 | `fixedfloat` | Signed requests, quote, limits, create, status, emergency continue/refund, local rate budget. | Same. XMR pairs appear in the public rates export. |
@@ -85,5 +119,5 @@ plus 0.5%, or wants a deposit memo.
 - Refills are public: bridge records link the Solana wallet to the Monero address, amount and
   time.
 
-See `BRIDGE-ASSUMPTIONS.md` for the assumed program interface and `DEVIATIONS.md` for every
+See `BRIDGE-ASSUMPTIONS.md` for what the bridge's IDL confirms and what is still assumed, and `DEVIATIONS.md` for every
 departure from the specification.

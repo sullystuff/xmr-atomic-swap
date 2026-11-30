@@ -1,13 +1,14 @@
 /**
  * wXMR bridge program: constants, PDAs, instruction encoders and account/event decoders.
  *
- * Built from the facts in docs/research/local-assets.md section 3 and SPEC 7.7, NOT from the
- * bridge's IDL, which the project owner has yet to place at `vendor/wxmr_bridge.json`.
- * `LAYOUT` below is the single table the encoders, the decoders and the IDL-conformance test
- * all read; `BRIDGE-ASSUMPTIONS.md` is its prose form.
+ * Discriminators, argument layouts, account order and flags, account and event layouts, enum
+ * order and PDA seed constants are all read from the bridge's IDL (`./idl.ts`,
+ * `vendor/wxmr_bridge.json`). What the IDL cannot state (fee arithmetic, the cancel delay, the
+ * heartbeat-page seeds, the heartbeat and reserve formats) is listed in `BRIDGE-ASSUMPTIONS.md`.
  */
 import { createHash } from 'node:crypto';
 import { PublicKey, SystemProgram, TransactionInstruction } from '@solana/web3.js';
+import { BRIDGE_IDL_ADDRESS, BridgeIdlError, type FieldSpec, type InstructionSpec, idlAccount, idlEnum, idlEvent, idlFixedAddress, idlInstruction, idlSeedPrefix } from './idl.js';
 
 export const BRIDGE_PROGRAM_ID = new PublicKey('EzBkC8P5wxab9kwrtV5hRdynHAfB5w3UPcPXNgMseVA8');
 export const WXMR_MINT = new PublicKey('WXMRyRZhsa19ety5erZhHg4N3xj3EVN92u94422teJp');
@@ -17,6 +18,8 @@ export const ASSOCIATED_TOKEN_PROGRAM_ID = new PublicKey('ATokenGPvbdGVxr1b2hvZb
 export const USDC_MINT = new PublicKey('EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v');
 export const WSOL_MINT = new PublicKey('So11111111111111111111111111111111111111112');
 export const BPF_UPGRADEABLE_LOADER_ID = new PublicKey('BPFLoaderUpgradeab1e11111111111111111111111');
+/** The bridge authority hard-coded in the operator's program source (docs/research/local-assets.md). `config.authority` is expected to equal it. */
+export const BRIDGE_AUTHORITY = new PublicKey('Ds4prSZNwyxTz4PZmHXoHDXFzLZ1c8MkfhUwGtqvAvpK');
 
 /** 0.1 XMR, each way. */
 export const BRIDGE_MIN_ATOMIC = 100_000_000_000n;
@@ -26,63 +29,64 @@ export const CANCEL_DELAY_SECONDS = 300;
 export const HEARTBEAT_MAX_AGE_SECONDS = 360;
 export const DEPOSIT_CONFIRMATIONS = 10;
 
-export type ArgType = 'u64' | 'string' | 'bool';
-export interface AccountSpec { name: string; writable: boolean; signer: boolean }
-export interface InstructionSpec { name: string; args: { name: string; type: ArgType }[]; accounts: AccountSpec[] }
-export interface FieldSpec { name: string; type: 'pubkey' | 'u64' | 'i64' | 'u16' | 'u8' | 'bool' | 'string' | 'bytes32' | 'bytes' | 'enum' }
+export type { AccountSpec, ArgType, FieldSpec, InstructionSpec } from './idl.js';
 
-const acc = (name: string, flags = ''): AccountSpec => ({ name, writable: flags.includes('w'), signer: flags.includes('s') });
+if (BRIDGE_IDL_ADDRESS !== BRIDGE_PROGRAM_ID.toBase58()) throw new BridgeIdlError(`is the IDL of ${BRIDGE_IDL_ADDRESS}, not of the bridge program ${BRIDGE_PROGRAM_ID.toBase58()}`);
 
-/** The assumed interface. Every row is checked against the vendor IDL when it is present. */
+/** Everything the adapter uses of the bridge's interface, read from the IDL at load. A name the IDL no longer has fails here, loudly. */
 export const LAYOUT = {
   instructions: {
-    request_withdrawal: {
-      name: 'request_withdrawal',
-      args: [{ name: 'nonce', type: 'u64' }, { name: 'amount', type: 'u64' }, { name: 'xmr_address', type: 'string' }, { name: 'exact_out', type: 'bool' }],
-      accounts: [acc('config'), acc('withdrawal', 'w'), acc('wxmr_mint', 'w'), acc('user_token_account', 'w'), acc('fee_treasury', 'w'), acc('fee_override'),
-        acc('user', 'ws'), acc('token_program'), acc('system_program'), acc('withdrawal_state', 'w')],
-    },
-    cancel_withdrawal: {
-      name: 'cancel_withdrawal',
-      args: [],
-      accounts: [acc('config'), acc('withdrawal', 'w'), acc('wxmr_mint', 'w'), acc('user_token_account', 'w'), acc('user', 'ws'), acc('authority', 'w'),
-        acc('withdrawal_state', 'w'), acc('token_program'), acc('associated_token_program'), acc('system_program')],
-    },
-    create_deposit_account: {
-      name: 'create_deposit_account',
-      args: [],
-      accounts: [acc('config'), acc('deposit', 'w'), acc('user', 'ws'), acc('system_program')],
-    },
-  } satisfies Record<string, InstructionSpec>,
-  accounts: {
-    BridgeConfig: [{ name: 'authority', type: 'pubkey' }, { name: 'wxmr_mint', type: 'pubkey' }, { name: 'total_deposits', type: 'u64' }, { name: 'total_withdrawals', type: 'u64' }, { name: 'bump', type: 'u8' }, { name: 'fee_bps', type: 'u16' }],
-    FeeOverride: [{ name: 'user', type: 'pubkey' }, { name: 'fee_bps', type: 'u16' }, { name: 'bump', type: 'u8' }],
-    DepositRecord: [{ name: 'owner', type: 'pubkey' }, { name: 'xmr_deposit_address', type: 'string' }, { name: 'total_deposited', type: 'u64' }, { name: 'status', type: 'enum' }, { name: 'bump', type: 'u8' }, { name: 'created_at', type: 'i64' }],
-    WithdrawalRecord: [{ name: 'user', type: 'pubkey' }, { name: 'nonce', type: 'u64' }, { name: 'amount', type: 'u64' }, { name: 'xmr_address', type: 'string' }, { name: 'exact_out', type: 'bool' }, { name: 'status', type: 'enum' }, { name: 'bump', type: 'u8' }, { name: 'created_at', type: 'i64' }, { name: 'fee', type: 'u64' }],
-    UserWithdrawalState: [{ name: 'user', type: 'pubkey' }, { name: 'last_nonce', type: 'u64' }, { name: 'bump', type: 'u8' }],
-    Heartbeat: [{ name: 'generation', type: 'u64' }, { name: 'updated_at', type: 'i64' }, { name: 'page_count', type: 'u16' }, { name: 'digest', type: 'bytes32' }],
-    HeartbeatPage: [{ name: 'generation', type: 'u64' }, { name: 'index', type: 'u16' }, { name: 'data', type: 'bytes' }],
-    AuditRecord: [{ name: 'epoch', type: 'u64' }, { name: 'timestamp', type: 'i64' }, { name: 'circulating_supply', type: 'u64' }, { name: 'spendable_balance', type: 'u64' }, { name: 'unconfirmed_balance', type: 'u64' }, { name: 'data', type: 'string' }, { name: 'bump', type: 'u8' }],
-  } satisfies Record<string, FieldSpec[]>,
-  events: {
-    WithdrawCompletedEvent: [{ name: 'withdrawal_pda', type: 'pubkey' }, { name: 'user', type: 'pubkey' }, { name: 'amount', type: 'u64' }, { name: 'xmr_address', type: 'string' }, { name: 'xmr_tx_hash', type: 'string' }, { name: 'xmr_tx_key', type: 'string' }],
-    WithdrawRevertedEvent: [{ name: 'withdrawal_pda', type: 'pubkey' }, { name: 'user', type: 'pubkey' }, { name: 'amount', type: 'u64' }, { name: 'fee', type: 'u64' }, { name: 'reason', type: 'string' }],
-  } satisfies Record<string, FieldSpec[]>,
-  enums: {
-    DepositStatus: ['Pending', 'Active', 'Closed'],
-    WithdrawalStatus: ['Pending', 'Sending', 'Completed'],
+    request_withdrawal: idlInstruction('request_withdrawal'),
+    cancel_withdrawal: idlInstruction('cancel_withdrawal'),
+    create_deposit_account: idlInstruction('create_deposit_account'),
   },
-} as const;
+  accounts: {
+    BridgeConfig: idlAccount('BridgeConfig').fields,
+    FeeOverride: idlAccount('FeeOverride').fields,
+    DepositRecord: idlAccount('DepositRecord').fields,
+    WithdrawalRecord: idlAccount('WithdrawalRecord').fields,
+    UserWithdrawalState: idlAccount('UserWithdrawalState').fields,
+    Heartbeat: idlAccount('Heartbeat').fields,
+    HeartbeatPage: idlAccount('HeartbeatPage').fields,
+    AuditRecord: idlAccount('AuditRecord').fields,
+  },
+  events: {
+    WithdrawCompletedEvent: idlEvent('WithdrawCompletedEvent').fields,
+    WithdrawRevertedEvent: idlEvent('WithdrawRevertedEvent').fields,
+  },
+  enums: {
+    DepositStatus: idlEnum('DepositStatus'),
+    WithdrawalStatus: idlEnum('WithdrawalStatus'),
+  },
+};
+
+/** PDA seed constants, from the IDL, each checked to be followed by the seed kinds the adapter supplies. */
+const SEED = {
+  config: idlSeedPrefix('request_withdrawal', 'config', []),
+  feeTreasury: idlSeedPrefix('request_withdrawal', 'fee_treasury', []),
+  feeOverride: idlSeedPrefix('request_withdrawal', 'fee_override', ['account']),
+  deposit: idlSeedPrefix('create_deposit_account', 'deposit', ['account']),
+  withdrawal: idlSeedPrefix('request_withdrawal', 'withdrawal', ['account', 'arg']),
+  withdrawalState: idlSeedPrefix('request_withdrawal', 'withdrawal_state', ['account']),
+  heartbeat: idlSeedPrefix('publish_heartbeat', 'heartbeat', []),
+  audit: idlSeedPrefix('create_audit_record', 'audit', ['arg']),
+  // NOT in the IDL (the page account carries no seed metadata): from the operator's source, via docs/research/local-assets.md.
+  heartbeatPage: Buffer.from('heartbeat-page'),
+};
+for (const [ix, account, id] of [['request_withdrawal', 'token_program', TOKEN_PROGRAM_ID], ['cancel_withdrawal', 'associated_token_program', ASSOCIATED_TOKEN_PROGRAM_ID], ['request_withdrawal', 'system_program', SystemProgram.programId]] as const) {
+  if (idlFixedAddress(ix, account) !== id.toBase58()) throw new BridgeIdlError(`pins ${ix}.${account} to an unexpected program`);
+}
 
 // ---------------------------------------------------------------- discriminators
 
-const sha8 = (s: string): Buffer => createHash('sha256').update(s).digest().subarray(0, 8);
-/** Anchor: `sha256("global:<name>")[..8]`. */
-export const instructionDiscriminator = (name: string): Buffer => sha8(`global:${name}`);
-/** Anchor: `sha256("account:<Name>")[..8]`. */
-export const accountDiscriminator = (name: string): Buffer => sha8(`account:${name}`);
-/** Anchor: `sha256("event:<Name>")[..8]`. */
-export const eventDiscriminator = (name: string): Buffer => sha8(`event:${name}`);
+/** Anchor's rule, `sha256("<global|account|event>:<name>")[..8]`. The code below uses the IDL's bytes; the conformance test checks the two agree. */
+export const anchorDiscriminator = (kind: 'global' | 'account' | 'event', name: string): Buffer => createHash('sha256').update(`${kind}:${name}`).digest().subarray(0, 8);
+/** The instruction's discriminator, from the IDL. */
+export const instructionDiscriminator = (name: string): Buffer => idlInstruction(name).discriminator;
+/** The account's discriminator, from the IDL. */
+export const accountDiscriminator = (name: string): Buffer => idlAccount(name).discriminator;
+/** The event's discriminator, from the IDL. */
+export const eventDiscriminator = (name: string): Buffer => idlEvent(name).discriminator;
 
 // ---------------------------------------------------------------- PDAs
 
@@ -91,15 +95,15 @@ const u16le = (n: number): Buffer => { const b = Buffer.alloc(2); b.writeUInt16L
 const pda = (seeds: (Buffer | Uint8Array)[], program: PublicKey): PublicKey => PublicKey.findProgramAddressSync(seeds, program)[0];
 
 export const bridgePdas = (program: PublicKey = BRIDGE_PROGRAM_ID) => ({
-  config: () => pda([Buffer.from('config')], program),
-  feeTreasury: () => pda([Buffer.from('fee_treasury')], program),
-  feeOverride: (user: PublicKey) => pda([Buffer.from('fee_override'), user.toBuffer()], program),
-  deposit: (user: PublicKey) => pda([Buffer.from('deposit'), user.toBuffer()], program),
-  withdrawal: (user: PublicKey, nonce: bigint) => pda([Buffer.from('withdrawal'), user.toBuffer(), u64le(nonce)], program),
-  withdrawalState: (user: PublicKey) => pda([Buffer.from('withdrawal_state'), user.toBuffer()], program),
-  heartbeat: () => pda([Buffer.from('heartbeat')], program),
-  heartbeatPage: (generation: bigint, index: number) => pda([Buffer.from('heartbeat-page'), Buffer.from([Number(generation % 2n)]), u16le(index)], program),
-  audit: (id: bigint) => pda([Buffer.from('audit'), u64le(id)], program),
+  config: () => pda([SEED.config], program),
+  feeTreasury: () => pda([SEED.feeTreasury], program),
+  feeOverride: (user: PublicKey) => pda([SEED.feeOverride, user.toBuffer()], program),
+  deposit: (user: PublicKey) => pda([SEED.deposit, user.toBuffer()], program),
+  withdrawal: (user: PublicKey, nonce: bigint) => pda([SEED.withdrawal, user.toBuffer(), u64le(nonce)], program),
+  withdrawalState: (user: PublicKey) => pda([SEED.withdrawalState, user.toBuffer()], program),
+  heartbeat: () => pda([SEED.heartbeat], program),
+  heartbeatPage: (generation: bigint, index: number) => pda([SEED.heartbeatPage, Buffer.from([Number(generation % 2n)]), u16le(index)], program),
+  audit: (id: bigint) => pda([SEED.audit, u64le(id)], program),
   /** The upgradeable loader's ProgramData account, which names the upgrade authority. */
   programData: () => pda([program.toBuffer()], BPF_UPGRADEABLE_LOADER_ID),
 });
@@ -111,7 +115,7 @@ export function associatedTokenAddress(owner: PublicKey, mint: PublicKey): Publi
 // ---------------------------------------------------------------- instruction encoders
 
 function encodeArgs(spec: InstructionSpec, values: Record<string, bigint | string | boolean>): Buffer {
-  const parts: Buffer[] = [instructionDiscriminator(spec.name)];
+  const parts: Buffer[] = [spec.discriminator];
   for (const a of spec.args) {
     const v = values[a.name];
     if (a.type === 'u64') {
@@ -249,6 +253,12 @@ function decode(fields: readonly FieldSpec[], r: Reader): Record<string, unknown
 
 export interface RawAccount { owner: string; data: Uint8Array }
 
+/** The variant the IDL names for an enum byte, which must be one the adapter knows how to act on. */
+function variant<T extends string>(known: readonly T[], name: string | undefined, what: string): T {
+  if (name === undefined || !(known as readonly string[]).includes(name)) throw new Error(`${what}: unknown status`);
+  return name as T;
+}
+
 function body(name: keyof typeof LAYOUT.accounts, account: RawAccount, program: PublicKey): Reader {
   if (account.owner !== program.toBase58()) throw new Error(`${name}: account is not owned by the bridge program`);
   const data = Buffer.from(account.data);
@@ -272,16 +282,14 @@ export function decodeFeeOverride(a: RawAccount, program: PublicKey = BRIDGE_PRO
 export interface DepositRecord { owner: string; xmrDepositAddress: string; totalDeposited: bigint; status: 'Pending' | 'Active' | 'Closed'; createdAt: number }
 export function decodeDepositRecord(a: RawAccount, program: PublicKey = BRIDGE_PROGRAM_ID): DepositRecord {
   const f = decode(LAYOUT.accounts.DepositRecord, body('DepositRecord', a, program));
-  const status = LAYOUT.enums.DepositStatus[f['status'] as number];
-  if (!status) throw new Error('DepositRecord: unknown status');
+  const status = variant(['Pending', 'Active', 'Closed'] as const, LAYOUT.enums.DepositStatus[f['status'] as number], 'DepositRecord');
   return { owner: f['owner'] as string, xmrDepositAddress: f['xmr_deposit_address'] as string, totalDeposited: f['total_deposited'] as bigint, status, createdAt: Number(f['created_at']) };
 }
 
 export interface WithdrawalRecord { user: string; nonce: bigint; amount: bigint; xmrAddress: string; exactOut: boolean; status: 'Pending' | 'Sending' | 'Completed'; createdAt: number; fee: bigint }
 export function decodeWithdrawalRecord(a: RawAccount, program: PublicKey = BRIDGE_PROGRAM_ID): WithdrawalRecord {
   const f = decode(LAYOUT.accounts.WithdrawalRecord, body('WithdrawalRecord', a, program));
-  const status = LAYOUT.enums.WithdrawalStatus[f['status'] as number];
-  if (!status) throw new Error('WithdrawalRecord: unknown status');
+  const status = variant(['Pending', 'Sending', 'Completed'] as const, LAYOUT.enums.WithdrawalStatus[f['status'] as number], 'WithdrawalRecord');
   return { user: f['user'] as string, nonce: f['nonce'] as bigint, amount: f['amount'] as bigint, xmrAddress: f['xmr_address'] as string, exactOut: f['exact_out'] as boolean, status, createdAt: Number(f['created_at']), fee: f['fee'] as bigint };
 }
 
@@ -313,6 +321,14 @@ export function decodeTokenAmount(a: RawAccount): { mint: string; owner: string;
   if (a.owner !== TOKEN_PROGRAM_ID.toBase58() || a.data.length < 72) throw new Error('not an SPL token account');
   const d = Buffer.from(a.data);
   return { mint: new PublicKey(d.subarray(0, 32)).toBase58(), owner: new PublicKey(d.subarray(32, 64)).toBase58(), amount: d.readBigUInt64LE(64) };
+}
+
+/** SPL Token mint: `COption<Pubkey>` mint authority (4 + 32), supply u64 at 36, decimals at 44, initialised flag at 45. */
+export function decodeMint(a: RawAccount): { mintAuthority: string | null; supply: bigint; decimals: number } {
+  if (a.owner !== TOKEN_PROGRAM_ID.toBase58() || a.data.length < 82) throw new Error('not an SPL token mint');
+  const d = Buffer.from(a.data);
+  if (d[45] !== 1) throw new Error('the mint is not initialised');
+  return { mintAuthority: d.readUInt32LE(0) === 1 ? new PublicKey(d.subarray(4, 36)).toBase58() : null, supply: d.readBigUInt64LE(36), decimals: d[44]! };
 }
 
 /**

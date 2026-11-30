@@ -79,7 +79,9 @@ export function createAdapters(d: AdapterDeps): BuiltAdapters {
     if (!d.solanaRpc || !d.solanaWallet) warnings.push('the wXMR bridge is enabled but no Solana RPC or wallet was supplied; the bridge venue is off');
     else {
       adapters.wxmr_bridge = guardAdapter(new WxmrBridgeAdapter({
-        rpc: d.solanaRpc, wallet: d.solanaWallet, prices: d.prices, settings: v.wxmr_bridge, allowlist: allow,
+        rpc: d.solanaRpc, wallet: d.solanaWallet, prices: d.prices, allowlist: allow,
+        // The adapter re-checks the cost of every later piece itself, so it must know the limit that applies to it.
+        settings: { ...v.wxmr_bridge, max_cost_pct: v.wxmr_bridge.max_cost_pct ?? d.settings.max_cost_pct },
         jupiter: new JupiterClient({ http: d.http, ...(d.jupiterBaseUrl ? { baseUrl: d.jupiterBaseUrl } : {}) }),
         ...(d.store ? { store: d.store } : {}), ...(d.now ? { now: d.now } : {}), ...(d.reserveVerifier ? { reserveVerifier: d.reserveVerifier } : {}),
         ...(d.poolDepth ? { poolDepth: d.poolDepth } : {}), ...(d.execContext ? { execContext: d.execContext } : {}),

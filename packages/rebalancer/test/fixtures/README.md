@@ -12,9 +12,10 @@ and no venue was contacted while this package was built.
 | `kraken.json` | Kraken REST documentation | Signature checked against Kraken's published worked example; responses not checked live |
 | `jupiter.json` | Jupiter `swap/v1` quote response shape | Field names as used by the operator's working code, per the research |
 
-Bridge account data, heartbeat pages and events in the bridge tests are built in the test code
-from the layout table in `src/bridge/program.ts` (see `BRIDGE-ASSUMPTIONS.md`), not captured
-from chain.
+Bridge account data, heartbeat pages and events in the bridge tests are built in the test code,
+not captured from chain: by hand in `test/bridge-helpers.ts`, and from the account layouts of
+the vendored IDL in `test/bridge-probe.test.ts` (the two are compared byte for byte). The
+adapter has never been run against the live bridge.
 
 When a service is first enabled with a real key, record real responses (with the key and any
 addresses removed) next to these and switch the tests over.

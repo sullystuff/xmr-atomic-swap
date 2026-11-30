@@ -62,7 +62,14 @@ const VENUE_ENV: Partial<Record<VenueId, Record<string, unknown>>> = {
 function setup(o: { venues: Venue[]; settings?: Record<string, any>; venueSettings?: Partial<Record<VenueId, Record<string, unknown>>>; guard?: boolean }) {
   const venues: Record<string, unknown> = {};
   for (const v of o.venues) venues[v.id] = { enabled: true, ...VENUE_ENV[v.id], ...(o.venueSettings?.[v.id] ?? {}) };
-  const { settings } = parseRebalanceSettings({ mode: 'auto', max_cost_pct: 1.5, ...(o.settings ?? {}), venues, allowlist: ALLOW });
+  // These tests set the limits they are about; everything else is opened wide here so that the
+  // conservative defaults (1,000 USD per refill, 50 USD test transfer, ...) do not interfere.
+  // The defaults themselves are tested in defaults.test.ts.
+  const { routing, ...top } = o.settings ?? {};
+  const { settings } = parseRebalanceSettings({
+    mode: 'auto', max_cost_pct: 1.5, max_in_transit_usd: 1e12, test_transfer_usd: 0, ...top,
+    routing: { max_per_tx_usd: 1e12, max_per_day_usd: 1e12, ...(routing ?? {}) }, venues, allowlist: ALLOW,
+  });
   const ctx = fakeCtx(NOW);
   const alerts: RebalanceAlert[] = [];
   const costLog = new MemoryCostLog();
@@ -153,6 +160,14 @@ describe('caps', () => {
     const res = await rb.run(req(5000), ctx);
     expect(res.refill!.quote.amountIn).toBe(usdc(2000));
     expect(ctx.sol[0]).toMatchObject({ amount: usdc(2000) });
+
+    // The cut-off part is not sent later on its own: a capped refill is simply smaller.
+    expect(res.refill!.remainder).toBeNull();
+    cn.finish(res.refill!.handle!, res.refill!.quote);
+    await rb.tick(ctx);
+    await rb.tick(ctx);
+    expect(ctx.sol).toHaveLength(1);
+    expect(rb.refills()).toHaveLength(1);
   });
 
   it('enforces max_per_day_usd over a rolling 24 hours', async () => {

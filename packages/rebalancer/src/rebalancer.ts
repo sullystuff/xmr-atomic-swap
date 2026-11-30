@@ -284,7 +284,9 @@ export class Rebalancer {
   private async newRecord(c: Candidate, tried: VenueId[], approved: boolean): Promise<RefillRecord> {
     const q = c.quote!;
     const r: RefillRecord = {
-      id: `refill-${this.d.now()}-${++this.s.seq}`, venue: c.venue, request: q.request, remainder: c.remainder ?? null, state: 'awaiting_approval', quote: q, handle: null,
+      id: `refill-${this.d.now()}-${++this.s.seq}`, venue: c.venue, request: q.request,
+      // Only a test transfer carries the rest forward. A refill cut by a cap is just smaller: the maker approved, and the caps allowed, that much.
+      remainder: c.test ? c.remainder ?? null : null, state: 'awaiting_approval', quote: q, handle: null,
       valueUsd: c.valueUsd!, referenceUsd: { from: await this.d.prices.usd(q.request.from), to: await this.d.prices.usd(q.request.to) },
       startedAt: this.d.now(), finishedAt: null, received: null, txids: [], detail: null, test: c.test, approved, tried: [...tried, c.venue], unresolved: false, alerted: [],
     };
@@ -386,7 +388,7 @@ export class Rebalancer {
         this.alertOnce(r, 'cancelled', `refill ${id} was approved but can no longer run: ${plan.reason}`);
         return r;
       }
-      r.quote = c.quote!; r.request = c.quote!.request; r.remainder = c.remainder ?? null; r.valueUsd = c.valueUsd!; r.test = c.test; r.approved = true;
+      r.quote = c.quote!; r.request = c.quote!.request; r.remainder = c.test ? c.remainder ?? null : null; r.valueUsd = c.valueUsd!; r.test = c.test; r.approved = true;
       await this.start(r, ctx);
       return r;
     });

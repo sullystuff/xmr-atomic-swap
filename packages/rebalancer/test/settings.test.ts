@@ -52,14 +52,13 @@ describe("DESIGN's example [rebalance] settings", () => {
 });
 
 describe('defaults and validation', () => {
-  it('everything is off by default: no venue enabled, mode alert, no cross-chain moves', () => {
-    const { settings: s, warnings } = parseRebalanceSettings(undefined);
-    expect(s.mode).toBe('alert');
-    for (const id of VENUE_IDS) expect(s.venues[id].enabled).toBe(false);
+  it('with nothing set, the only venue is the wXMR bridge, in approve mode (the defaults are tested in defaults.test.ts)', () => {
+    const { settings: s } = parseRebalanceSettings(undefined);
+    expect(s.mode).toBe('approve');
+    expect(VENUE_IDS.filter((id) => s.venues[id].enabled)).toEqual(['wxmr_bridge']);
     expect(s.cross_chain.enabled).toBe(false);
     expect(s.allowlist).toEqual({ xmr: [], sol: [], eth: [] });
-    expect(s.routing.priority).toEqual([...VENUE_IDS]);
-    expect(warnings.some((w) => w.includes('max_in_transit_usd is not set'))).toBe(true);
+    expect(s.routing.priority).toEqual(['wxmr_bridge']);
   });
 
   it('StealthEX and HoudiniSwap stay off unless enabled explicitly, and enabling them warns that XMR support is unconfirmed', () => {
