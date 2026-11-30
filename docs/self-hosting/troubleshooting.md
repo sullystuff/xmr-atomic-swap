@@ -115,6 +115,17 @@ The contracts carry **beta limits** set by the protocol's administrator (the pro
 
 Two things the limits can never do: they cannot stop, delay or change a swap that is **already open** (every swap can always be completed or refunded, whatever the limits are set to afterwards), and they cannot move funds.
 
+## The protocol fee changed, or an offer is "not available" because of it
+
+| What you see | What it means | What to do |
+| --- | --- | --- |
+| "Protocol fee: none during the beta" | The fee in force is zero. | Nothing. |
+| "Protocol fee: not read from the chain" | The page could not read the fee from your RPC. When selling XMR the page then builds no swap, because what you would receive is not known. | Fix the RPC connection (see above). |
+| "The protocol fee was raised while you were reviewing ... Nothing was sent" | You were selling XMR; the administrator raised the fee after you saw the review screen, and the chain refused the swap at the higher fee. | Review the swap again with the new fee and decide. Your funds did not move. |
+| An offer shows "Not available: the maker pays the protocol fee on this swap, and its offer does not accept the fee now in force" | You were buying XMR; the maker set a limit below the fee in force. | Choose another offer, or wait until the maker re-posts. Not a fault of your setup. |
+
+A fee change never affects a swap that is already open: each swap keeps the fee it was opened with. The fee can never be above 0.05%. See [Fees, and what can still change](README.md#fees-and-what-can-still-change).
+
 ## The program hash does not match
 
 The Status page computes the hash of the program that is actually deployed and compares it with the build this copy of the page expects. If they differ it shows, in red, "it is NOT the build this page expects. The page and the chain disagree, so locking is disabled", and the page refuses to open new swaps.

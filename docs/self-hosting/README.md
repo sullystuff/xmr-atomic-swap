@@ -15,6 +15,24 @@ When you use somebody else's site (the project's own will be immortalswap.io; no
 
 Running it yourself does **not** hide you from your Solana RPC provider or from the Monero nodes you use, unless those are also yours. [Who sees what](who-sees-what.md) lists this for each way of running the interface.
 
+## Fees, and what can still change
+
+**The protocol fee.** The contracts can take a fee from each completed swap for the protocol's treasury. It is a setting of the protocol's administrator (the project owner), read from the chain, not a fixed number in the software:
+
+- On a fresh deployment it is **zero**: there is no protocol fee during the beta. The page says "Protocol fee: none during the beta".
+- The contracts refuse any value above **0.05%**. That ceiling is in the code and cannot be raised by a setting.
+- The fee in force when a swap is opened is written into that swap. A later change never touches a swap that is already open.
+- **Whoever claims the escrowed asset pays it**, out of what they receive: the maker when you buy XMR (it changes neither what you pay nor what you get), and you when you sell XMR.
+- **The payer names the highest fee it accepts, and a swap cannot be opened at a higher one.** When you sell XMR, the fee shown on the review screen is your limit; if the fee was raised while you were reviewing, the swap is refused, nothing is sent, and the page asks you to look again. When you buy XMR, the maker's offer carries the maker's limit, and an offer whose limit is below the fee in force shows as not available.
+
+Where you see it: on the review screen before every swap, on the page's Status page, on each swap (the fee it was opened with), and for makers in the console.
+
+**The deposit split is something else.** A deposit that a maker withheld and has not released after 60 days is split: half returns to the taker and half goes to the treasury. That is a rule about withheld deposits. It is not the protocol fee, does not depend on it, and applies at a fee of zero too.
+
+**Other costs** are not the protocol's: network fees on Solana, Ethereum and Monero, and the maker's price.
+
+**What freezing will fix.** Today the project owner can still upgrade the contracts and change the fee and the beta limits. When the contracts are frozen, those powers end, and the fee and the limits in force at that moment stay for good: on Ethereum the fee is fixed forever at its last value once ownership is given up, and on Solana the fee can no longer be set once the configuration is frozen. A fee meant for the long term therefore has to be set **before** freezing; afterwards nobody can raise or lower it. Until then, the fee you agree to on the review screen is the one that binds your swap.
+
 ## What you run
 
 | Part | What it does | Needed |

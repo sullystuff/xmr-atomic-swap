@@ -161,7 +161,7 @@ Used only by the optional watcher (`run watcher start`); see [Running a watcher]
 | `theme` | `"system"` | not set (page default) | Appearance: `system`, `light` or `dark`. |
 | `pollMs` | `4000` | `[ui] poll_ms` | How often the page re-reads chain state, in milliseconds. Raise it if your RPC provider rate-limits you. |
 | `sweepMaxFee` | `""` | not set (page default) | Override of the Monero sweep fee cap, in piconero. Empty uses the protocol cap. For test networks only. |
-| `walletKeySite` | `""` | `[ui] wallet_key_site` (default `"immortalswap.io"`); left out when that is set to "" | The site name in the wallet-key message. Empty switches the wallet-key mode off: the page shows it as unavailable. |
+| `walletKeySite` | `"immortalswap.io"` | `[ui] wallet_key_site`, always (an empty value switches the mode off) | The site name in the wallet-key message. Empty switches the wallet-key mode off: the page shows it as unavailable. |
 | `hostedWatcherUrl` | `""` | `[ui] hosted_watcher_url`, when it is set | The watcher this site offers to its visitors. Empty means none. |
 | `watcherUrl` | `""` | the page's own address, when `[ui] watcher_upstream` is set | A watcher you run yourself. You enter it on the Settings page; it is offered when you open a swap whose offer allows a pause. |
 | `watcherKey` | `""` | not set (page default) | The Solana key your own watcher must answer with. If set, a watcher at that address answering with another key is refused. |

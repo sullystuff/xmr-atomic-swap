@@ -121,8 +121,8 @@ describe('the static web UI', () => {
     // The name is the protocol's own constant, so a self-hosted copy derives the same keys as the official site.
     expect(cfg.walletKeySite).toBe('immortalswap.io');
     const protocol = (await import('@xmrswap/protocol')) as { WALLET_KEY_SITE: string };
-    // Until the protocol package carries the owner's choice it holds a placeholder under the reserved ".example" name; any other value must equal the bundle's.
-    if (!protocol.WALLET_KEY_SITE.endsWith('.example')) expect(protocol.WALLET_KEY_SITE).toBe(cfg.walletKeySite);
+    expect(protocol.WALLET_KEY_SITE).toBe('immortalswap.io');
+    expect(cfg.walletKeySite).toBe(protocol.WALLET_KEY_SITE);
     expect(cfg).not.toHaveProperty('hostedWatcherUrl');
     // The pinned Ethereum chain id is always served.
     expect(cfg.ethereumChainId).toBe(1);
@@ -136,10 +136,10 @@ describe('the static web UI', () => {
       expect(warning, host).toContain('only continue if you run this copy yourself');
     }
 
-    // An operator can switch the mode off (the key is then absent and the page shows the mode as unavailable), and set the rest.
+    // An operator can switch the mode off (an empty name is served, and the page shows the mode as unavailable), and set the rest.
     const off = await stack({ XMRSWAP_UI_WALLET_KEY_SITE: '', XMRSWAP_UI_HOSTED_WATCHER_URL: 'https://swap.example.org/watcher/', XMRSWAP_UI_ETHEREUM_CHAIN_ID: '11155111' });
     const offCfg = (await call(off.bundle.port, '/config.json')).json();
-    expect(offCfg).not.toHaveProperty('walletKeySite');
+    expect(offCfg.walletKeySite).toBe('');
     expect(offCfg).toMatchObject({ hostedWatcherUrl: 'https://swap.example.org/watcher', ethereumChainId: 11155111 });
     const web = (await import(/* @vite-ignore */ new URL('../../apps/web/src/lib/walletkey.ts', import.meta.url).pathname)) as { walletKeyUnavailable(site: string, wallet: unknown): string | null };
     expect(web.walletKeyUnavailable('', { signMessage: () => {} })).toBe('no-site');

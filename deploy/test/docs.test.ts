@@ -19,7 +19,7 @@ const pages = readdirSync(docsDir).filter((f) => f.endsWith('.md')).sort();
 
 /** One page per topic the design requires, and the headings each must have. */
 const REQUIRED: Record<string, string[]> = {
-  'README.md': ['Running the swap interface on your own machine', 'Read this first', 'What you run', 'Pages'],
+  'README.md': ['Running the swap interface on your own machine', 'Read this first', 'Fees, and what can still change', 'What you run', 'Pages'],
   'quick-start.md': ['Quick start', 'Prerequisites', 'The one command', 'The local address to open', 'Tor', 'With containers'],
   'configuration.md': ['Configuration reference', 'Where settings come from', 'Settings file', 'Other environment variables', 'Watcher settings', 'Settings in the browser', 'The wallet-key site name, and two settings that are unset on purpose'],
   'safe-defaults.md': ['Safe defaults', 'What is on by default', 'What the defaults do not protect'],
@@ -47,9 +47,9 @@ const REQUIRED: Record<string, string[]> = {
     'Making a record',
   ],
   'checking-it-works.md': ['Checking it works', 'The status command', 'The Status page', 'The release panel'],
-  'troubleshooting.md': ['Troubleshooting', 'Tor unreachable', 'The fallback to on-chain messaging', 'RPC rate limits', 'A Monero node out of sync, or nodes disagreeing', '"The protocol is not open yet", and other limits', 'The program hash does not match'],
+  'troubleshooting.md': ['Troubleshooting', 'Tor unreachable', 'The fallback to on-chain messaging', 'RPC rate limits', 'A Monero node out of sync, or nodes disagreeing', '"The protocol is not open yet", and other limits', 'The protocol fee changed, or an offer is "not available" because of it', 'The program hash does not match'],
   'backups-and-upgrades.md': ['Backups and upgrades', 'Where swap state and recovery files live', 'Upgrades', 'If a swap is in progress and you cannot wait'],
-  'makers.md': ['For makers', 'Running the daemon', 'Running the console', 'Keys', 'Backups', 'What a missed deadline costs', 'Beta limits', 'Letting takers pause a swap', 'A watcher for the daemon', 'The priority fee bound', 'Refilling inventory: the wXMR bridge by default', 'What the default does', 'Every refill waits for your approval', "The bridge's terms", 'The risks', 'Switching it off, or adding other venues'],
+  'makers.md': ['For makers', 'Running the daemon', 'Running the console', 'Keys', 'Backups', 'What a missed deadline costs', 'Beta limits', 'Letting takers pause a swap', 'A watcher for the daemon', 'The priority fee bound', 'The protocol fee and your offers', 'The check before the first refill', 'wXMR left in the wallet', 'Refilling inventory: the wXMR bridge by default', 'What the default does', 'Every refill waits for your approval', "The bridge's terms", 'The risks', 'Switching it off, or adding other venues'],
   'watcher.md': [
     'Running a watcher',
     'What it is for',
@@ -194,11 +194,44 @@ describe('docs/self-hosting', () => {
     const design = readFileSync(path.join(repoDir, 'docs/DESIGN.md'), 'utf8');
     for (const term of ['0.1% in each direction', '0.1 XMR in each direction', 'after 10 Monero confirmations', 'after 6 minutes without an update', 'Published daily']) expect(design, term).toContain(term);
     expect(existsSync(path.join(repoDir, 'packages/rebalancer/vendor/wxmr_bridge.json'))).toBe(true);
+    const web = (rel: string): string => readFileSync(path.join(repoDir, 'apps/web/src', rel), 'utf8');
+    // The protocol fee (Amendment 2): read from chain, zero during the beta, a ceiling, pinned per swap, paid by the claimer, bounded by its payer.
+    const readme = page('README.md');
+    for (const phrase of [
+      'there is no protocol fee during the beta',
+      'refuse any value above **0.05%**',
+      '**Whoever claims the escrowed asset pays it**',
+      '**The payer names the highest fee it accepts, and a swap cannot be opened at a higher one.**',
+      '**The deposit split is something else.**',
+      'half returns to the taker and half goes to the treasury',
+      'on Ethereum the fee is fixed forever at its last value once ownership is given up',
+      'on Solana the fee can no longer be set once the configuration is frozen',
+      'has to be set **before** freezing',
+    ])
+      expect(readme, phrase).toContain(phrase);
+    for (const phrase of ['**Your limit: `max_fee_bps`**', '`"current"` (the default)', '**The daemon never raises it.**', '**you net the deviation you configured**', 'the offer is withdrawn', 'a separate rule that has nothing to do with this fee'])
+      expect(makers, phrase).toContain(phrase);
+    // No page states a fixed protocol fee of every swap.
+    for (const name of pages) expect(page(name), name).not.toMatch(/0\.05% of (each|every)/);
+    // The numbers and names are the code's: the ceiling, the daemon's key, and the page's own wording.
+    const protocol = readFileSync(path.join(repoDir, 'packages/protocol/src/constants.ts'), 'utf8');
+    expect(protocol).toMatch(/MAX_FEE_BPS[^=]*= 5\b/);
+    expect(readFileSync(path.join(repoDir, 'packages/daemon/src/config/schema.ts'), 'utf8')).toContain('max_fee_bps');
+    expect(web('lib/fee.ts')).toContain('Protocol fee: none during the beta');
+    expect(web('lib/market.ts')).toContain('Not available: the maker pays the protocol fee on this swap, and its offer does not accept the fee now in force.');
+    // The bridge defaults quoted on the maker page are the rebalancer's own table.
+    const rebalancer = readFileSync(path.join(repoDir, 'packages/rebalancer/README.md'), 'utf8');
+    for (const [setting, value] of [['max_cost_pct', '1.5'], ['max_per_tx_usd', '1,000'], ['max_per_day_usd', '10,000'], ['max_in_transit_usd', '2,000'], ['test_transfer_usd', '50'], ['max_wxmr_held', '5'], ['max_piece_pct_of_pool', '2.0'], ['stalled_redeem_minutes', '60']] as const) {
+      expect(rebalancer, setting).toMatch(new RegExp(`${setting}\`? \\| ${value.replace('.', '\\.')} \\|`));
+      expect(makers, setting).toMatch(new RegExp(`${setting}\` \\| \`${value.replace(/,/g, '').replace('.', '\\.')}\` \\|`));
+    }
+    for (const phrase of ['**A file that has any venue table is read exactly as written.**', 'the bridge is **off**', '`POST /api/rebalance/venues/wxmr_bridge/probe`', '**A failed check blocks refills**', '`probe_failed`', '`POST /api/rebalance/redeem-held`', '"Redeem held wXMR"']) expect(makers, phrase).toContain(phrase);
+    const daemonNotes = readFileSync(path.join(repoDir, 'packages/daemon/DEVIATIONS.md'), 'utf8');
+    for (const phrase of ['/api/rebalance/venues/wxmr_bridge/probe', '409 probe_failed', '/api/rebalance/redeem-held']) expect(daemonNotes, phrase).toContain(phrase);
     // The project's site is named, never as a live address: no URL under it appears anywhere in the docs.
     for (const name of pages) expect(page(name), name).not.toMatch(/https?:\/\/[a-z0-9.-]*immortalswap\.io|immortalswap\.io\//);
     expect(page('README.md')).toContain('immortalswap.io; nothing is deployed there yet');
     // The wording quoted from the page is the page's own.
-    const web = (rel: string): string => readFileSync(path.join(repoDir, 'apps/web/src', rel), 'utf8');
     expect(web('lib/caps.ts')).toContain('The protocol is not open yet');
     expect(web('pages/StatusPage.tsx')).toContain('The page and the chain disagree, so locking is disabled');
     expect(web('pages/StatusPage.tsx')).toContain('There is no published build to compare with');

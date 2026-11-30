@@ -13,7 +13,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CONTRACT_ADDRESS, CONTRACT_CHAIN_ID, PROGRAM_ID } from '@xmrswap/protocol';
+import { CONTRACT_ADDRESS, CONTRACT_CHAIN_ID, PROGRAM_ID, WALLET_KEY_SITE } from '@xmrswap/protocol';
 import { ConfigError, type RelayConfig, isLoopback, loadConfig as loadRelayConfig } from '@xmrswap/relay';
 import { parse as parseToml, stringify as stringifyToml } from 'smol-toml';
 
@@ -53,11 +53,8 @@ export interface SettingDef {
  */
 export const LOCAL_RATE_LIMIT = { requests_per_minute: 6000, bytes_per_minute: 1024 * 1024 * 1024 } as const;
 
-/**
- * The project's site name (owner decision). It is the `SITE` of the wallet-key message; a test
- * holds it to `WALLET_KEY_SITE` of `@xmrswap/protocol`. Nothing is deployed there yet.
- */
-export const OFFICIAL_SITE = 'immortalswap.io';
+/** The project's site name: the `SITE` of the wallet-key message, taken from `@xmrswap/protocol`. Nothing is deployed there yet. */
+export const OFFICIAL_SITE: string = WALLET_KEY_SITE;
 
 /** Every setting of the bundle, in file order. */
 export const SETTINGS: readonly SettingDef[] = [
@@ -670,7 +667,7 @@ export const PAGE_SETTINGS: readonly PageSettingDef[] = [
   { key: 'theme', defaultJson: '"system"', bundle: null, effect: 'Appearance: `system`, `light` or `dark`.' },
   { key: 'pollMs', defaultJson: '4000', bundle: '`[ui] poll_ms`', effect: 'How often the page re-reads chain state, in milliseconds. Raise it if your RPC provider rate-limits you.' },
   { key: 'sweepMaxFee', defaultJson: '""', bundle: null, effect: 'Override of the Monero sweep fee cap, in piconero. Empty uses the protocol cap. For test networks only.' },
-  { key: 'walletKeySite', defaultJson: '""', bundle: '`[ui] wallet_key_site` (default `"immortalswap.io"`); left out when that is set to ""', effect: 'The site name in the wallet-key message. Empty switches the wallet-key mode off: the page shows it as unavailable.' },
+  { key: 'walletKeySite', defaultJson: JSON.stringify(OFFICIAL_SITE), bundle: '`[ui] wallet_key_site`, always (an empty value switches the mode off)', effect: 'The site name in the wallet-key message. Empty switches the wallet-key mode off: the page shows it as unavailable.' },
   { key: 'hostedWatcherUrl', defaultJson: '""', bundle: '`[ui] hosted_watcher_url`, when it is set', effect: "The watcher this site offers to its visitors. Empty means none." },
   { key: 'watcherUrl', defaultJson: '""', bundle: "the page's own address, when `[ui] watcher_upstream` is set", effect: 'A watcher you run yourself. You enter it on the Settings page; it is offered when you open a swap whose offer allows a pause.' },
   { key: 'watcherKey', defaultJson: '""', bundle: null, effect: "The Solana key your own watcher must answer with. If set, a watcher at that address answering with another key is refused." },

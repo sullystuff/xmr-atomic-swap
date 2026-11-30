@@ -155,6 +155,28 @@ The contracts carry limits set by the protocol's administrator (the project owne
 - A taker refused by a limit is reported as that, not as a failure of yours.
 - The limits gate only **new** swaps. No limit, pause or other switch can stop, delay or change a swap that is already open: you can always fund, post your notice, claim and refund. Funding a swap that a taker already took is never refused by a limit.
 
+## The protocol fee and your offers
+
+The protocol fee is set by the protocol's administrator and read from the chain: zero on a fresh deployment (no protocol fee during the beta), never above 0.05%, and written into each swap when it opens. Whoever claims the escrowed asset pays it out of what they receive. For you that means:
+
+- **On sell-XMR offers you pay it**: you claim the taker's SOL, ETH or USDC and receive the amount less the fee.
+- **On buy-XMR offers the taker pays it**: you pay exactly the amount you escrowed.
+
+**Your prices already allow for it.** A sell-XMR offer is published at a price raised by exactly enough that, after the fee in force, **you net the deviation you configured**. `deviation_pct` stays your net figure, in the file and in the console. At a fee of zero nothing is adjusted. Buy-XMR offers are not adjusted, because the fee is not yours there.
+
+**Your limit: `max_fee_bps`**, per offer, under `[markets.<market>.<direction>]`. It is the highest fee you accept on a swap opened against that offer; the chain refuses a lock above it.
+
+| Value | What happens |
+| --- | --- |
+| `"current"` (the default) | The offer accepts the fee in force, and the daemon re-publishes it at once when the fee changes. You always follow the administrator's setting, and your net price is kept by the adjustment above. |
+| A whole number from `0` to `5` (hundredths of a percent: `5` is 0.05%) | Your own limit. **The daemon never raises it.** While the fee in force is above it, the offer is withdrawn and shown as `fee above your limit`; it comes back by itself when the fee is at or below your limit again, or when you change the setting. |
+
+Use a number if you want a raise of the fee to stop your offers until you have looked. Use `"current"` if you want them to keep running.
+
+Where you see it in the console: the fee in force per chain and when the daemon last saw it change, the limit each offer publishes, and on every swap the fee it was opened with and who paid it. A raise produces a warning alert, and an offer stopped by your limit produces one too. For about a second after a change, the published offer still carries the old limit: after a raise, locks are refused on-chain during that moment; after a cut, they open at the lower fee and you net slightly more.
+
+A fee change never touches a swap that is already open, and a withheld deposit that is split after 60 days (half to the taker, half to the treasury) is a separate rule that has nothing to do with this fee.
+
 ## Letting takers pause a swap
 
 Each offer has a **pause window**, `freeze_window_hours` under `[markets.<market>.<direction>]`. (The protocol calls a pause a *freeze*; the taker's page says *pause*. They are the same thing.)
@@ -236,7 +258,21 @@ Before each refill the daemon prices the whole route (the exchange leg, the brid
 
 The default mode is `approve`: the daemon works out a refill, shows it in the console with its route, size and cost, and **does nothing until you approve it**. It does not move funds on its own.
 
-The other modes are `alert` (it only tells you a refill is due) and `auto` (it refills without asking). Do not switch to `auto` before you have approved several refills yourself and seen them arrive.
+The other modes are `alert` (it only tells you a refill is due, and moves nothing) and `auto` (it refills without asking). Do not switch to `auto` before you have approved several refills yourself and seen them arrive.
+
+### The check before the first refill
+
+Because the bridge has never been used from this code, the daemon has a read-only **probe** of it. It reads the bridge's program, its configuration and fee, the wXMR token, the heartbeat's age, the latest reserve-proof pointer and your own wallet's records at the bridge, and reports each check as `ok`, `info`, `warn` or `fail` with what it expected and what it found. It builds no transaction and signs nothing.
+
+- The daemon runs the probe by itself before the first refill or redemption through the bridge after each start or change of settings, and again whenever the bridge's heartbeat check fails.
+- **A failed check blocks refills**: the refill is refused (`probe_failed`, with each failed check named) and a critical alert is raised. Warnings do not block, but read each one.
+- You can run it yourself at any time from the console's rebalancing page, or through the daemon's API (`POST /api/rebalance/venues/wxmr_bridge/probe`).
+
+Before real use: run the probe against the real network, read every line, then approve one small refill and watch it arrive.
+
+### wXMR left in the wallet
+
+If a refill stops after buying wXMR and before redeeming it, the wXMR stays in your Solana wallet. The console's "Redeem held wXMR" sends it to the bridge for XMR (`POST /api/rebalance/redeem-held`). It follows the same rules as a refill: in `approve` mode it is a proposal that you approve or cancel and nothing is sent before that; in `alert` mode it is refused; it pays out only to your own XMR address; and an amount above the per-refill limit is cut to the limit, with the rest left for you to send again.
 
 ### The bridge's terms
 
@@ -260,27 +296,27 @@ These are the bridge's own published terms as the project's design document reco
 
 ### The settings
 
-In the maker file, under `[rebalance]` (all of this can also be set in the console):
+With **no venue table at all** in the maker file, the rebalancer's defaults apply:
 
 | Setting | Default | What it does |
 | --- | --- | --- |
+| Venues | the bridge only; `[rebalance.routing] priority = ["wxmr_bridge"]` | Every other venue is off until you enable it |
 | `[rebalance] mode` | `"approve"` | `"approve"`, `"alert"` or `"auto"`, as above |
-| `[rebalance] max_cost_pct` | not set | The largest total cost of a refill against the reference price, in percent. **Set it.** With no limit, an approved refill runs at whatever the route costs; `config:check` warns about this |
-| `[rebalance] max_in_transit_usd` | not set | The most value allowed to be on its way through venues at once. Set it |
-| `[rebalance] test_transfer_usd` | `0` | Size of a small test transfer sent first to a new venue or address. Set it above zero |
-| `[rebalance.venues.wxmr_bridge] enabled` | `true` | The bridge venue |
-| `[rebalance.venues.wxmr_bridge] max_cost_pct` | the global value | A cost limit for this venue alone |
-| `[rebalance.venues.wxmr_bridge] max_piece_pct_of_pool` | | The largest piece of one order, as a share of the exchange pool's depth |
-| `[rebalance.venues.wxmr_bridge] max_wxmr_held` | | The most wXMR the daemon may hold at any time |
-| `[rebalance.venues.wxmr_bridge] redeem_immediately` | | Redeem bought wXMR at once |
-| `[rebalance.venues.wxmr_bridge] require_heartbeat` | | Refuse a refill while the bridge's heartbeat is stale |
-| `[rebalance.venues.wxmr_bridge] reserve_proof_check_above_xmr` | | Check the bridge's latest reserve proof before a refill above this size |
-| `[rebalance.venues.wxmr_bridge] stalled_redeem_minutes` | | After this long without the XMR arriving, cancel the redemption |
-| `[rebalance.routing] priority` | the bridge first | The order in which enabled venues are tried |
+| `[rebalance] max_cost_pct` | `1.5` | The largest total cost of a refill against the reference price, in percent. The bridge uses it unless you give the bridge its own |
+| `[rebalance.routing] max_per_tx_usd` | `1000` | The most one refill may move, in USD. A larger refill is cut to it; the rest is not sent later on its own |
+| `[rebalance.routing] max_per_day_usd` | `10000` | The most in any 24 hours |
+| `[rebalance] max_in_transit_usd` | `2000` | The most value allowed to be with third parties at once |
+| `[rebalance] test_transfer_usd` | `50` | Size of the first, small transfer to a new venue or address |
+| `[rebalance.venues.wxmr_bridge] max_wxmr_held` | `5` | The most wXMR the wallet may hold at once |
+| `[rebalance.venues.wxmr_bridge] redeem_immediately` | `true` | Redeem each piece as soon as it is bought |
+| `[rebalance.venues.wxmr_bridge] require_heartbeat` | `true` | No refill while the bridge's heartbeat is stale |
+| `[rebalance.venues.wxmr_bridge] max_piece_pct_of_pool` | `2.0` | The largest piece of one order, as a percentage of the exchange pool's depth |
+| `[rebalance.venues.wxmr_bridge] stalled_redeem_minutes` | `60` | After this long without the XMR arriving, cancel the redemption and try elsewhere |
+| `[rebalance.venues.wxmr_bridge] reserve_proof_check_above_xmr` | none | Check the bridge's latest reserve proof before a refill above this size. Off until you name a size; it needs your own Monero node |
 
-Refills pay out only to addresses on the allow-list (`[rebalance.allowlist]`), which by default holds your own inventory wallet and your operator and payout addresses.
+Refills pay out only to your own addresses (your inventory wallet and your operator and payout addresses), which the daemon supplies; with none, nothing can be paid out.
 
-Where no default is shown above, the daemon's own configuration check is the reference for the value in effect. It prints every rebalancing warning for your file:
+**A file that has any venue table is read exactly as written.** Only the venues it enables are on. If your file has, say, a `[rebalance.venues.exchange]` table and no `[rebalance.venues.wxmr_bridge]` table, the bridge is **off**: the default applies only when the file names no venue at all. The console shows the values in force, and the configuration check prints every rebalancing warning for your file:
 
 ```sh
 pnpm --filter @xmrswap/daemon run config:check /full/path/to/maker.toml
@@ -288,7 +324,7 @@ pnpm --filter @xmrswap/daemon run config:check /full/path/to/maker.toml
 
 ### Switching it off, or adding other venues
 
-To use no venue at all, so that the daemon never proposes a refill through the bridge:
+To switch the bridge off, so that the daemon never proposes a refill through it:
 
 ```toml
 [rebalance.venues.wxmr_bridge]
@@ -297,7 +333,7 @@ enabled = false
 
 With every venue off, the daemon still tells you when inventory is low, and you refill by hand and record it in the console.
 
-To add another venue, enable it and give it its credentials through environment variables (never in the file): a centralised exchange on your own account under `[rebalance.venues.exchange]`, or an instant-swap service under `[rebalance.venues.changenow]`, `[rebalance.venues.fixedfloat]`, `[rebalance.venues.stealthex]` or `[rebalance.venues.houdiniswap]`. Then put the venues in the order you want under `[rebalance.routing] priority`, or set `choose = "best_quote"` to take the best net quote among them. Each of those holds your funds for the length of a refill and has its own limits and reviews; none of them has been used against its live service from this code either.
+To add another venue, enable it **and keep the bridge's own table with `enabled = true` if you still want the bridge** (see above), and give the new venue its credentials through environment variables (never in the file): a centralised exchange on your own account under `[rebalance.venues.exchange]`, or an instant-swap service under `[rebalance.venues.changenow]`, `[rebalance.venues.fixedfloat]`, `[rebalance.venues.stealthex]` or `[rebalance.venues.houdiniswap]`. Then put the venues in the order you want under `[rebalance.routing] priority`, or set `choose = "best_quote"` to take the best net quote among them. Each of those holds your funds for the length of a refill and has its own limits and reviews; none of them has been used against its live service from this code either.
 
 ## Tor for makers
 

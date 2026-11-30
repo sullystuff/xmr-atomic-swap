@@ -55,8 +55,8 @@ export function pageConfig(s: BundleSettings, origin: string): Record<string, un
     programId: s.relay.programId,
     contract: s.ui.contractAddress,
     pollMs: s.ui.pollMs,
-    // Unset stays unset: the page then shows the wallet-key mode as unavailable and offers no site watcher.
-    ...(s.ui.walletKeySite ? { walletKeySite: s.ui.walletKeySite } : {}),
+    // Always served, so that an empty value really switches the wallet-key mode off (the page's own default is the project's site).
+    walletKeySite: s.ui.walletKeySite,
     ...(s.ui.hostedWatcherUrl ? { hostedWatcherUrl: s.ui.hostedWatcherUrl } : {}),
     // The user's own watcher is reached through this server (`/watch/`), so its address is the page's.
     ...(s.ui.watcherUpstream ? { watcherUrl: origin } : {}),
