@@ -67,7 +67,7 @@ afterAll(async () => {
 
 describe('a maker priced by wXMR pools alone', () => {
   it('before the averaging window is full the daemon quotes nothing and the console says the pool\'s averaging window is still filling (formerly BUG-6); then it publishes from the pools, the console names the pool as what prices each offer, and only the wXMR bridge is a refill venue; a USDC purchase in the browser and a SOL purchase complete at the pool prices; no price API was ever asked', scenario(() => w, async () => {
-    type OfferRow = { market: string; direction: string; enabled: boolean; source?: string; priced_by?: string | null; disabled_reason?: string };
+    type OfferRow = { market: string; direction: string; enabled: boolean; source?: string; priced_by?: string | null; disabled_reason?: string; state?: string; price_wait?: { code: string; source: string; filled_secs?: number; window_secs?: number; ready_at?: number } | null };
     // (The route lists every market; this maker's file switches three offers on.)
     const offers = async () => (await w.maker.api<{ offers: OfferRow[] }>('GET', '/api/offers')).offers.filter((o) => o.disabled_reason !== 'switched off');
     // ---- while the window fills
@@ -78,6 +78,11 @@ describe('a maker priced by wXMR pools alone', () => {
     }, { timeoutMs: 30_000, context: offers });
     for (const o of early) {
       expect(o.enabled).toBe(false);
+      // As a code, not as text to be matched: waiting for the averaging window of its own source, with the progress and when it ends.
+      expect(o.state).toBe('waiting');
+      expect(o.price_wait).toMatchObject({ code: 'averaging_window', source: o.source, window_secs: 120 });
+      expect(o.price_wait!.filled_secs! >= 0 && o.price_wait!.filled_secs! < 120).toBe(true);
+      expect(typeof o.price_wait!.ready_at).toBe('number');
       expect(o.disabled_reason).toMatch(/^no reference price: wxmr_pool(_sol)?: the averaging window is not filled yet \(\d+ of 120 s\)/);
     }
     for (const asset of [0, 1]) expect((await w.sol.client.getOffer(w.maker.makerPda, asset, 0))?.enabled ?? 0).toBe(0);
@@ -86,13 +91,23 @@ describe('a maker priced by wXMR pools alone', () => {
     const filling = cp.getByText(/the pool’s averaging window is still filling \(\d+ of 120 s\); quoting starts by itself in /);
     await filling.first().waitFor({ timeout: 20_000 });
     expect(await filling.count()).toBe(3);
-    expect(await cp.getByText('Waiting for a price').count()).toBe(3);
+    const waiting = cp.locator('[data-testid="offer-state"][data-state="waiting"]');
+    expect(await waiting.count()).toBe(3);
+    expect(await waiting.allInnerTexts()).toEqual(['Waiting for a price', 'Waiting for a price', 'Waiting for a price']);
+    // With a countdown to the moment quoting starts, and never as "Off": the only offers shown as off are the five the file switches off.
+    expect(await filling.first().innerText()).toMatch(/quoting starts by itself in (\d+m )?\d+s|quoting starts by itself in a moment/);
+    expect(await cp.locator('[data-testid="offer-state"][data-state="off"]').count()).toBe(5);
 
     // ---- the window is full: offers from the pools
     const live = await waitFor('offers priced by the pools', async () => {
       const o = await offers();
       return o.every((x) => x.enabled) ? o : null;
     }, { timeoutMs: (WINDOW + 90) * 1000, intervalMs: 2000, context: offers });
+    // By themselves: nothing was touched between the two readings.
+    for (const o of live) {
+      expect(o.state).toBe('live');
+      expect(o.price_wait ?? null).toBeNull();
+    }
     expect(live.find((o) => o.market === 'usdc_sol' && o.direction === 'sell_xmr')).toMatchObject({ source: 'wxmr_pool', priced_by: 'wxmr_pool' });
     expect(live.find((o) => o.market === 'sol')).toMatchObject({ source: 'wxmr_pool_sol', priced_by: 'wxmr_pool_sol' });
     const taker = new SdkTaker(w);
