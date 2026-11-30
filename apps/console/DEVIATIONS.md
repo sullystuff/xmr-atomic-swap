@@ -176,22 +176,26 @@ site name (three owner decisions):
 - **Site.** The console named no public site before and names none now; a test fails if a host
   other than immortalswap.io (or an `example.org` placeholder) appears in `src/`.
 
-Requests to the daemon from this pass. The console was built to these while the daemon's
-rebalancing half was not yet in the tree; each is shown as "not reported" or refused in place
-when the daemon answers otherwise:
+Reconciled with the daemon's A33 to A37 (d96c9e3, 6041b52); the guessed parts are replaced:
 
-- **`POST /api/rebalance/venues/wxmr_bridge/probe`** is read as the rebalancer's report in
-  either spelling (`checked_at` / `checkedAt`, `not_checked` / `notChecked`), with
-  `checks[{ id, status: ok | info | warn | fail, expected, found }]`; the mock refuses it with
-  409 `venue_off` when the bridge is not an enabled venue.
-- **Redeeming held wXMR**: the console calls `POST /api/rebalance/venues/wxmr_bridge/redeem`
-  and reads `{ redeemed, txs[], detail? }`, with 409 `nothing_held` and 409 `dry_run`. The path
-  and shape are this console's guess; the daemon's route decides.
-- **`GET /api/rebalance` additions the page uses when present**: `allowlist { xmr, sol, eth }`
-  (the list in effect, so that "nothing can be paid out" is said only when it is true: the
-  daemon supplies the maker's own addresses when the file lists none), `wxmr_held` (atomic
-  units) and `warnings[]`. Without `allowlist` the page says the daemon does not report the
-  list; without `wxmr_held` it says so and leaves the redeem action enabled.
+- The probe is the daemon's report as sent (`checked_at`, `not_checked`, `failed`); the page
+  shows the daemon's last report without a click (`bridge_probe`), failed checks first with
+  expected against found, and that the bridge is blocked until the check passes. A refill the
+  daemon refuses with `probe_failed` (or `over_cap`, `alert_mode`, ...) is said from its code.
+- Redeeming held wXMR is a proposal: `POST /api/rebalance/redeem-held`, then
+  `/:id/approve` or `/:id/cancel`, listed from `redeems` and counted in the approval queue.
+- The settings in effect show the daemon's `limits` and `priority`; the file only says whether
+  each comes from it or from the default. The allow-list is the daemon's `allowlist`.
+- `test/mock-contract.test.ts` reads `packages/daemon/src/rebalance/index.ts` and fails when the
+  probe report, the redemption view, its states, the refusal codes or the `limits` keys differ.
+
+Requests to the daemon that remain from this pass:
+
+- **How much wXMR the wallet holds** is not in `GET /api/rebalance`, so the page cannot say
+  whether there is anything to redeem before the maker asks; it proposes and shows the daemon's
+  `nothing_held` in place.
+- **The rebalancer's own warnings** (a file that lists venues but not the bridge) are not in
+  the API: the console derives that one from the file, in the rebalancer's words.
 
 Price sources (daemon 99986cf, its A17 and "Price sources"): confirmed and matched. The console
 uses the daemon's exact warning and error texts for the conditions it also checks locally (as

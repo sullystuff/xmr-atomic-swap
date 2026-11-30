@@ -14,7 +14,7 @@ import { BASE_FEE_LAMPORTS, costBasis, estimateCost } from '../lib/cost.js';
 import { ASSET_DECIMALS, ASSET_LABEL, ASSET_UNIT, MARKET_LABEL, MARKET_ORDER, fmtAsset, fmtDuration, fmtMarketAmount, fmtPct, fmtTime, fmtUnits, fmtUsd, fmtXmr, parseUnits } from '../lib/format.js';
 import { CostPanel } from '../ui/cost-panel.js';
 import { effectiveRebalance } from '../lib/rebalance.js';
-import { BridgeCard, EffectiveSettings, RebalanceWarnings } from '../ui/rebalance.js';
+import { BridgeCard, EffectiveSettings, RebalanceWarnings, refusalWords } from '../ui/rebalance.js';
 import { offerFee } from '../lib/fee.js';
 import { FeeAboveLimit, OfferFeeLimit, OfferNetLine, ProtocolFeeNote } from '../ui/fee.js';
 import { SwapLink } from '../ui/domain.js';
@@ -662,6 +662,8 @@ export function RebalancingPage() {
       <Async query={reb} what="the rebalancer">
         {(r) => {
           const awaiting = r.refills.filter((x) => x.state === 'awaiting_approval');
+          const redeemsWaiting = (r.redeems ?? []).filter((x) => x.state === 'awaiting_approval').length;
+          const waiting = awaiting.length + redeemsWaiting;
           const moving = r.refills.filter(inTransit);
           const history = r.refills.filter((x) => !inTransit(x) && x.state !== 'awaiting_approval');
           const cap = r.max_in_transit_usd;
@@ -678,15 +680,17 @@ export function RebalancingPage() {
           const done = history.filter((x) => x.state === 'done' && x.cost_pct !== null);
           const avgCost = done.length > 0 ? done.reduce((s, x) => s + (x.cost_pct ?? 0), 0) / done.length : null;
           const totalFees = done.reduce((s, x) => s + (x.fees_usd ?? 0), 0);
-          const approve = (id: string) => run(`approve:${id}`, () => client.call('rebalanceApprove', { params: { id } }), 'Refill approved; it is on its way.').then(reb.reload);
+          // A refusal carries a code (probe_failed, over_cap, ...): said in plain words, with the daemon's own sentence, and the page reloads so a failed bridge check shows its lines.
+          const approve = (id: string) =>
+            run(`approve:${id}`, () => client.call('rebalanceApprove', { params: { id } }).catch((e: unknown) => Promise.reject(new Error(refusalWords(e)))), 'Refill approved; it is on its way.').then(reb.reload);
           const ack = (id: string, choice?: 'continue' | 'refund') =>
             run(`ack:${id}:${choice ?? ''}`, () => client.acknowledgeRefill(id, choice), (x) => (choice === 'continue' ? 'Told the venue to continue.' : choice === 'refund' ? 'Asked the venue for a refund.' : `Acknowledged. Refill ${x.id} no longer counts against the in-transit cap.`)).then(reb.reload);
           const cancel = (id: string) => run(`cancel:${id}`, () => client.call('rebalanceCancel', { params: { id } }), 'Refill cancelled.').then(reb.reload);
           return (
             <div className="stack">
-              {awaiting.length > 0 ? (
+              {waiting > 0 ? (
                 <div data-testid="approval-queue">
-                  <Notice tone="warn" alert title={awaiting.length === 1 ? 'One refill is waiting for your approval.' : `${awaiting.length} refills are waiting for your approval.`}>
+                  <Notice tone="warn" alert title={waiting === 1 ? (redeemsWaiting === 1 ? 'One redemption of held wXMR is waiting for your approval.' : 'One refill is waiting for your approval.') : `${waiting} ${redeemsWaiting === 0 ? 'refills' : 'refills and redemptions'} are waiting for your approval.`}>
                     Nothing moves until you approve it below. Declining leaves your balances as they are.
                   </Notice>
                 </div>
@@ -841,7 +845,7 @@ export function RebalancingPage() {
                 </Card>
               </div>
 
-              {eff ? <EffectiveSettings eff={eff} /> : null}
+              {eff ? <EffectiveSettings eff={eff} r={r} /> : null}
               {r.venues.some((v) => v.id === 'wxmr_bridge' && v.enabled) || (eff?.bridgeOn ?? false) ? <BridgeCard r={r} onDone={reb.reload} /> : null}
 
               <Card title="In transit" note="Funds with a venue right now. A held or failed refill keeps counting against the cap until it is resolved." flush>

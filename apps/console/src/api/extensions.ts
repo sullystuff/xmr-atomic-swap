@@ -115,24 +115,28 @@ export interface RefillViewX extends RefillView {
 }
 export interface RebalanceX extends RebalanceResponse {
   refills: RefillViewX[];
-  /** The allow-list in effect: the file's addresses, or the maker's own that the daemon supplies. Empty = nothing can be paid out. */
+  /** A35: the limits in force (the rebalancer's defaults where the file names none). */
+  limits?: { max_cost_pct: number | null; max_per_tx_usd: number | null; max_per_day_usd: number | null; test_transfer_usd: number; max_wxmr_held: number | null; redeem_immediately: boolean; require_heartbeat: boolean };
+  /** The routing order in force. */
+  priority?: string[];
+  /** What refills may pay out to: the file's addresses, or the maker's own, supplied by the daemon. Empty = nothing can be paid out. */
   allowlist?: { xmr: string[]; sol: string[]; eth: string[] };
-  /** wXMR in the operator wallet right now, atomic units (12 decimals). */
-  wxmr_held?: string;
-  /** The rebalancer's own warnings about the settings. */
-  warnings?: string[];
+  /** The last probe of the bridge (A36), or `null` when it was never probed. */
+  bridge_probe?: BridgeProbe | null;
+  /** Redemptions of wXMR left in the wallet (A37). */
+  redeems?: RedeemView[];
 }
-/** The read-only probe of the live wXMR bridge (`packages/rebalancer`, `bridge/probe.ts`). */
+/** A36: the read-only probe of the live wXMR bridge. */
 export const PROBE_STATUSES = ['ok', 'info', 'warn', 'fail'] as const;
 export interface BridgeProbeCheck {
   id: string;
-  /** `ok`: as expected. `info`: a fact to read. `warn`: works, but differs or needs a decision. `fail`: do not enable refills. */
+  /** `ok`: as expected. `info`: a fact to read. `warn`: works, but differs or needs a decision. `fail`: nothing is sent through the bridge. */
   status: (typeof PROBE_STATUSES)[number];
   expected: string | null;
   found: string;
 }
 export interface BridgeProbe {
-  /** True when no check failed. Warnings do not clear it. */
+  /** False when any check failed. Warnings do not clear it. */
   ok: boolean;
   checked_at: number;
   wallet: string;
@@ -140,14 +144,33 @@ export interface BridgeProbe {
   checks: BridgeProbeCheck[];
   /** What the probe cannot tell. */
   not_checked: string[];
+  /** The ids of the checks that failed. */
+  failed: string[];
 }
-/** `POST /api/rebalance/venues/wxmr_bridge/redeem`: the wXMR the wallet held, sent to redemption again. */
-export interface RedeemHeldResult {
-  /** wXMR sent, atomic units. */
-  redeemed?: string;
-  txs?: TxResult[];
-  detail?: string;
+/** A37: wXMR the maker is left holding, sent to redemption as a proposal of its own. */
+export const REDEEM_STATES = ['awaiting_approval', 'redeeming', 'done', 'failed', 'cancelled'] as const;
+export interface RedeemView {
+  id: string;
+  venue: 'wxmr_bridge';
+  state: (typeof REDEEM_STATES)[number];
+  /** wXMR to redeem, atomic units (12 decimals). */
+  wxmr: string;
+  /** What the request asked for, when a cap cut it. */
+  requested_wxmr: string;
+  value_usd: number;
+  /** The maker's own XMR address the bridge pays out to. */
+  payout_address: string;
+  started_at: number;
+  finished_at: number | null;
+  txids: string[];
+  detail: string | null;
+  /** XMR received, piconero, once done. */
+  received: string | null;
+  /** On the answers of the three routes only. */
+  outcome?: 'pending' | 'carried_out' | 'refused' | 'cancelled';
 }
+/** The codes a refused refill, probe or redemption answers with (409). */
+export const REBALANCE_REFUSALS = ['venue_unavailable', 'alert_mode', 'nothing_held', 'over_cap', 'no_price', 'probe_failed', 'not_awaiting_approval', 'dry_run', 'no_own_address'] as const;
 
 /** A6: the owner's pause is per chain. */
 export interface ChainPause {

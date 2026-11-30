@@ -8,8 +8,8 @@ import { chainLabel } from '../lib/config/schema.js';
 import { patchConfig } from '../lib/config/patch.js';
 import { setPath } from '../lib/config/toml.js';
 import { bpsPct, feeOfAmount, makerNet, offerFee } from '../lib/fee.js';
-import { MARKET_LABEL, fmtMarketAmount, fmtPct } from '../lib/format.js';
-import { Badge, ConfirmButton, Time } from './kit.js';
+import { MARKET_LABEL, fmtMarketAmount, fmtPct, fmtTime } from '../lib/format.js';
+import { Badge, ConfirmButton } from './kit.js';
 
 const WHO_PAYS = 'When a taker buys XMR from you, you pay it: it comes off the amount you receive. When a taker sells XMR to you, the taker pays it out of what it receives.';
 
@@ -50,7 +50,7 @@ export function ProtocolFeeNote({ fees }: { fees: readonly ChainFeeX[] | undefin
             {typeof f.seen_changed_at === 'number' && typeof f.previous_fee_bps === 'number' ? (
               <span className="muted">
                 {' '}
-                This daemon saw it change from {f.previous_fee_bps === 0 ? 'none' : bpsPct(f.previous_fee_bps)} <Time at={f.seen_changed_at} />.
+                The daemon saw the fee change from {f.previous_fee_bps === 0 ? 'none' : bpsPct(f.previous_fee_bps)} at {fmtTime(f.seen_changed_at)} (its own observation, not a time read from the chain).
               </span>
             ) : null}
           </li>
@@ -76,8 +76,8 @@ export function OfferNetLine({ o, fees }: { o: OfferViewX; fees: readonly ChainF
   if (net === null) return null;
   return (
     <div className="muted" data-testid="offer-net">
-      you pay the {bpsPct(f.feeBps)} protocol fee and keep {fmtMarketAmount(o.market, net.net, 4)}: {net.overReferencePct >= 0 ? '+' : '−'}
-      {fmtPct(Math.abs(net.overReferencePct), 2)} over the reference
+      the published price includes the {bpsPct(f.feeBps)} protocol fee you pay: you keep {fmtMarketAmount(o.market, net.net, 4)}, {net.overReferencePct >= 0 ? '+' : '−'}
+      {fmtPct(Math.abs(net.overReferencePct), 2)} over the reference, which is your deviation
     </div>
   );
 }
@@ -114,7 +114,7 @@ export function FeeAboveLimit({ o, fees, onSaved }: { o: OfferViewX; fees: reado
   const key = `markets.${o.market}.${o.direction}.max_fee_bps`;
   return (
     <div className="msg warning" data-testid="fee-above-limit" style={{ whiteSpace: 'normal', minWidth: '26ch' }}>
-      The protocol fee on {chainLabel(MARKET_CHAIN[o.market])} is now {bpsPct(fee)}; this offer accepts at most {bpsPct(f.limitBps)}. Takers’ locks against it are refused until you accept the new fee. Your limit is never raised for you.
+      The protocol fee on {chainLabel(MARKET_CHAIN[o.market])} is now {bpsPct(fee)}; this offer accepts at most {bpsPct(f.limitBps)}. The daemon has withdrawn it: takers’ locks against it are refused until you accept the new fee, and it returns by itself if the fee drops back to your limit. Your limit is never raised for you.
       <div className="row" style={{ marginTop: 6 }}>
         <ConfirmButton
           label={`Accept ${bpsPct(fee)}`}

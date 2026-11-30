@@ -206,6 +206,15 @@ function OfferEditor({ market, direction, blobEndpoint, onClose }: { market: Mar
         </span>
       );
     }
+    if (f.key === 'deviation_pct' && direction === 'sell_xmr') {
+      const now = feeOfChain(fees, chain)?.fee_bps ?? null;
+      return (
+        <span className="unit" data-testid="deviation-net" style={{ whiteSpace: 'normal' }}>
+          This is what you net. You pay the protocol fee on these swaps, so the daemon raises the published price by it (price ÷ (1 − fee), rounded up)
+          {now === null ? '' : now === 0 ? '; there is no fee right now, so the two are the same' : `; at the ${bpsPct(now)} in force takers pay that much more`}.
+        </span>
+      );
+    }
     if (f.key === 'deposit_pct') {
       return <span className="unit">of the locked amount, 5% at most</span>;
     }

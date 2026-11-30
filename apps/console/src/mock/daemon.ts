@@ -7,8 +7,8 @@
  * It moves no funds and holds no keys. Transaction ids it returns are synthetic.
  */
 import { CHAIN_CONSTS, MARKET_CHAIN, MAX_FEE_BPS, base58Decode, feeOfClaim, toHex, type ChainName, type Market } from '@xmrswap/protocol';
-import type { OfferOffCode, OfferState, PriceWait } from '../api/extensions.js';
-import { BRIDGE_NO_ENABLED, BRIDGE_NOT_LISTED, REBALANCE_DEFAULTS, effectiveRebalance } from '../lib/rebalance.js';
+import type { BridgeProbe, OfferOffCode, OfferState, PriceWait, RedeemView } from '../api/extensions.js';
+import { REBALANCE_DEFAULTS, effectiveRebalance } from '../lib/rebalance.js';
 import {
   ROUTES,
   WS_CHANNELS,
@@ -1062,9 +1062,22 @@ export class MockDaemon {
           cooldown_until: cooling ? now + 14 * 60 : null,
         };
       }),
-      in_transit_usd: inTransit.reduce((sum, r) => sum + usdValue(r), 0),
+      in_transit_usd: inTransit.reduce((sum, r) => sum + usdValue(r), 0) + this.redeems.filter((x) => x.state === 'awaiting_approval' || x.state === 'redeeming').reduce((sum, x) => sum + x.value_usd, 0),
       max_in_transit_usd: typeof cap === 'number' ? cap : REBALANCE_DEFAULTS.max_in_transit_usd,
-      ...({ allowlist: this.allowlist(), wxmr_held: this.wxmrHeld, warnings: [...(eff.bridgeNotListed ? [BRIDGE_NOT_LISTED] : []), ...(eff.bridgeNoEnabled ? [BRIDGE_NO_ENABLED] : [])] } as object),
+      // The daemon's additions (A35): the limits in force, the routing order, the addresses refills may pay out to, the last probe, the redemptions.
+      ...({
+        limits: Object.fromEntries(
+          (['max_cost_pct', 'routing.max_per_tx_usd', 'routing.max_per_day_usd', 'test_transfer_usd', 'venues.wxmr_bridge.max_wxmr_held', 'venues.wxmr_bridge.redeem_immediately', 'venues.wxmr_bridge.require_heartbeat'] as const).map((k) => {
+            const name = k.slice(k.lastIndexOf('.') + 1) as keyof typeof REBALANCE_DEFAULTS;
+            const v = getPath(this.parsed, `rebalance.${k}`);
+            return [name, typeof v === typeof REBALANCE_DEFAULTS[name] ? v : REBALANCE_DEFAULTS[name]];
+          }),
+        ),
+        priority: ((p) => (Array.isArray(p) ? p : eff.noVenueTables ? ['wxmr_bridge'] : []))(getPath(this.parsed, 'rebalance.routing.priority')),
+        allowlist: this.allowlist(),
+        bridge_probe: this.lastProbe,
+        redeems: [...this.redeems].sort((a, b) => b.started_at - a.started_at),
+      } as object),
       refills: [...this.refills].sort((a, b) => b.started_at - a.started_at).map((r) => this.refillView(r)),
     };
   }
@@ -1072,8 +1085,41 @@ export class MockDaemon {
   noOwnAddresses = false;
   /** Test seam: wXMR left in the operator wallet, atomic units. */
   wxmrHeld = '0';
-  /** Test seam: what the bridge probe finds; `null` = the built-in clean report. A string = the probe cannot run, for that reason. */
-  bridgeProbe: { checks: { id: string; status: string; expected: string | null; found: string }[] } | string | null = null;
+  /** Test seam: what the bridge probe finds; `null` = the built-in clean report. A string = the bridge's accounts cannot be read, for that reason. */
+  bridgeProbe: { checks: BridgeProbe['checks'] } | string | null = null;
+  private lastProbe: BridgeProbe | null = null;
+  private probedThisBuild = false;
+  private readonly redeems: RedeemView[] = [];
+  /** The daemon's `probe()`: read-only, stored as the last report. */
+  private probe(): BridgeProbe {
+    if (!this.rebalance().venues.some((v) => v.id === 'wxmr_bridge' && v.enabled)) fail(409, 'venue_unavailable', 'the wXMR bridge venue is not available: it is off in the settings, or the daemon has no Solana connection to read it through');
+    if (typeof this.bridgeProbe === 'string') fail(409, 'probe_unreadable', this.bridgeProbe);
+    const checks: BridgeProbe['checks'] = (this.bridgeProbe as { checks: BridgeProbe['checks'] } | null)?.checks ?? [
+      { id: 'idl', status: 'ok', expected: 'the vendored IDL is for the bridge program', found: 'the vendored IDL is for the bridge program' },
+      { id: 'program', status: 'ok', expected: 'owned by the upgradeable BPF loader', found: 'owned by BPFLoaderUpgradeab1e11111111111111111111111' },
+      { id: 'upgrade_authority', status: 'warn', expected: 'shown to the maker before first use', found: `${ADDR.upgradeAuthoritySol} can replace the program's code at any time` },
+      { id: 'fee', status: 'ok', expected: '50 bps', found: '50 bps' },
+      { id: 'fee_override', status: 'info', expected: null, found: 'none for this wallet: the config fee applies' },
+      { id: 'heartbeat', status: 'ok', expected: 'younger than 600 s', found: '41 s old' },
+    ];
+    this.lastProbe = { ok: !checks.some((c) => c.status === 'fail'), checked_at: this.now(), wallet: ADDR.solOperator, program: fakeSol('wxmr-bridge'), checks, not_checked: ['whether a redemption is paid: only a real, small refill shows that'], failed: checks.filter((c) => c.status === 'fail').map((c) => c.id) };
+    this.probedThisBuild = true;
+    return this.lastProbe;
+  }
+  /** The daemon's `ensureBridgeProbed`: before anything goes through the bridge; a failed check refuses it, naming each failure. */
+  private ensureBridgeProbed(): void {
+    if (!this.probedThisBuild || !this.lastProbe?.ok || this.bridgeProbe !== null) this.probe();
+    const p = this.lastProbe as BridgeProbe;
+    if (!p.ok) {
+      const why = p.checks.filter((c) => c.status === 'fail').map((c) => `${c.id}: expected ${c.expected ?? 'a readable account'}, found ${c.found}`).join('; ');
+      this.alerts.unshift({ id: String(this.seq++), at: this.now(), level: 'critical', kind: 'bridge_probe_failed', message: `the wXMR bridge does not look as the adapter expects, so nothing is sent through it: ${why}`, acknowledged: false });
+      this.push('rebalance');
+      fail(409, 'probe_failed', `bridge probe failed: ${why}`);
+    }
+  }
+  private findRedeem(id: string): RedeemView {
+    return this.redeems.find((x) => x.id === id) ?? fail(404, 'unknown_refill', `unknown refill ${id}`);
+  }
   /** The allow-list in effect: the file's addresses, or the maker's own. */
   private allowlist(): { xmr: string[]; sol: string[]; eth: string[] } {
     const listed = (k: string): string[] => {
@@ -1527,29 +1573,62 @@ export class MockDaemon {
     });
 
     this.route('rebalance', () => this.rebalance());
-    // The bridge probe: read-only, so it also runs in dry run. Each line is expected against found.
+    // A36: the bridge probe. Read-only, so it also runs in dry run. Each line is expected against found.
     this.routeAt('bridgeProbe', 'POST', '/api/rebalance/venues/wxmr_bridge/probe', () => {
-      if (!this.rebalance().venues.some((v) => v.id === 'wxmr_bridge' && v.enabled)) return fail(409, 'venue_off', 'The wXMR bridge is not an enabled venue.');
-      if (typeof this.bridgeProbe === 'string') return fail(502, 'probe_failed', this.bridgeProbe);
-      const checks = this.bridgeProbe?.checks ?? [
-        { id: 'idl', status: 'ok', expected: 'the vendored IDL is for the bridge program', found: 'the vendored IDL is for the bridge program' },
-        { id: 'program', status: 'ok', expected: 'owned by the upgradeable BPF loader', found: 'owned by BPFLoaderUpgradeab1e11111111111111111111111' },
-        { id: 'upgrade_authority', status: 'warn', expected: 'shown to the maker before first use', found: `${ADDR.upgradeAuthoritySol} can replace the program's code at any time` },
-        { id: 'fee', status: 'ok', expected: '50 bps', found: '50 bps' },
-        { id: 'fee_override', status: 'info', expected: null, found: 'none for this wallet: the config fee applies' },
-        { id: 'heartbeat', status: 'ok', expected: 'younger than 600 s', found: '41 s old' },
-      ];
-      return { ok: !checks.some((c) => c.status === 'fail'), checkedAt: this.now(), wallet: ADDR.solOperator, program: fakeSol('wxmr-bridge'), checks, notChecked: ['whether a redemption is paid: only a real, small refill shows that'] };
-    });
-    // wXMR the wallet is left holding (a cancelled or stalled redemption) goes to redemption again.
-    this.routeAt('redeemHeld', 'POST', '/api/rebalance/venues/wxmr_bridge/redeem', () => {
-      if (BigInt(this.wxmrHeld) === 0n) return fail(409, 'nothing_held', 'The operator wallet holds no wXMR.');
-      this.requireLive('the redemption');
-      if (this.allowlist().xmr.length === 0) return fail(409, 'refill_refused', 'No XMR address is on the allow-list: the redemption has nowhere to pay out.');
-      const redeemed = this.wxmrHeld;
-      this.wxmrHeld = '0';
+      const p = this.probe();
       this.push('rebalance');
-      return { redeemed, txs: [this.tx('solana', 'request_withdrawal')], detail: 'The bridge pays the XMR to the inventory wallet; a redemption can be cancelled only while it is pending.' };
+      return p;
+    });
+    // A37: wXMR the wallet is left holding goes to redemption as a proposal, under the same mode, caps and allow-list as a refill.
+    const outcomeOf = (v: RedeemView): RedeemView => ({ ...v, outcome: v.state === 'awaiting_approval' ? 'pending' : v.state === 'failed' ? 'refused' : v.state === 'cancelled' ? 'cancelled' : 'carried_out' });
+    const send = (v: RedeemView): void => {
+      this.requireLive('the redemption');
+      this.ensureBridgeProbed();
+      v.state = 'redeeming';
+      v.txids = [this.tx('solana', 'request_withdrawal').id];
+      this.wxmrHeld = (BigInt(this.wxmrHeld) - BigInt(v.wxmr)).toString();
+    };
+    this.routeAt('redeemHeld', 'POST', '/api/rebalance/redeem-held', ({ body }) => {
+      const amount = isTable(body) ? body.amount : undefined;
+      if (amount !== undefined && (typeof amount !== 'string' || !/^\d+$/.test(amount))) return fail(400, 'bad_request', 'amount is atomic wXMR as a decimal string (12 decimals), or absent for everything held.');
+      const state = this.rebalance();
+      const bridge = state.venues.find((v) => v.id === 'wxmr_bridge');
+      if (!bridge?.enabled) return fail(409, 'venue_unavailable', 'the wXMR bridge venue is not available: it is off in the settings, or the daemon has no Solana connection to read it through');
+      if (bridge.mode === 'alert') return fail(409, 'alert_mode', 'the bridge is in alert mode: nothing is moved; set its mode to approve or auto to redeem');
+      const held = BigInt(this.wxmrHeld) - this.redeems.filter((x) => x.state === 'awaiting_approval').reduce((n, x) => n + BigInt(x.wxmr), 0n);
+      const wanted = amount === undefined ? held : BigInt(amount);
+      if (wanted <= 0n || held <= 0n) return fail(409, 'nothing_held', 'the wallet holds no wXMR');
+      if (wanted > held) return fail(409, 'nothing_held', `the wallet holds ${held} atomic wXMR, less than the ${wanted} asked for`);
+      const limits = (state as { limits?: { max_per_tx_usd: number | null } }).limits;
+      const usdOf = (n: bigint): number => (Number(n / 1_000_000n) / 1e6) * REFERENCE_USD.xmr;
+      // The per-refill cap cuts the amount; what is cut off is not sent later by itself.
+      let wxmr = wanted;
+      const perTx = limits?.max_per_tx_usd ?? null;
+      if (perTx !== null && usdOf(wxmr) > perTx) wxmr = BigInt(Math.floor((perTx / REFERENCE_USD.xmr) * 1e6)) * 1_000_000n;
+      if (state.max_in_transit_usd !== null && state.in_transit_usd + usdOf(wxmr) > state.max_in_transit_usd) return fail(409, 'over_cap', `over the in-transit cap: ${state.in_transit_usd.toFixed(0)} USD is already with third parties or waiting, the cap is ${state.max_in_transit_usd} USD`);
+      const payout = this.allowlist().xmr[0];
+      if (!payout) return fail(409, 'no_own_address', 'no own XMR address is known for the payout');
+      const v: RedeemView = { id: `redeem-${this.now()}-${this.redeems.length}`, venue: 'wxmr_bridge', state: 'awaiting_approval', wxmr: wxmr.toString(), requested_wxmr: wanted.toString(), value_usd: usdOf(wxmr), payout_address: payout, started_at: this.now(), finished_at: null, txids: [], detail: wxmr < wanted ? 'cut to the per-refill cap; the rest is not sent by itself' : null, received: null };
+      if (bridge.mode === 'auto') send(v);
+      else if (this.dryRun) return fail(409, 'dry_run', 'Dry run: the redemption was not proposed. Switch the daemon to live mode to send transactions.');
+      this.redeems.push(v);
+      this.push('rebalance');
+      return outcomeOf(v);
+    });
+    this.routeAt('redeemApprove', 'POST', '/api/rebalance/redeem-held/:id/approve', ({ params }) => {
+      const v = this.findRedeem(params.id ?? '');
+      if (v.state !== 'awaiting_approval') return fail(409, 'not_awaiting_approval', `redemption ${v.id} is not awaiting approval (${v.state})`);
+      send(v);
+      this.push('rebalance');
+      return outcomeOf(v);
+    });
+    this.routeAt('redeemCancel', 'POST', '/api/rebalance/redeem-held/:id/cancel', ({ params }) => {
+      const v = this.findRedeem(params.id ?? '');
+      if (v.state !== 'awaiting_approval') return fail(409, 'not_awaiting_approval', `redemption ${v.id} is not awaiting approval (${v.state})`);
+      v.state = 'cancelled';
+      v.finished_at = this.now();
+      this.push('rebalance');
+      return outcomeOf(v);
     });
     this.route('rebalanceRun', ({ body }) => {
       const b = body as RebalanceRunRequest;
@@ -1585,6 +1664,8 @@ export class MockDaemon {
       if (r.state !== 'awaiting_approval') return fail(409, 'refill_refused', `refill ${r.id} is not awaiting approval (${r.state})`);
       this.requireLive('the refill');
       this.checkTransitCap(r, this.rebalance());
+      // A36: the bridge is probed before anything goes through it.
+      if (r.venue === 'wxmr_bridge') this.ensureBridgeProbed();
       r.state = 'pending';
       this.push('rebalance');
       return this.refillView(r);

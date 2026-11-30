@@ -14,7 +14,7 @@
  */
 import { COUNTER_NAMES, MARKETS, SWAP_STATE_NAMES } from '@xmrswap/protocol';
 import type { ChainConnection, ChainFee, EffectiveOfferTerms, InboxItem, MarketCaps, SwapDeadlines, SwapExtras } from '@xmrswap/protocol/daemon-api';
-import { OFFER_OFF_CODES, OFFER_STATES, PRICE_WAIT_CODES, type ChainFeeX, type ChainConnectionX, type OfferViewX, type ParkedEntry, type PriceWait, type StatusX, type SwapDetailX, type SwapSummaryX } from '../api/extensions.js';
+import { OFFER_OFF_CODES, OFFER_STATES, PRICE_WAIT_CODES, PROBE_STATUSES, REDEEM_STATES, type BridgeProbe, type RebalanceX, type RedeemView, type ChainFeeX, type ChainConnectionX, type OfferViewX, type ParkedEntry, type PriceWait, type StatusX, type SwapDetailX, type SwapSummaryX } from '../api/extensions.js';
 
 // ------------------------------------------------------------------ a small schema kit
 
@@ -319,6 +319,39 @@ export const swapDetail = obj({
   watcher_ack: opt(nullable(obj({ watcher: str, watching_until: num, sig: str, at: num }))),
 });
 
+export const bridgeProbe = obj({
+  ok: bool,
+  checked_at: num,
+  wallet: str,
+  program: str,
+  checks: arr(obj({ id: str, status: oneOf(PROBE_STATUSES), expected: nullable(str), found: str })),
+  not_checked: arr(str),
+  failed: arr(str),
+});
+export const redeemView = obj({
+  id: str,
+  venue: oneOf(['wxmr_bridge']),
+  state: oneOf(REDEEM_STATES),
+  wxmr: str,
+  requested_wxmr: str,
+  value_usd: num,
+  payout_address: str,
+  started_at: num,
+  finished_at: nullable(num),
+  txids: arr(str),
+  detail: nullable(str),
+  received: nullable(str),
+  outcome: opt(oneOf(['pending', 'carried_out', 'refused', 'cancelled'])),
+});
+/** What `GET /api/rebalance` adds to the frozen response (the daemon's A35). */
+export const rebalanceAdditions = obj({
+  limits: obj({ max_cost_pct: nullable(num), max_per_tx_usd: nullable(num), max_per_day_usd: nullable(num), test_transfer_usd: num, max_wxmr_held: nullable(num), redeem_immediately: bool, require_heartbeat: bool }),
+  priority: arr(str),
+  allowlist: obj({ xmr: arr(str), sol: arr(str), eth: arr(str) }),
+  bridge_probe: nullable(bridgeProbe),
+  redeems: arr(redeemView),
+});
+
 // ------------------------------------------------------------------ the compile-time lock
 
 /** The same type, in both directions, with the same keys. */
@@ -341,4 +374,7 @@ export type ContractMatchesProtocol = [
   Holds<Same<Infer<typeof swapDeadlines>, SwapDeadlines>>,
   Holds<Same<Infer<typeof inboxItem>, InboxItem>>,
   Holds<Same<Infer<typeof parkedEntry>, ParkedEntry>>,
+  Holds<Same<Infer<typeof bridgeProbe>, BridgeProbe>>,
+  Holds<Same<Infer<typeof redeemView>, RedeemView>>,
+  Holds<Same<Infer<typeof rebalanceAdditions>, Required<Pick<RebalanceX, 'limits' | 'priority' | 'allowlist' | 'bridge_probe' | 'redeems'>>>>,
 ];

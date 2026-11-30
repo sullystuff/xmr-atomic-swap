@@ -13,8 +13,8 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { COUNTER_NAMES, MARKETS, SWAP_STATE_NAMES } from '@xmrswap/protocol';
 import { DaemonClient } from '../src/api/client.js';
-import { OFFER_OFF_CODES, OFFER_STATES, PRICE_WAIT_CODES, type OfferOffCode } from '../src/api/extensions.js';
-import { findings, offerView, priceWait, statusView, swapDetail, swapSummary } from '../src/mock/contract.js';
+import { OFFER_OFF_CODES, OFFER_STATES, PRICE_WAIT_CODES, REBALANCE_REFUSALS, REDEEM_STATES, type OfferOffCode } from '../src/api/extensions.js';
+import { bridgeProbe, findings, offerView, priceWait, rebalanceAdditions, redeemView, statusView, swapDetail, swapSummary } from '../src/mock/contract.js';
 import { DAEMON_TEXT, MOCK_TOKEN, MockDaemon, offerState, type MockOptions } from '../src/mock/daemon.js';
 import { REF } from '../src/mock/fixtures.js';
 import { DESIGN_BOTH_TOML } from './design.js';
@@ -172,5 +172,47 @@ describe('the mock’s reasons are the daemon’s words', () => {
         expect(fixed.includes(o.disabled_reason as (typeof fixed)[number]) || o.disabled_reason.startsWith(DAEMON_TEXT.guardrail) || o.disabled_reason === `${DAEMON_TEXT.feeAbove}${o.fee_limit?.fee_bps} bps, this offer accepts up to ${o.fee_limit?.max_fee_bps} bps` || o.disabled_reason === `${DAEMON_TEXT.noReference}: ${o.price_wait?.source}: ${o.price_wait?.message}`).toBe(true);
       }
     }
+  });
+});
+
+describe('rebalancing: the additions, the probe and the redemptions are the daemon’s (A35 to A37)', () => {
+  const src = readFileSync(path.resolve(__dirname, '../../../packages/daemon/src/rebalance/index.ts'), 'utf8');
+  const keysOf = (iface: string): string[] => [...(new RegExp(`export interface ${iface} \\{([\\s\\S]*?)\\n\\}`).exec(src)?.[1] ?? '').matchAll(/^\s{2}([a-z_]+)\??:/gm)].map((m) => m[1] as string);
+  const shapeKeys = (schema: { check: (v: unknown, p: string, out: string[]) => void }): string[] => findings(schema as never, {}, 'x').map((f) => f.slice(2, f.indexOf(':')));
+
+  it('the probe report and the redemption have the daemon’s fields, states and refusal codes', () => {
+    expect(shapeKeys(bridgeProbe)).toEqual(keysOf('BridgeProbeView'));
+    // `outcome` is added by the three routes, not part of the stored view.
+    expect(shapeKeys(redeemView)).toEqual(keysOf('RedeemView'));
+    const states = /state: ('awaiting_approval'[^;]+);/.exec(src)?.[1]?.match(/'([a-z_]+)'/g)?.map((x) => x.slice(1, -1));
+    expect(states).toEqual([...REDEEM_STATES]);
+    const codes = /readonly code: ([^,]+),/.exec(src)?.[1]?.match(/'([a-z_]+)'/g)?.map((x) => x.slice(1, -1));
+    expect(codes).toEqual([...REBALANCE_REFUSALS]);
+    for (const k of ['limits', 'priority', 'allowlist', 'bridge_probe', 'redeems']) expect(src).toContain(`${k}:`);
+    for (const k of shapeKeys(rebalanceAdditions).filter((x) => x.startsWith('limits.') === false)) expect(['limits', 'priority', 'allowlist', 'bridge_probe', 'redeems']).toContain(k);
+    const limits = /limits: \{([^}]+)\}/.exec(src)?.[1]?.match(/([a-z_]+):/g)?.map((x) => x.slice(0, -1));
+    expect(limits).toEqual(['max_cost_pct', 'max_per_tx_usd', 'max_per_day_usd', 'test_transfer_usd', 'max_wxmr_held', 'redeem_immediately', 'require_heartbeat']);
+  });
+
+  it('every answer of the mock conforms, before and after a probe, a failed probe and a redemption', async () => {
+    const daemon = new MockDaemon({ now: () => T0, toml: '[daemon]\nmode = "live"\n', empty: true });
+    daemon.wxmrHeld = '3000000000000';
+    const client = new DaemonClient({ token: MOCK_TOKEN, fetch: mockFetch(daemon) });
+    const additions = async (): Promise<string[]> => {
+      const r = (await client.call('rebalance')) as unknown as Record<string, unknown>;
+      return findings(rebalanceAdditions, Object.fromEntries(['limits', 'priority', 'allowlist', 'bridge_probe', 'redeems'].map((k) => [k, r[k]])), 'rebalance');
+    };
+    expect(await additions()).toEqual([]);
+    expect(findings(bridgeProbe, await client.probeBridge(), 'probe')).toEqual([]);
+    const proposed = await client.redeemHeld('1000000000000');
+    expect(findings(redeemView, proposed, 'redeem')).toEqual([]);
+    expect(findings(redeemView, await client.approveRedeem(proposed.id), 'approved')).toEqual([]);
+    expect(findings(redeemView, await client.cancelRedeem((await client.redeemHeld()).id), 'cancelled')).toEqual([]);
+    daemon.bridgeProbe = { checks: [{ id: 'fee', status: 'fail', expected: '50 bps', found: '9 bps' }] };
+    expect(findings(bridgeProbe, await client.probeBridge(), 'failed probe')).toEqual([]);
+    expect(await additions()).toEqual([]);
+    // The frozen part of the response carries nothing else: every other key is the protocol's.
+    const r = (await client.call('rebalance')) as unknown as Record<string, unknown>;
+    expect(Object.keys(r).sort()).toEqual(['allowlist', 'bridge_probe', 'in_transit_usd', 'levels', 'limits', 'max_in_transit_usd', 'mode', 'priority', 'redeems', 'refills', 'venues']);
   });
 });
