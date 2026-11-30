@@ -45,6 +45,8 @@ pub struct OpenArgs {
     pub watcher: Option<Pubkey>,
     /// B: where a claim pays. A: zeros.
     pub payout: Pubkey,
+    /// B: the taker's fee limit. A: unused (the maker's is in its offer or quote).
+    pub max_fee_bps: u16,
 }
 
 impl OpenArgs {
@@ -68,6 +70,7 @@ impl OpenArgs {
             approval_ix: a.approval_ix,
             watcher: a.watcher,
             payout: Pubkey::default(),
+            max_fee_bps: 0,
         })
     }
     #[inline(never)]
@@ -90,12 +93,15 @@ impl OpenArgs {
             approval_ix: a.approval_ix,
             watcher: None,
             payout: a.payout,
+            max_fee_bps: a.max_fee_bps,
         })
     }
 }
 
 /// The terms a swap copies from its offer or quote.
 struct Terms {
+    /// The maker's fee limit (it pays the fee in direction A).
+    max_fee_bps: u16,
     offer_mode: u8,
     amount: u64,
     price: u64,
@@ -149,6 +155,7 @@ fn terms_from_offer(offer: &Offer, maker_key: &Pubkey, a: &OpenArgs, now: i64) -
     // No used tier leaves depth 0, which the bounds refuse (DepthInvalid).
     let depth = tier_index(a.xmr, &offer.depth_above, offer.depths_used()).map(|i| offer.depths[i]).unwrap_or(0);
     Ok(Terms {
+        max_fee_bps: offer.max_fee_bps,
         offer_mode: offer.mode,
         amount,
         price,
@@ -189,6 +196,7 @@ fn terms_from_quote(
         require!(quote.amount >= a.limit, SwapError::PriceMoved);
     }
     Ok(Terms {
+        max_fee_bps: quote.max_fee_bps,
         offer_mode: mode::QUOTE,
         amount: quote.amount,
         price: 0,
@@ -323,11 +331,14 @@ pub fn open(ctx: Context<OpenSwap>, a: Box<OpenArgs>) -> Result<()> {
         params: terms.params,
         payout: payout_arg(&a.payout, &taker_key),
         watcher: a.watcher.is_some(),
+        // The claimer pays the fee and states its limit: the maker in A, the taker in B.
+        max_fee_bps: if is_a { terms.max_fee_bps } else { a.max_fee_bps },
     };
     let env = m::Env {
         open_pending: acc.maker.open_pending,
         caps: logic::caps(&acc.config, a.asset),
         maker_paused: acc.maker.paused != 0,
+        fee_bps: acc.config.fee_bps,
         ..m::Env::OK
     };
     let fx = m::open(&m::Swap::NONE, &open_args, m::Role::TakerWallet, now, &env, logic::CONSTS)

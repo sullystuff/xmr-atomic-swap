@@ -32,7 +32,7 @@ fn solana_cases<'a>(v: &'a Value, ops: &[&str]) -> Vec<&'a Value> {
         .collect()
 }
 
-fn u128_of(v: &Value) -> u128 {
+pub fn u128_of(v: &Value) -> u128 {
     v.as_str().unwrap().parse().unwrap()
 }
 
@@ -330,7 +330,13 @@ fn amounts_json_bps_as_the_deposit() {
 /// Open for exactly `amount`, post the notice, wait out the claim delay, claim. Returns what the
 /// treasury and the claimer received.
 fn claim_for(asset: u8, direction: u8, amount: u64) -> (i128, i128, u64) {
+    claim_at(asset, direction, amount, MAX_FEE_BPS)
+}
+
+/// As [`claim_for`], with `fee_bps` as the fee in force when the swap opens (Amendment 2).
+pub fn claim_at(asset: u8, direction: u8, amount: u64, fee_bps: u16) -> (i128, i128, u64) {
     let mut w = World::new();
+    ok(w.set_fee(fee_bps));
     let mut m = w.register_maker();
     if asset == ASSET_USDC {
         let ata = w.ata(&m.operator.pubkey());
@@ -360,7 +366,7 @@ fn claim_for(asset: u8, direction: u8, amount: u64) -> (i128, i128, u64) {
     assert_eq!(fee as i128, moved.treasury);
     let claimer = if direction == DIR_A { moved.payout } else { moved.taker };
     assert_eq!(paid as i128, claimer);
-    assert_eq!(w.swap(&fx.pda).unwrap().fee_bps, 5);
+    assert_eq!(w.swap(&fx.pda).unwrap().fee_bps, fee_bps);
     (moved.treasury, claimer, s.deposit)
 }
 

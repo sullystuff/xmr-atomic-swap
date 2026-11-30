@@ -51,7 +51,8 @@ pub fn initialize(
     config.max_swap = [0; 2];
     config.max_open = [0; 2];
     config.open_value = [0; 2];
-    config.reserved = [0; 68];
+    config.fee_bps = escrow_logic::fee::INITIAL_FEE_BPS;
+    config.reserved = [0; 66];
     a.treasury.bump = ctx.bumps.treasury;
     a.treasury.reserved = [0; 7];
     emit!(ConfigInitialized {
@@ -118,6 +119,18 @@ pub fn set_caps(ctx: Context<AdminConfig>, caps_on: bool, max_swap: [u64; 2], ma
     config.max_swap = max_swap;
     config.max_open = max_open;
     emit!(CapsChanged { caps_on, max_swap, max_open });
+    Ok(())
+}
+
+/// Amendment 2: the fee in force. Only `lock` and `take` read it; they copy it into the swap, so
+/// a change never reaches an open swap. The rule is `escrow_logic::fee::set_fee`.
+pub fn set_fee(ctx: Context<AdminConfig>, fee_bps: u16) -> Result<()> {
+    admin_only(ctx.accounts)?;
+    let new = escrow_logic::fee::set_fee(true, fee_bps).map_err(|_| error!(SwapError::FeeTooHigh))?;
+    let config = &mut ctx.accounts.config;
+    let old = config.fee_bps;
+    config.fee_bps = new;
+    emit!(FeeChanged { old, new, at: crate::util::now()? });
     Ok(())
 }
 

@@ -35,3 +35,5 @@ mod caps;
 mod payout;
 #[path = "suite/freeze.rs"]
 mod freeze;
+#[path = "suite/fee.rs"]
+mod fee;

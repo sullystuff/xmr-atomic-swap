@@ -182,6 +182,13 @@ fn apply_env(w: &mut World, sim: &mut Sim, step: &Value) -> Result<(), String> {
         w.set_can_receive_sol(&t, can("treasury_can_receive") || split);
     }
 
+    // The fee in force (Amendment 2): the admin's call, whenever the step's differs from the
+    // chain's. Absent means 5.
+    let fee = env.get("fee_bps").map(|v| v.as_u64().unwrap() as u16).unwrap_or(MAX_FEE_BPS);
+    if w.fee() != fee {
+        ok(w.set_fee(fee));
+    }
+
     // Caps (SPEC 11.1): the admin's call, whenever the step's differ from the chain's.
     let caps = &env["caps"];
     let want = (caps["on"].as_bool().unwrap(), num(&caps["max_swap"]), num(&caps["max_open"]));
@@ -219,6 +226,11 @@ fn wrong_maker_wallet(sim: &Sim, step: &Value) -> bool {
         && !step["env"]["maker_can_receive"].as_bool().unwrap()
 }
 
+/// `args.max_fee_bps`: written by the generator only when it differs from 5.
+fn max_fee_of(args: &Value) -> u16 {
+    args.get("max_fee_bps").map(|v| v.as_u64().unwrap() as u16).unwrap_or(MAX_FEE_BPS)
+}
+
 fn terms_of(args: &Value) -> Terms {
     let mode = args["offer_mode"].as_u64().unwrap() as u8;
     Terms {
@@ -231,6 +243,10 @@ fn terms_of(args: &Value) -> Terms {
         w_c: args["w_c"].as_u64().unwrap() as u32,
         w_f: args["w_f"].as_u64().unwrap() as u32,
         w_z: args["w_z"].as_u64().unwrap() as u32,
+        // The paying party's limit; absent means 5. In direction A it is the maker's, in its
+        // offer or quote. (In B the same value goes into the taker's `take`, and the offer
+        // carries it too: the program must not read it there.)
+        max_fee_bps: max_fee_of(args),
         ..Terms::default()
     }
 }
@@ -325,6 +341,7 @@ fn send_open(w: &mut World, sim: &mut Sim, step: &Value) -> Result<Sent, String>
 
     let (mut fx, mut raw) = w.prepare_open_for(&sim.m, taker, asset, direction, xmr, source, rand16());
     if direction == DIR_B {
+        raw.max_fee_bps = max_fee_of(args);
         match args["payout"].as_str().unwrap() {
             "taker" => {}
             "other" => {
@@ -1038,9 +1055,9 @@ fn transitions_file_shape() {
     let v = vectors("transitions");
     assert_eq!(v["format"], "xmrswap-vectors/1");
     assert_eq!(v["t0"].as_i64().unwrap(), T0);
-    assert_eq!(solana(&v, "rows").len(), 602);
-    assert_eq!(solana(&v, "sequences").len(), 325);
-    assert_eq!(solana(&v, "multi_sequences").len(), 2);
+    assert_eq!(solana(&v, "rows").len(), 616);
+    assert_eq!(solana(&v, "sequences").len(), 374);
+    assert_eq!(solana(&v, "multi_sequences").len(), 4);
     for row in solana(&v, "rows") {
         let open = row.get("open").unwrap_or(&row["step"]);
         assert!(open["args"]["xmr"].is_string(), "{}", row["case"]);

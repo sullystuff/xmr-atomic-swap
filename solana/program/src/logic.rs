@@ -164,6 +164,8 @@ pub fn env(config: &Config, asset: u8, can: [bool; 4]) -> m::Env {
         open_pending: 0,
         caps: caps(config, asset),
         maker_paused: false,
+        // No call on an existing swap reads the fee in force (the swap carries its own).
+        fee_bps: config.fee_bps,
     }
 }
 
@@ -233,6 +235,8 @@ pub fn gate_error(e: GateError) -> Error {
         GateError::OpenCapExceeded => SwapError::OpenCapExceeded,
         GateError::PayoutInvalid => SwapError::PayoutInvalid,
         GateError::WatcherNotAllowed => SwapError::WatcherNotAllowed,
+        GateError::FeeAboveMax => SwapError::FeeAboveMax,
+        GateError::FeeTooHigh => SwapError::FeeTooHigh,
     };
     code.into()
 }

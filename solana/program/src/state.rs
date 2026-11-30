@@ -28,7 +28,10 @@ pub struct Config {
     /// 172. The sum of the counted values of the open swaps, per asset. Maintained whether or
     /// not the switch is on.
     pub open_value: [u64; 2],
-    pub reserved: [u8; 68],
+    /// 188. Amendment 2: the protocol fee in force, in basis points, at most `MAX_FEE_BPS`.
+    /// Zero after `initialize`. Read only by `lock` and `take`, which copy it into the swap.
+    pub fee_bps: u16,
+    pub reserved: [u8; 66],
 }
 
 /// PDA `["treasury"]`, 16 bytes. Holds SOL fees as lamports above rent; authority of the
@@ -129,7 +132,10 @@ pub struct Offer {
     pub pool: [[u8; 32]; 16],
     /// 734. Freeze window (SPEC 11.6). 0 = no watcher accepted.
     pub w_z: u32,
-    pub reserved: [u8; 30],
+    /// 738. Amendment 2: the highest protocol fee the maker accepts (it pays the fee in
+    /// direction A). The fee field of the terms hash.
+    pub max_fee_bps: u16,
+    pub reserved: [u8; 28],
 }
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -137,8 +143,8 @@ pub struct EthQuoteSlot {
     pub used: u8,
     pub updated_at: i64,
     /// The compact form of SPEC 2.10. Dynamic fields: `tierPrice` at 102..150, `validUntil` at
-    /// 199..207, `quoteId` at 243..251; `freezeWindow` (static) at 251..255.
-    pub quote: [u8; 255],
+    /// 199..207, `quoteId` at 243..251; `freezeWindow` at 251..255, `maxFeeBps` at 255..257.
+    pub quote: [u8; 257],
     pub sig: [u8; 65],
 }
 
@@ -178,7 +184,9 @@ pub struct Quote {
     pub quote_id: u64,
     /// 162. Freeze window (SPEC 11.6).
     pub w_z: u32,
-    pub reserved: [u8; 26],
+    /// 166. Amendment 2: as `Offer.max_fee_bps`.
+    pub max_fee_bps: u16,
+    pub reserved: [u8; 24],
 }
 
 /// PDA `["swap", taker, swap_nonce[16]]`, 800 bytes. Offsets in comments are frozen.
@@ -394,7 +402,7 @@ impl Offer {
         pre[1] = self.direction;
         pre[2] = self.mode;
         pre[3..5].copy_from_slice(&self.dep_bps.to_le_bytes());
-        pre[5..7].copy_from_slice(&FEE_BPS.to_le_bytes());
+        pre[5..7].copy_from_slice(&self.max_fee_bps.to_le_bytes());
         let mut at = 7;
         for w in [self.w_a, self.w_n, self.d_c, self.w_c, self.w_f] {
             pre[at..at + 4].copy_from_slice(&w.to_le_bytes());

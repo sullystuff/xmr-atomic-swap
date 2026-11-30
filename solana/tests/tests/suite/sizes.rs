@@ -76,7 +76,7 @@ fn every_transaction_fits_one_legacy_transaction() {
     w.mint_to(&taker.pubkey(), 10_000_000_000);
     let (_, share, pok) = m.new_share();
     let (ix, quote) = w.post_quote_ix(&m, 5, &taker.pubkey(), ASSET_USDC, DIR_A, XMR, PRICE, &watched, &share, &pok, w.now() + 60);
-    rows.push(measure(&mut w, "post_quote", (6, 515), vec![ix], &op, true));
+    rows.push(measure(&mut w, "post_quote", (6, 517), vec![ix], &op, true));
     let (fx, raw) = w.prepare_open_for(&m, taker, ASSET_USDC, DIR_A, XMR, Source::Quote(quote, op.pubkey()), rand16());
     let ix = w.open_ix(&raw);
     let mut row = measure(&mut w, "lock, USDC, quote", (14, 844), vec![ix], &fx.taker, true);
@@ -87,7 +87,7 @@ fn every_transaction_fits_one_legacy_transaction() {
     let (fx, mut raw) = w.prepare_open(&m, ASSET_USDC, DIR_B, XMR, offer(&w, &m, ASSET_USDC, DIR_B));
     raw.payout = Keypair::new().pubkey();
     let ix = w.open_ix(&raw);
-    rows.push(measure(&mut w, "take, USDC, offer, payout address", (13, 810), vec![ix], &fx.taker, true));
+    rows.push(measure(&mut w, "take, USDC, offer, payout address", (13, 812), vec![ix], &fx.taker, true));
     // fund, naming the maker's watcher; the taker's notice follows at once.
     let mut fx = fx;
     let open = w.swap(&fx.pda).unwrap().open_hash(&fx.pda);
@@ -109,7 +109,7 @@ fn every_transaction_fits_one_legacy_transaction() {
         (ASSET_SOL, DIR_A, false, "lock, SOL, advance approval", (11, 1_055), None),
         (ASSET_USDC, DIR_A, false, "lock, USDC, advance approval", (15, 1_183), None),
         (ASSET_USDC, DIR_A, true, "lock, USDC, advance approval, watcher", (15, 1_215), Some(1_215)),
-        (ASSET_USDC, DIR_B, false, "take, USDC, advance approval, payout", (15, 1_181), None),
+        (ASSET_USDC, DIR_B, false, "take, USDC, advance approval, payout", (15, 1_183), None),
     ] {
         let (fx, mut raw) = w.prepare_open(&m, asset, direction, XMR, offer(&w, &m, asset, direction));
         raw.approval_ix = Some(2);
@@ -185,12 +185,15 @@ fn every_transaction_fits_one_legacy_transaction() {
     let admin = w.admin.insecure_clone();
     let ix = w.set_caps_ix(&admin.pubkey(), true, [u64::MAX; 2], [u64::MAX; 2]);
     rows.push(measure(&mut w, "set_caps", (4, 296), vec![ix], &admin, true));
+    // set_fee (Amendment 2).
+    let ix = w.set_fee_ix(&admin.pubkey(), MAX_FEE_BPS);
+    rows.push(measure(&mut w, "set_fee", (4, 265), vec![ix], &admin, true));
 
     // refresh_offers: four offers and four Ethereum quotes in one transaction.
     for slot in 0..4u8 {
-        let ix = w.set_eth_quote_ix(&m, slot, &[slot; 255], &[slot; 65]);
+        let ix = w.set_eth_quote_ix(&m, slot, &[slot; 257], &[slot; 65]);
         if slot == 0 {
-            rows.push(measure(&mut w, "set_eth_quote", (6, 651), vec![ix], &op, true));
+            rows.push(measure(&mut w, "set_eth_quote", (6, 653), vec![ix], &op, true));
         } else {
             ok(w.send(&[ix], &[&op]));
         }
@@ -207,7 +210,7 @@ fn every_transaction_fits_one_legacy_transaction() {
     let mut m4 = w.register_maker();
     let op4 = m4.operator.insecure_clone();
     let ix = w.set_offer_ix(&m4, ASSET_SOL, DIR_A, &watched);
-    rows.push(measure(&mut w, "set_offer", (6, 429), vec![ix], &op4, true));
+    rows.push(measure(&mut w, "set_offer", (6, 431), vec![ix], &op4, true));
     let slots: Vec<_> = (0..8u8)
         .map(|i| {
             let (_, s_pub, pok) = m4.new_share();
@@ -255,10 +258,10 @@ fn instruction_data_has_the_documented_length() {
     let (fx_a, raw_a) = w.prepare_open(&m, ASSET_SOL, DIR_A, XMR, Source::Offer(w.offer_pda(&m.pda, ASSET_SOL, DIR_A)));
     let (fx_b, raw_b) = w.prepare_open(&m, ASSET_SOL, DIR_B, XMR, Source::Offer(w.offer_pda(&m.pda, ASSET_SOL, DIR_B)));
     let (lock, take) = (w.open_ix(&raw_a), w.open_ix(&raw_b));
-    // LockArgs: 248 bytes, +1 with an approval, +32 with a watcher. TakeArgs: 246 (the payout
-    // address is always there), +1 with an approval. Plus the 8-byte discriminator.
+    // LockArgs: 248 bytes, +1 with an approval, +32 with a watcher. TakeArgs: 248 (the payout
+    // address and the fee limit are always there), +1 with an approval. Plus the 8-byte discriminator.
     assert_eq!(lock.data.len(), 8 + 248);
-    assert_eq!(take.data.len(), 8 + 246);
+    assert_eq!(take.data.len(), 8 + 248);
     let mut r = raw_a.clone();
     r.approval_ix = Some(0);
     assert_eq!(w.open_ix(&r).data.len(), 8 + 249);
@@ -266,13 +269,13 @@ fn instruction_data_has_the_documented_length() {
     assert_eq!(w.open_ix(&r).data.len(), 8 + 249 + 32);
     let mut r = raw_b.clone();
     r.approval_ix = Some(0);
-    assert_eq!(w.open_ix(&r).data.len(), 8 + 247);
+    assert_eq!(w.open_ix(&r).data.len(), 8 + 249);
     let size = |ix: &Instruction, payer: &Keypair| {
         let mut all = compute_budget_ixs().to_vec();
         all.push(ix.clone());
         tx_size(&all, &payer.pubkey(), 1)
     };
-    assert_eq!(size(&lock, &fx_a.taker) - size(&take, &fx_b.taker), 2);
+    assert_eq!(size(&lock, &fx_a.taker), size(&take, &fx_b.taker));
     assert_eq!(lock.accounts.len(), 14);
     assert_eq!(take.accounts.len(), 14);
     // claim and withdraw_owed carry the three payout slots.

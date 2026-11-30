@@ -349,6 +349,14 @@ pub struct CapsChanged {
     pub max_open: [u64; 2],
 }
 
+/// Amendment 2: `set_fee`.
+#[event]
+pub struct FeeChanged {
+    pub old: u16,
+    pub new: u16,
+    pub at: i64,
+}
+
 /// Amendment 1 (SPEC 11.6): `freeze` (Z1).
 #[event]
 pub struct Frozen {

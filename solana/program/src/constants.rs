@@ -1,7 +1,12 @@
 //! Protocol constants of SPEC 3.1 (Solana column). Changing one is a code change plus
 //! regenerated vectors; `interfaces/vectors/deadlines.json` carries the same values.
 
-pub const FEE_BPS: u16 = 5;
+use anchor_lang::prelude::*;
+
+/// Amendment 2: the ceiling of the protocol fee, in basis points. No `set_fee` can exceed it.
+/// The fee in force is `Config.fee_bps` (zero after `initialize`).
+#[constant]
+pub const MAX_FEE_BPS: u16 = 5;
 pub const MAX_DEPOSIT_BPS: u16 = 500;
 pub const HOLD_SECS: i64 = 1_800;
 pub const SPLIT_SECS: i64 = 5_184_000;
@@ -163,7 +168,7 @@ pub const DIR_B: u8 = 1;
 /// build fails if the two ever differ.
 const _: () = {
     let c = &escrow_logic::bounds::SOLANA;
-    assert!(c.fee_bps == FEE_BPS && c.max_deposit_bps == MAX_DEPOSIT_BPS);
+    assert!(c.max_fee_bps == MAX_FEE_BPS && c.max_deposit_bps == MAX_DEPOSIT_BPS);
     assert!(c.hold_secs == HOLD_SECS && c.split_secs == SPLIT_SECS && c.expiry_secs == EXPIRY_SECS);
     assert!(c.block_allowance_secs == BLOCK_ALLOWANCE_SECS && c.cut_margin_secs == CUT_MARGIN_SECS);
     assert!(c.margin_secs == MARGIN_SECS && c.finality_secs == FINALITY_SECS);

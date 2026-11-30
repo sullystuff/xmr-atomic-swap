@@ -19,6 +19,8 @@ pub struct OfferTerms {
     pub w_f: u32,
     /// Freeze window (SPEC 11.6). 0 = this offer accepts no watcher.
     pub w_z: u32,
+    /// Amendment 2: the highest protocol fee the maker accepts.
+    pub max_fee_bps: u16,
 }
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Debug)]
@@ -69,6 +71,8 @@ pub struct QuoteTerms {
     pub expires_at: i64,
     /// Freeze window (SPEC 11.6). 0 = no watcher accepted.
     pub w_z: u32,
+    /// Amendment 2: the highest protocol fee the maker accepts for this quote.
+    pub max_fee_bps: u16,
 }
 
 /// 248 bytes; 249 with an approval; 33 more with a watcher.
@@ -99,7 +103,7 @@ pub struct LockArgs {
     pub watcher: Option<Pubkey>,
 }
 
-/// 246 bytes, 247 with an approval.
+/// 248 bytes, 249 with an approval.
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Debug)]
 pub struct TakeArgs {
     pub swap_nonce: [u8; 16],
@@ -116,6 +120,8 @@ pub struct TakeArgs {
     pub approval_ix: Option<u8>,
     /// Where a claim pays (SPEC 11.2). The taker's own address by default.
     pub payout: Pubkey,
+    /// Amendment 2: the highest protocol fee the taker accepts (it pays the fee in direction B).
+    pub max_fee_bps: u16,
 }
 
 /// The opening of a notice commitment, posted in clear.

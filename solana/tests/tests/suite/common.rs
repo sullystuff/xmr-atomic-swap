@@ -72,6 +72,8 @@ pub const FROZEN: u8 = 10;
 pub const SWAP_LEN: usize = 800;
 /// `Swap.flags` bit 5: counted in the asset's open value (SPEC 11.1).
 pub const FLAG_COUNTED: u8 = 32;
+/// Amendment 2: the ceiling of the protocol fee.
+pub const MAX_FEE_BPS: u16 = 5;
 pub const MIN_FREEZE_SECS: u32 = 3_600;
 pub const MAX_FREEZE_SECS: u32 = 259_200;
 
@@ -735,6 +737,7 @@ pub struct OfferAcc {
     pub pool_used: u16,
     pub pool: Vec<[u8; 32]>,
     pub w_z: u32,
+    pub max_fee_bps: u16,
 }
 impl OfferAcc {
     pub fn decode(d: &[u8]) -> Self {
@@ -769,6 +772,7 @@ impl OfferAcc {
             pool_used: u16_at(d, 220),
             pool: (0..16).map(|i| b32_at(d, 222 + 32 * i)).collect(),
             w_z: u32_at(d, 734),
+            max_fee_bps: u16_at(d, 738),
         }
     }
 }
@@ -793,6 +797,8 @@ pub struct Terms {
     pub w_f: u32,
     /// Freeze window (SPEC 11.6); 0 = no watcher accepted.
     pub w_z: u32,
+    /// Amendment 2: the highest protocol fee the maker accepts (it pays the fee in direction A).
+    pub max_fee_bps: u16,
 }
 impl Default for Terms {
     /// The parameters the vectors use: depth 10, 1% deposit, 60 s / 10 min / 90 min / 30 min / 7 days.
@@ -812,6 +818,7 @@ impl Default for Terms {
             w_c: 1_800,
             w_f: 604_800,
             w_z: 0,
+            max_fee_bps: MAX_FEE_BPS,
         }
     }
 }
@@ -832,12 +839,13 @@ impl Terms {
             .u32(self.w_c)
             .u32(self.w_f)
             .u32(self.w_z)
+            .u16(self.max_fee_bps)
     }
     /// SPEC 4.2 `terms_hash`, computed independently of the program.
     pub fn hash(&self, asset: u8, direction: u8) -> [u8; 32] {
         let mut pre = vec![asset, direction, self.mode];
         pre.extend_from_slice(&self.dep_bps.to_le_bytes());
-        pre.extend_from_slice(&5u16.to_le_bytes());
+        pre.extend_from_slice(&self.max_fee_bps.to_le_bytes());
         for w in [self.w_a, self.w_n, self.d_c, self.w_c, self.w_f] {
             pre.extend_from_slice(&w.to_le_bytes());
         }
@@ -933,6 +941,8 @@ pub struct OpenRaw {
     pub watcher: Option<Pubkey>,
     /// `take` only: the payout address (SPEC 11.2).
     pub payout: Pubkey,
+    /// `take` only: the highest protocol fee the taker accepts (Amendment 2).
+    pub max_fee_bps: u16,
 }
 
 /// A transition call with its arguments.
@@ -1109,6 +1119,9 @@ impl World {
         // The harness's one extra call: the switch on, caps no `u64` amount can reach, so every
         // open still goes through the accounting.
         ok(w.set_caps(true, [u64::MAX; 2], [u64::MAX; 2]));
+        // And the fee (Amendment 2): zero after `initialize`; the suite, like every vector that
+        // does not say otherwise, runs at the ceiling of 5 bps.
+        ok(w.set_fee(MAX_FEE_BPS));
         w
     }
 
@@ -1136,6 +1149,19 @@ impl World {
         let admin = self.admin.insecure_clone();
         let ix = self.set_caps_ix(&admin.pubkey(), on, max_swap, max_open);
         self.send(&[ix], &[&admin])
+    }
+    pub fn set_fee_ix(&self, admin: &Pubkey, fee_bps: u16) -> Instruction {
+        self.admin_ix(admin, Enc::ix("set_fee").u16(fee_bps).0)
+    }
+    /// `set_fee` by the admin (Amendment 2).
+    pub fn set_fee(&mut self, fee_bps: u16) -> TxResult {
+        let admin = self.admin.insecure_clone();
+        let ix = self.set_fee_ix(&admin.pubkey(), fee_bps);
+        self.send(&[ix], &[&admin])
+    }
+    /// The fee in force: `Config.fee_bps` at offset 188.
+    pub fn fee(&self) -> u16 {
+        u16_at(&self.data(&self.config), 188)
     }
     /// `(caps_on, max_swap, max_open, open_value)` of an asset, from the `Config` account.
     pub fn caps(&self, asset: u8) -> (bool, u64, u64, u64) {
@@ -1423,9 +1449,9 @@ impl World {
                 e = e.bytes(&[0; 32]);
             }
         }
-        e = e.u32(t.w_z);
+        e = e.u32(t.w_z).u16(t.max_fee_bps);
         let mut data = e.0;
-        assert_eq!(data.len(), 738);
+        assert_eq!(data.len(), 740);
         data.resize(768, 0);
         let lamports = w.rent(768);
         w.svm
@@ -1470,7 +1496,9 @@ impl World {
             .u32(self.maker(&m.pda).quote_epoch)
             .u64(quote_id)
             .u32(t.w_z)
+            .u16(t.max_fee_bps)
             .0;
+        assert_eq!(data.len(), 168);
         data.resize(192, 0);
         let lamports = self.rent(192);
         self.svm
@@ -1530,6 +1558,7 @@ impl World {
             .bytes(pok)
             .i64(expires_at)
             .u32(terms.w_z)
+            .u16(terms.max_fee_bps)
             .0;
         (
             Instruction {
@@ -1593,7 +1622,9 @@ impl World {
         }
         e = e.opt_u8(r.approval_ix);
         // Amendment 1: lock names an optional watcher, take the payout address.
-        e = if r.direction == DIR_A { e.opt_key(r.watcher) } else { e.key(&r.payout) };
+        // Amendment 2: take ends with the taker's fee limit (lock has none: the maker's is in its
+        // offer or quote).
+        e = if r.direction == DIR_A { e.opt_key(r.watcher) } else { e.key(&r.payout).u16(r.max_fee_bps) };
         Instruction { program_id: PROGRAM_ID, accounts, data: e.0 }
     }
 
@@ -1653,6 +1684,7 @@ impl World {
             token: (asset == ASSET_USDC).then(|| (self.mint, self.ata(&taker.pubkey()), vault, TOKEN)),
             watcher: None,
             payout: taker.pubkey(),
+            max_fee_bps: MAX_FEE_BPS,
         };
         let payout = taker.pubkey();
         let fx = SwapFx {
@@ -2053,7 +2085,7 @@ impl World {
     pub fn eth_board(&self, maker: &Pubkey) -> Pubkey {
         pda(&[b"eth_board", maker.as_ref()])
     }
-    pub fn set_eth_quote_ix(&self, m: &MakerFx, slot: u8, quote: &[u8; 255], sig: &[u8; 65]) -> Instruction {
+    pub fn set_eth_quote_ix(&self, m: &MakerFx, slot: u8, quote: &[u8; 257], sig: &[u8; 65]) -> Instruction {
         Instruction {
             program_id: PROGRAM_ID,
             accounts: vec![

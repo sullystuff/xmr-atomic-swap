@@ -1,4 +1,4 @@
-# Solana program: deviations from `docs/SPEC.md` (WP2, and A2 of Amendment 1)
+# Solana program: deviations from `docs/SPEC.md` (WP2, Amendment 1, Amendment 2)
 
 Recorded by work package 2 (the Solana program) while building M1. Same conventions as
 `docs/research/wp1-deviations.md`: **Deviation** = the program differs from the text;
@@ -83,22 +83,24 @@ The limit is 1,232 bytes.
 | --- | --- | --- | --- |
 | `lock`, SOL, offer | 9 | 684 | |
 | `lock`, USDC, offer / with a watcher | 13 | 812 / 844 | |
+| `post_quote` | 6 | 517 | +2 |
 | `lock`, USDC, against a `Quote` account | 14 | 844 | 4.10 says 15 keys (the offer is dropped, the quote and its rent receiver are added: 13 − 1 + 2) |
-| `take`, USDC, offer, with a payout address | 13 | 810 | |
+| `take`, USDC, offer, with a payout address | 13 | 812 | +2: `max_fee_bps` (Amendment 2) |
 | `fund`, USDC, with a watcher | 11 | 688 | |
 | `lock`, SOL, advance approval | 11 | 1,055 | |
 | `lock`, USDC, advance approval | 15 | 1,183 | 1,183 |
 | **`lock`, USDC, advance approval, watcher** | 15 | **1,215** | 1,215: the largest; fits |
-| `take`, USDC, advance approval, payout address | 15 | 1,181 | 1,181 |
+| `take`, USDC, advance approval, payout address | 15 | 1,183 | 1,181 before Amendment 2 |
 | two SOL `lock`s with watchers, two makers | 13 | 1,150 | 1,150 |
 | two USDC `lock`s with watchers, two makers | 18 | 1,310 | does not fit, as before the amendment (two transactions) |
 | `freeze` | 6 | 329 | |
 | `claim`, USDC, direction A | 16 | 694 | |
 | `claim`, USDC, direction B, creating the payout's token account | 19 | 790 | |
 | `set_caps` | 4 | 296 | |
-| `set_eth_quote` (255-byte quote) | 6 | 651 | |
+| `set_fee` | 4 | 265 | new in Amendment 2 |
+| `set_eth_quote` (257-byte quote) | 6 | 653 | +2 |
 | `refresh_offers`, 4 offers + 4 ETH quotes | 9 | 1,097 | |
-| `set_offer` | 6 | 429 | |
+| `set_offer` | 6 | 431 | +2 |
 | `refill_keys`, 8 slots | 5 | 1,078 | |
 | `post_message` (largest) | 5 | 1,201 | |
 
@@ -122,7 +124,7 @@ now run in `escrow-logic`, whose amounts and bounds are 128-bit (`mul_div`, chec
 | `refund` (A, session key, held) / `refund` (B) | 25,000 / 24,000 | 32,000 to 36,000 / 34,000 to 35,000 |
 | `withhold` with evidence / `split_deposit` | 16,500 / 23,000 | 16,500 / 35,000 to 38,000 |
 | `close_swap` | 18,000 | 23,000 |
-| `set_caps` | 4,500 | |
+| `set_caps` / `set_fee` | 4,500 / 4,700 | |
 | two SOL `lock`s in one transaction | 115,000 | |
 | `refill_keys`, 8 slots | 74,000 | |
 
@@ -133,7 +135,7 @@ with a USDC approval), not the 60,000 that was enough before.
 
 | # | Vector | Note |
 | --- | --- | --- |
-| T1 | `transitions.json` | All 602 Solana rows, 325 sequences (41 of them the hostile invariant-3 walks) and both `multi_sequences` run against the built program, **twice**: with SOL and with USDC as the asset. A row's `env` is applied with real instructions (`set_caps`, both pause bits, `bump_epochs`, `set_split_mode`); the asset's open value is written directly only where a row starts from a given value, and is compared after every step. `chain: both` never occurs (C15 of WP1). Compared per step: result or exact error, the whole swap record, the maker's counters and totals, and every lamport and token (escrow in, paid, parked, session sweep, rent on close). |
+| T1 | `transitions.json` | All 616 Solana rows, 374 sequences (41 of them the hostile invariant-3 walks, 49 the fee sequences of Amendment 2) and the four `multi_sequences` run against the built program, **twice**: with SOL and with USDC as the asset. A row's `env` is applied with real instructions (`set_fee` for `env.fee_bps`, absent meaning 5; `set_caps`, both pause bits, `bump_epochs`, `set_split_mode`); `args.max_fee_bps` (absent meaning 5) is the offer's or quote's limit in A and the `take` argument in B; the asset's open value is written directly only where a row starts from a given value, and is compared after every step. `chain: both` never occurs (C15 of WP1). Compared per step: result or exact error, the whole swap record, the maker's counters and totals, and every lamport and token (escrow in, paid, parked, session sweep, rent on close). |
 | T2 | `transitions.json`, terms out of bounds | `set_offer` refuses such terms (asserted, same error). To exercise the check in `lock`/`take` itself the offer account is then written directly with `set_account`. |
 | T2b | `transitions.json`, "amount zero" | No price turns a nonzero `xmr` into an amount of zero in direction A, and a price of zero marks a tier unused, so these rows are quotes: `post_quote` refuses them (asserted, same error), and the `Quote` account is then written directly so that `lock`/`take` itself refuses. `amounts.json` `swap-*-zero-price` is replayed the same way (a live offer cannot carry a zero price: `refresh_offers` answers `TiersInvalid`). |
 | T3 | `transitions.json`, "cannot receive" | USDC: the destination token account is frozen. SOL: the destination is replaced by an executable account (a payout address that is a program). LiteSVM refuses to mark an ordinary account executable, so the stand-in is owned by the native loader. The one exception is a direction-B refund on SOL: the destination is the operator, which signs and pays the fee and cannot be executable, so the maker's destination is made unusable by naming another wallet in `maker_wallet` (P2). |
@@ -184,6 +186,35 @@ pause bits, both epochs bumped, and the config frozen. Every later call must suc
 second, leave the same record after every step, and pay every party the same. A second swap
 stays open throughout and the asset's open value is checked after every step. Result: 0
 failures on SOL and on USDC.
+
+## Amendment 2: the protocol fee is configuration
+
+Built to `docs/research/a2-design.md` section 3, items 1 to 6. `set_fee` is
+`escrow_logic::fee::set_fee`; `lock`/`take` pass `Config.fee_bps` as `Env::fee_bps` and the
+paying party's limit as `OpenArgs::max_fee_bps` to `machine::open`, which pins the fee into the
+swap; nothing else reads the configuration's fee. The constant `FEE_BPS` is gone; `MAX_FEE_BPS`
+is a `#[constant]` asserted equal to the model's. The generated IDL matches the frozen one,
+constants included.
+
+| # | Kind | What | Why |
+| --- | --- | --- | --- |
+| F1 | Note | **Zero is exact.** A payout of zero is skipped before its destination is looked at, so a claim on a swap that carries 0 bps never reads `treasury` or `treasury_vault`: with the vault not passed, frozen, somebody else's token account, a wallet, or an address where nothing exists, and with the `treasury` slot holding another wallet, a non-existent address, or a Treasury that cannot receive, the claim succeeds, pays the claimer everything, parks nothing, emits no `PayoutParked`, and leaves every treasury account and stand-in byte-for-byte and lamport-for-lamport as it was. 30 claims (both assets, both directions, wallet and session key): `fee::a_claim_at_zero_fee_neither_needs_nor_touches_the_treasury`. | The same swap at 5 bps behaves as before (`fee::with_a_fee_the_same_broken_treasury_is_refused_or_parks_as_before`). |
+| F2 | Note | **The `treasury` slot cannot be absent.** It is a required, writable account in the frozen Settle list, so a claim must name *some* writable account there (Anchor refuses the read-only program id with `ConstraintMut`). At a fee of zero the program does not look at which. "Absent" is tested as an address where nothing exists. | Frozen interface; no change requested. |
+| F3 | Choice | `set_fee` order: `Unauthorized`, `ConfigFrozen`, `FeeTooHigh` (the first two are the shared admin check of `set_caps`). `FeeChanged.at` is the clock's time. | Design note section 3. |
+| F4 | Note | In direction B the offer's or quote's `max_fee_bps` is stored and hashed but never checked; in A `TakeArgs` does not exist and `lock` has no fee argument. A `max_fee_bps` above 5 is stored as given. | One limit per open: the payer's. |
+| F5 | Note | A maker that changes its limit changes its terms hash: a lock signed for the old terms is `TermsChanged`. | `fee::a_fee_raised_between_reading_the_offer…`. |
+| F6 | Note | The suite's worlds call `set_fee(5)` after `initialize` (like `set_caps`), because every earlier test and vector was written at 5 bps; `World::fresh()` is the untouched deployment (fee 0). The invariant-3 walk now also throws `set_fee` at every position and runs twice per asset: opened at 5 (then set to 0) and opened at 0 (then raised to 5); 0 failures in all four. | |
+
+`fee.json` is replayed in full: 11 `set_fee` cases, the 9 Solana fee-of-a-claim cases through real
+claims (u64::MAX as a direction-A token swap), the 7 binding cases through `lock` on an offer,
+`lock` on a quote and `take`.
+
+**For the SDK (Amendment 2).** `TakeArgs.max_fee_bps` is the last field (after `payout`);
+`OfferTerms` and `QuoteTerms` end with `max_fee_bps`; the terms hash's fee field is the offer's
+`max_fee_bps` (5 hashes as before); `set_eth_quote` takes 257 bytes and a board slot is 331;
+read the fee from `Config.fee_bps` (188) and a swap's from `Swap.fee_bps`; a fresh deployment
+needs no fee call; at a fee of zero the treasury accounts of a claim are not inspected, but the
+`treasury` slot must still be a writable account. Compute units did not change measurably.
 
 **For the SDK and the harness (in addition to the list below).**
 

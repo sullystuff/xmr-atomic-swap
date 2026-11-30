@@ -72,6 +72,12 @@ pub mod xmr_swap {
         admin::set_caps(ctx, caps_on, max_swap, max_open)
     }
 
+    /// Amendment 2. Admin: the protocol fee in force, in basis points. `FeeTooHigh` above
+    /// `MAX_FEE_BPS`; `ConfigFrozen` after `freeze_config`. No open swap is affected.
+    pub fn set_fee(ctx: Context<AdminConfig>, fee_bps: u16) -> Result<()> {
+        admin::set_fee(ctx, fee_bps)
+    }
+
     /// Moves fees to a destination the treasury authority names. SOL: never below the Treasury
     /// account's rent minimum.
     pub fn sweep_treasury(ctx: Context<SweepTreasury>, asset: u8, amount: u64) -> Result<()> {
@@ -149,7 +155,7 @@ pub mod xmr_swap {
     }
 
     /// Full write of one board slot. Opaque to the program.
-    pub fn set_eth_quote(ctx: Context<SetEthQuote>, slot: u8, quote: [u8; 255], sig: [u8; 65]) -> Result<()> {
+    pub fn set_eth_quote(ctx: Context<SetEthQuote>, slot: u8, quote: [u8; 257], sig: [u8; 65]) -> Result<()> {
         registry::set_eth_quote(ctx, slot, quote, sig)
     }
 

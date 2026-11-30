@@ -64,4 +64,8 @@ pub enum SwapError {
     WatcherNotAllowed,
     /// Amendment 1 (SPEC 11.6): `w_z` is neither 0 nor inside the freeze bounds.
     FreezeWindowOutOfRange,
+    /// Amendment 2: `set_fee` above `MAX_FEE_BPS`.
+    FeeTooHigh,
+    /// Amendment 2: the fee in force is above the highest fee the paying party accepts.
+    FeeAboveMax,
 }

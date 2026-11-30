@@ -396,12 +396,12 @@ fn terms_json_and_the_offer_account() {
             w_c: u("w_c") as u32,
             w_f: u("w_f") as u32,
             w_z: u("w_z") as u32,
+            // Amendment 2: the hash's fee field is the offer's `max_fee_bps`.
+            max_fee_bps: u("fee_bps") as u16,
             ..Terms::default()
         };
         let (asset, direction) = (u("asset") as u8, u("direction") as u8);
-        if u("fee_bps") == 5 {
-            assert_eq!(terms.hash(asset, direction), h32(&case["output"]["terms_hash"]), "{}", case["name"]);
-        }
+        assert_eq!(terms.hash(asset, direction), h32(&case["output"]["terms_hash"]), "{}", case["name"]);
         // Terms the program can publish: the hash it stores is the vector's.
         let mut w = World::new();
         let m = w.register_maker();
@@ -410,9 +410,10 @@ fn terms_json_and_the_offer_account() {
                 let offer = w.offer(&w.offer_pda(&m.pda, asset, direction));
                 assert_eq!(offer.terms_hash, h32(&case["output"]["terms_hash"]), "{}", case["name"]);
                 assert_eq!(logged_events(&res, "OfferSet")[0][42..74], offer.terms_hash);
+                assert_eq!(offer.max_fee_bps, terms.max_fee_bps);
                 on_chain += 1;
             }
-            // "extremes" uses values no offer may carry (a 655% deposit, a fee field of 65,535).
+            // "extremes" uses values no offer may carry (a 655% deposit).
             Err(_) => assert_eq!(case["name"], "extremes"),
         }
     }
@@ -777,7 +778,7 @@ fn eth_board_is_opaque_and_refresh_rewrites_only_the_dynamic_fields() {
     let other = w.register_maker();
     let op = m.operator.insecure_clone();
     let board = w.eth_board(&m.pda);
-    let quote: [u8; 255] = std::array::from_fn(|i| i as u8);
+    let quote: [u8; 257] = std::array::from_fn(|i| i as u8);
     let sig = [0xab; 65];
 
     let ix = w.set_eth_quote_ix(&m, 4, &quote, &sig);
@@ -794,13 +795,14 @@ fn eth_board_is_opaque_and_refresh_rewrites_only_the_dynamic_fields() {
     assert_eq!(data.len(), 1_408);
     assert_eq!(data[..8], account_disc("EthBoard"));
     assert_eq!(data[8..40], m.pda.to_bytes());
-    let slot = |data: &[u8], i: usize| data[41 + i * 329..41 + (i + 1) * 329].to_vec();
+    let slot = |data: &[u8], i: usize| data[41 + i * 331..41 + (i + 1) * 331].to_vec();
     let s2 = slot(&data, 2);
     assert_eq!(s2[0], 1);
     assert_eq!(i64::from_le_bytes(s2[1..9].try_into().unwrap()), w.now());
-    assert_eq!(s2[9..264], quote, "255 bytes: the compact quote with its freeze window (SPEC 11.6)");
-    assert_eq!(s2[264..329], sig);
-    assert_eq!(slot(&data, 0), vec![0u8; 329]);
+    assert_eq!(s2[9..266], quote, "257 bytes: the compact quote with its freeze window and fee limit");
+    assert_eq!(s2[266..331], sig);
+    assert_eq!(slot(&data, 0), vec![0u8; 331]);
+    assert_eq!(data[41 + 4 * 331..], [0u8; 43], "1,365 of the 1,408 bytes are used");
 
     // refresh: tierPrice at 102..150, validUntil at 199..207, quoteId at 243..251, and the signature.
     w.warp(30);
@@ -810,7 +812,7 @@ fn eth_board_is_opaque_and_refresh_rewrites_only_the_dynamic_fields() {
     let res = ok(w.send(&[ix], &[&op]));
     assert_eq!(logged_events(&res, "OffersRefreshed")[0][32], 1, "count");
     let s2 = slot(&w.data(&board), 2);
-    let q = &s2[9..264];
+    let q = &s2[9..266];
     let mut want = quote;
     for (i, p) in prices.iter().enumerate() {
         want[102 + 16 * i..118 + 16 * i].copy_from_slice(&p.to_le_bytes());
@@ -818,8 +820,8 @@ fn eth_board_is_opaque_and_refresh_rewrites_only_the_dynamic_fields() {
     want[199..207].copy_from_slice(&1_900_000_000u64.to_le_bytes());
     want[243..251].copy_from_slice(&0xdead_beefu64.to_le_bytes());
     assert_eq!(q, want, "every other byte of the compact quote is untouched");
-    assert_eq!(s2[264..329], new_sig);
-    assert_eq!(q[251..255], quote[251..255], "the freeze window is not a dynamic field");
+    assert_eq!(s2[266..331], new_sig);
+    assert_eq!(q[251..257], quote[251..257], "the freeze window and the fee limit are not dynamic fields");
     assert_eq!(i64::from_le_bytes(s2[1..9].try_into().unwrap()), w.now());
 
     // An empty slot cannot be refreshed; another maker's board is refused; so is a missing one.

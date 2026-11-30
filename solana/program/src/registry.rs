@@ -245,7 +245,8 @@ fn blank_offer() -> Box<Offer> {
         pool_used: 0,
         pool: [[0; 32]; 16],
         w_z: 0,
-        reserved: [0; 30],
+        max_fee_bps: 0,
+        reserved: [0; 28],
     })
 }
 
@@ -332,6 +333,7 @@ pub fn set_offer(ctx: Context<SetOffer>, asset: u8, direction: u8, terms: OfferT
     offer.w_c = terms.w_c;
     offer.w_f = terms.w_f;
     offer.w_z = terms.w_z;
+    offer.max_fee_bps = terms.max_fee_bps;
     offer.terms_hash = offer.compute_terms_hash();
     offer.seq = offer.seq.saturating_add(1);
     // The offer is live only after the next refresh.
@@ -344,10 +346,10 @@ pub fn set_offer(ctx: Context<SetOffer>, asset: u8, direction: u8, terms: OfferT
 
 /// Byte offsets inside the `EthBoard` account.
 const BOARD_HEADER: usize = 8 + 32 + 1;
-const BOARD_SLOT_LEN: usize = 1 + 8 + 255 + 65;
+const BOARD_SLOT_LEN: usize = 1 + 8 + 257 + 65;
 const SLOT_UPDATED_AT: usize = 1;
 const SLOT_QUOTE: usize = 9;
-const SLOT_SIG: usize = 9 + 255;
+const SLOT_SIG: usize = 9 + 257;
 
 fn check_board(ai: &AccountInfo, maker: &Pubkey) -> Result<()> {
     require_keys_eq!(*ai.owner, crate::ID, ErrorCode::AccountOwnedByWrongProgram);
@@ -436,7 +438,7 @@ pub fn refill_keys(ctx: Context<RefillKeys>, asset: u8, slots: Vec<KeySlot>) -> 
     Ok(())
 }
 
-pub fn set_eth_quote(ctx: Context<SetEthQuote>, slot: u8, quote: [u8; 255], sig: [u8; 65]) -> Result<()> {
+pub fn set_eth_quote(ctx: Context<SetEthQuote>, slot: u8, quote: [u8; 257], sig: [u8; 65]) -> Result<()> {
     let a = ctx.accounts;
     require_keys_eq!(a.operator.key(), a.maker.operator, SwapError::Unauthorized);
     ensure_arg((slot as usize) < ETH_BOARD_SLOTS)?;
@@ -465,7 +467,7 @@ pub fn set_eth_quote(ctx: Context<SetEthQuote>, slot: u8, quote: [u8; 255], sig:
     let base = BOARD_HEADER + slot as usize * BOARD_SLOT_LEN;
     data[base] = 1;
     data[base + SLOT_UPDATED_AT..base + SLOT_UPDATED_AT + 8].copy_from_slice(&now.to_le_bytes());
-    data[base + SLOT_QUOTE..base + SLOT_QUOTE + 255].copy_from_slice(&quote);
+    data[base + SLOT_QUOTE..base + SLOT_QUOTE + 257].copy_from_slice(&quote);
     data[base + SLOT_SIG..base + SLOT_SIG + 65].copy_from_slice(&sig);
     emit!(EthQuoteSet { maker: maker_key, slot });
     Ok(())
@@ -528,7 +530,8 @@ pub fn post_quote(ctx: Context<PostQuote>, terms: QuoteTerms) -> Result<()> {
     q.epoch = a.maker.quote_epoch;
     q.quote_id = terms.quote_id;
     q.w_z = terms.w_z;
-    q.reserved = [0; 26];
+    q.max_fee_bps = terms.max_fee_bps;
+    q.reserved = [0; 24];
     emit!(QuotePosted { maker: maker_key, quote_id: terms.quote_id, taker: terms.taker });
     Ok(())
 }

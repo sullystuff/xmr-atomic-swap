@@ -222,6 +222,8 @@ struct Mark {
     deposit_state: u8,
     owed_taker: u64,
     owed_maker: u64,
+    /// The fee the swap opened with.
+    fee_bps: u16,
     open_value: u64,
     open_pending: u16,
 }
@@ -262,13 +264,11 @@ fn holdings(r: &Run) -> Holdings {
     }
 }
 
-fn open(kind: Open, asset: u8) -> Run {
-    open_in(kind, asset, 0)
-}
-
-/// As [`open`], in a deployment whose `split_mode` is `mode`.
-fn open_in(kind: Open, asset: u8, mode: u8) -> Run {
+/// A swap of `kind`, in a deployment whose `split_mode` is `mode` and whose protocol fee is
+/// `fee_bps` when the swap opens.
+fn open_in(kind: Open, asset: u8, mode: u8, fee_bps: u16) -> Run {
     let mut w = World::with(sha256(&[b"test cluster"]), mode);
+    ok(w.set_fee(fee_bps));
     let mut m = w.register_maker();
     let direction = kind.direction();
     let watched = matches!(kind, Open::AWatched | Open::BWatched);
@@ -312,6 +312,10 @@ fn hostile(r: &mut Run) {
     let before = (w.lamports(&owner.pubkey()), w.lamports(&op.pubkey()));
     // Every cap zero, the switch on.
     ok(w.set_caps(true, [0; 2], [0; 2]));
+    // Another protocol fee (Amendment 2): to zero from anything else, to the ceiling from zero.
+    let fee = if w.fee() == 0 { MAX_FEE_BPS } else { 0 };
+    ok(w.set_fee(fee));
+    assert_eq!(w.fee(), fee);
     // The other split mode.
     let mode = 1 - w.data(&w.config)[136];
     let ix = w.admin_ix(&admin.pubkey(), Enc::ix("set_split_mode").u8(mode).0);
@@ -328,6 +332,7 @@ fn hostile(r: &mut Run) {
     let ix = w.admin_ix(&admin.pubkey(), Enc::ix("freeze_config").0);
     ok(w.send(&[ix], &[&admin]));
     assert_err(w.set_caps(false, [u64::MAX; 2], [u64::MAX; 2]), "ConfigFrozen");
+    assert_err(w.set_fee(MAX_FEE_BPS - fee), "ConfigFrozen");
     // The maker's own transactions cost it fees the undisturbed run does not have: give them back,
     // so that the two runs' balances can be compared to the lamport.
     for (key, was) in [(owner.pubkey(), before.0), (op.pubkey(), before.1)] {
@@ -513,6 +518,7 @@ fn mark(r: &Run, step: Step) -> Mark {
         deposit_state: get(|s| s.deposit_state as u64) as u8,
         owed_taker: get(|s| s.owed_taker),
         owed_maker: get(|s| s.owed_maker),
+        fee_bps: get(|s| s.fee_bps as u64) as u16,
         open_value: r.w.open_value(r.asset),
         open_pending: r.w.maker(&r.m.pda).open_pending,
     }
@@ -520,9 +526,10 @@ fn mark(r: &Run, step: Step) -> Mark {
 
 /// Run a path; `disturb_after`: apply every hostile switch right after that step (`Some(0)` is
 /// right after the open). Returns the record after every step and what everybody received.
-fn walk(path: &Path, asset: u8, disturb_after: Option<usize>) -> Result<(Vec<Mark>, Holdings), String> {
+fn walk(path: &Path, asset: u8, fee_bps: u16, disturb_after: Option<usize>) -> Result<(Vec<Mark>, Holdings), String> {
     let (_, kind, steps) = path;
-    let mut r = open(*kind, asset);
+    let mut r = open_in(*kind, asset, 0, fee_bps);
+    assert_eq!(r.w.swap(&r.fx.pda).unwrap().fee_bps, fee_bps);
     let start = holdings(&r);
     if disturb_after == Some(0) {
         hostile(&mut r);
@@ -566,14 +573,14 @@ fn walk(path: &Path, asset: u8, disturb_after: Option<usize>) -> Result<(Vec<Mar
     Ok((marks, moved))
 }
 
-fn walk_all(asset: u8) {
+fn walk_all(asset: u8, fee_bps: u16) {
     let paths = paths();
     let (mut walks, mut exits) = (0, 0);
     let mut failures = vec![];
     for path in &paths {
         let (name, _, steps) = path;
         // Undisturbed: the path is what it claims to be.
-        let (marks, moved) = walk(path, asset, None).unwrap_or_else(|e| panic!("{name} (undisturbed): {e}"));
+        let (marks, moved) = walk(path, asset, fee_bps, None).unwrap_or_else(|e| panic!("{name} (undisturbed): {e}"));
         let last = marks.last().unwrap();
         assert!(last.state == 0 || last.state == DONE, "{name}: the path does not reach the end ({})", last.state);
         assert_eq!(moved.watcher, if asset == ASSET_SOL { -(watcher_fees(steps) as i128) } else { 0 }, "{name}: a watcher is never paid");
@@ -581,7 +588,7 @@ fn walk_all(asset: u8) {
         // Disturbed at every position, from right after the open.
         for k in 0..steps.len() {
             walks += 1;
-            match walk(path, asset, Some(k)) {
+            match walk(path, asset, fee_bps, Some(k)) {
                 Err(e) => failures.push(format!("{name}, switches thrown after step {k}: {e}")),
                 Ok((disturbed, disturbed_moved)) => {
                     if disturbed != marks {
@@ -594,7 +601,7 @@ fn walk_all(asset: u8) {
             }
         }
     }
-    println!("invariant 3, asset {asset}: {} paths, {exits} steps, {walks} disturbed walks, {} failures", paths.len(), failures.len());
+    println!("invariant 3, asset {asset}, opened at {fee_bps} bps: {} paths, {exits} steps, {walks} disturbed walks, {} failures", paths.len(), failures.len());
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
@@ -603,14 +610,27 @@ fn watcher_fees(steps: &[(At, Step)]) -> u64 {
     steps.iter().filter(|(_, s)| matches!(s, Step::Freeze(Who::Watcher))).count() as u64 * FEE
 }
 
+// Opened at the ceiling (the hostile admin then sets the fee to zero) and opened at zero (the
+// hostile admin then raises it to the ceiling).
+
 #[test]
 fn no_switch_blocks_delays_or_alters_any_exit_sol() {
-    walk_all(ASSET_SOL);
+    walk_all(ASSET_SOL, MAX_FEE_BPS);
 }
 
 #[test]
 fn no_switch_blocks_delays_or_alters_any_exit_usdc() {
-    walk_all(ASSET_USDC);
+    walk_all(ASSET_USDC, MAX_FEE_BPS);
+}
+
+#[test]
+fn no_switch_blocks_delays_or_alters_any_exit_of_a_zero_fee_swap_sol() {
+    walk_all(ASSET_SOL, 0);
+}
+
+#[test]
+fn no_switch_blocks_delays_or_alters_any_exit_of_a_zero_fee_swap_usdc() {
+    walk_all(ASSET_USDC, 0);
 }
 
 /// The paths above are every exit: each call of the invariant's list is in at least one, from
@@ -657,7 +677,7 @@ fn a_split_mode_flipped_mid_flight_parks_the_treasury_half() {
     for asset in [ASSET_SOL, ASSET_USDC] {
         for mode in [0u8, 1] {
             let label = format!("asset {asset}, opened under split_mode {mode}");
-            let mut r = open_in(Open::A, asset, mode);
+            let mut r = open_in(Open::A, asset, mode, MAX_FEE_BPS);
             assert_eq!(r.built_for_mode, mode);
             step(&mut r, At::Now, Step::Refund).unwrap();
             step(&mut r, At::Now, Step::Withhold).unwrap();
