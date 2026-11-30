@@ -452,6 +452,16 @@ export function SwapDetailPage({ swapRef }: { swapRef: string }) {
               {s.needs_review ? (
                 <Notice tone="bad" title="Parked for you to review.">
                   {s.last_error ?? 'The daemon stopped acting on this swap.'} The daemon never re-sends on ambiguity; decide below.
+                  {s.stuck && s.stuck.length > 0 ? (
+                    <ul aria-label="Transactions neither confirmed nor dead" style={{ margin: '6px 0 0', paddingLeft: 16 }}>
+                      {s.stuck.map((x) => (
+                        <li key={x.intent_id}>
+                          <code>{x.call}</code> {x.tx ? <Id value={x.tx} /> : <span className="muted">no transaction id</span>}, sent <Time at={x.since} />
+                          {x.reason ? `: ${x.reason}` : ''}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
                 </Notice>
               ) : null}
               {s.state === 'FROZEN' ? (

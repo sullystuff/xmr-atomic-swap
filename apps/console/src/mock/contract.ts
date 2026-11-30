@@ -14,7 +14,7 @@
  */
 import { COUNTER_NAMES, MARKETS, SWAP_STATE_NAMES } from '@xmrswap/protocol';
 import type { ChainConnection, EffectiveOfferTerms, InboxItem, MarketCaps, SwapDeadlines, SwapExtras } from '@xmrswap/protocol/daemon-api';
-import { PRICE_WAIT_CODES, type ChainConnectionX, type OfferViewX, type ParkedEntry, type PriceWait, type StatusX, type SwapDetailX, type SwapSummaryX } from '../api/extensions.js';
+import { OFFER_OFF_CODES, OFFER_STATES, PRICE_WAIT_CODES, type ChainConnectionX, type OfferViewX, type ParkedEntry, type PriceWait, type StatusX, type SwapDetailX, type SwapSummaryX } from '../api/extensions.js';
 
 // ------------------------------------------------------------------ a small schema kit
 
@@ -150,6 +150,9 @@ export const offerView = obj({
   cap_reached: opt(nullable(capCode)),
   freeze_window_secs: opt(num),
   price_wait: opt(nullable(priceWait)),
+  state: opt(oneOf(OFFER_STATES)),
+  disabled_code: opt(nullable(oneOf(OFFER_OFF_CODES))),
+  cap: opt(nullable(obj({ code: capCode, max_swap: str, max_open: str, open_value: str, headroom: str, frozen: bool }))),
 });
 
 export const chainConnection = obj({
@@ -200,10 +203,31 @@ export const statusView = obj({
     watching: num,
     last_error: opt(str),
     reported: opt(nullable(obj({ solana: nullable(str), ethereum: nullable(str) }))),
+    last_error_code: opt(nullable(str)),
   }),
   cap_reached: opt(arr(obj({ market: str, direction: str, code: capCode, reason: str }))),
   freezes: opt(num),
-  degraded: opt(obj({ state: bool, reasons: arr(obj({ code: str, message: str, chain: opt(chain), swap_ref: opt(str) })) })),
+  degraded: opt(obj({ state: bool, reasons: arr(
+        obj({
+          code: str,
+          message: str,
+          chain: opt(chain),
+          swap_ref: opt(str),
+          behind_secs: opt(num),
+          bound_secs: opt(num),
+          nodes: opt(arr(str)),
+          days: opt(num),
+          threshold_days: opt(num),
+          swaps: opt(num),
+          threshold_swaps: opt(num),
+          pass_ms: opt(num),
+          bound_ms: opt(num),
+          reachable: opt(nullable(bool)),
+          error_code: opt(nullable(str)),
+        }),
+      ),
+    }),
+  ),
 });
 
 const swapAction = oneOf(['approve', 'reject', 'abort', 'withhold', 'release', 'publish-evidence']);
@@ -233,6 +257,7 @@ const summaryShape = {
   instruction: opt(nullable(instruction)),
   frozen: opt(nullable(frozenInfo)),
   parked: opt(arr(parkedEntry)),
+  stuck: opt(arr(obj({ intent_id: str, call: str, tx: nullable(str), since: num, reason: nullable(str) }))),
 };
 export const swapSummary = obj({ ...summaryShape, mode: opt(num) });
 export const swapDeadlines = obj({

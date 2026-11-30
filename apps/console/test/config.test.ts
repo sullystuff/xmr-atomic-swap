@@ -132,10 +132,10 @@ describe('DESIGN example files', () => {
     expect(issuesAt(v.warnings, 'markets.sol.sell_xmr.source').map((w) => w.message)).toContain("sol sell_xmr needs XMR/SOL; wxmr_pool supplies XMR/USD and nothing here supplies SOL/USD — add coingecko or coinmarketcap as this market's source for SOL/USD, use a SOL-quoted pool (wxmr_pool_sol), or disable the market");
     // The daemon: an error on that market's source, naming what is missing.
     expect(daemonSays(toml)).toEqual([
-      { path: 'markets.sol.sell_xmr.source', message: "sol sell_xmr needs XMR/SOL; wxmr_pool supplies XMR/USD and nothing here supplies SOL/USD — add coingecko or coinmarketcap as this market's source for SOL/USD, use a SOL-quoted pool (wxmr_pool_sol), or disable the market" },
+      { path: 'markets.sol.sell_xmr.source', message: "sol sell_xmr needs XMR/SOL; wxmr_pool supplies XMR/USD and nothing here supplies SOL/USD — add coingecko or coinmarketcap as this market's source for SOL/USD, use a SOL-quoted pool (wxmr_pool_sol), or disable the market", code: 'missing_price', source: 'wxmr_pool', needs: 'XMR/SOL', has: 'XMR/USD', lacks: 'SOL/USD' },
     ]);
     expect(daemonSays(`${POOL}${offer('source = "wxmr_pool"', 'eth')}`)).toEqual([
-      { path: 'markets.eth.sell_xmr.source', message: "eth sell_xmr needs ETH/USD; wxmr_pool cannot supply it — add coingecko or coinmarketcap as this market's source for ETH/USD, or disable the market" },
+      { path: 'markets.eth.sell_xmr.source', message: "eth sell_xmr needs ETH/USD; wxmr_pool cannot supply it — add coingecko or coinmarketcap as this market's source for ETH/USD, or disable the market", code: 'missing_price', source: 'wxmr_pool', needs: 'ETH/USD', has: null, lacks: 'ETH/USD' },
     ]);
     // Fixed by a second source, or by a SOL-quoted pool.
     expect(daemonSays(`${POOL}${offer('source = "wxmr_pool"\nfallbacks = ["coingecko"]', 'sol')}`)).toEqual([]);
@@ -144,7 +144,7 @@ describe('DESIGN example files', () => {
     expect(daemonSays(`${solPool.replace('wxmr_pool', 'wxmr_pool_sol').replace('quote = "sol"\n', '')}${offer('source = "wxmr_pool_sol"', 'sol')}`)).toEqual([]);
     // A SOL-quoted pool gives no XMR/USD for a USDC market.
     expect(daemonSays(`${solPool}${offer('source = "wxmr_pool"')}`)).toEqual([
-      { path: 'markets.usdc_sol.sell_xmr.source', message: "usdc_sol sell_xmr needs XMR/USD; wxmr_pool supplies XMR/SOL and nothing here supplies SOL/USD — add coingecko or coinmarketcap as this market's source for SOL/USD, use a USDC-quoted pool (wxmr_pool), or disable the market" },
+      { path: 'markets.usdc_sol.sell_xmr.source', message: "usdc_sol sell_xmr needs XMR/USD; wxmr_pool supplies XMR/SOL and nothing here supplies SOL/USD — add coingecko or coinmarketcap as this market's source for SOL/USD, use a USDC-quoted pool (wxmr_pool), or disable the market", code: 'missing_price', source: 'wxmr_pool', needs: 'XMR/USD', has: 'XMR/SOL', lacks: 'SOL/USD' },
     ]);
     // A liquidity floor in USD cannot be applied to a pool priced purely in SOL.
     expect(daemonSays(`${solPool}min_liquidity_usd = 250000\n${offer('source = "wxmr_pool"', 'sol')}`)).toEqual([

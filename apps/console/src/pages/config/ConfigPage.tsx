@@ -32,7 +32,7 @@ import { POOL_RISK, SOLANA_MAX_PRIORITY_FEE, issuesAboutKey, maxTxLamports, reso
 import { WATCHER_HONESTY } from '../../ui/amendment.js';
 import { WxmrOnlyPreset } from './preset.js';
 import { costBasis, estimateCost } from '../../lib/cost.js';
-import type { FeesX, OffersX } from '../../api/extensions.js';
+import type { ConfigIssueX, FeesX, OffersX } from '../../api/extensions.js';
 import { MARKET_LABEL, fmtTime } from '../../lib/format.js';
 import { CostPanel } from '../../ui/cost-panel.js';
 import { Async, Badge, Button, Card, ConfirmButton, Empty, Notice, PageHead, Switch } from '../../ui/kit.js';
@@ -103,7 +103,9 @@ export function ConfigPage({ section }: { section?: string } = {}) {
   );
 }
 
-const sameIssue = (a: ConfigIssue, b: ConfigIssue): boolean => a.path === b.path && a.message === b.message;
+/** The same finding: the same key and the same code where both carry one (the daemon's A32), else the same words. */
+const codeOf = (i: ConfigIssue): string | undefined => (i as ConfigIssueX).code;
+const sameIssue = (a: ConfigIssue, b: ConfigIssue): boolean => a.path === b.path && (codeOf(a) !== undefined && codeOf(b) !== undefined ? codeOf(a) === codeOf(b) : a.message === b.message);
 const merge = (local: readonly ConfigIssue[], remote: readonly ConfigIssue[] | undefined): ConfigIssue[] => [...local, ...(remote ?? []).filter((r) => !local.some((l) => sameIssue(l, r)))];
 
 function Editor({

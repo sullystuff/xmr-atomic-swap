@@ -47,11 +47,12 @@ const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 class Issues {
   readonly errors: ConfigIssue[] = [];
   readonly warnings: ConfigIssue[] = [];
-  error(path: string, message: string): void {
-    this.errors.push({ path, message });
+  /** `extra`: the daemon's code and figures for the same finding (its A32), so readers match on the code. */
+  error(path: string, message: string, extra?: object): void {
+    this.errors.push({ path, message, ...extra });
   }
-  warn(path: string, message: string): void {
-    this.warnings.push({ path, message });
+  warn(path: string, message: string, extra?: object): void {
+    this.warnings.push({ path, message, ...extra });
   }
 }
 
@@ -440,6 +441,8 @@ export const RISK = {
 export interface SourceFinding {
   field: 'source' | 'fallbacks' | 'cross_check';
   message: string;
+  /** The daemon's code and figures for the same finding. */
+  extra?: object;
 }
 /**
  * What the daemon says about one enabled offer's price sources, with its exact texts: `warnings`
@@ -472,7 +475,7 @@ export function sourceFindings(cfg: Toml, o: Pick<ResolvedOffer, 'market' | 'dir
   }
   const primary = readable[0] as string;
   const miss = missingPrice(o.market, primary, readable, cfg);
-  if (miss) errors.push({ field: 'source', message: missingPriceMessage(where, primary, miss) });
+  if (miss) errors.push({ field: 'source', message: missingPriceMessage(where, primary, miss), extra: { code: 'missing_price', source: primary, needs: miss.needs, has: miss.has, lacks: miss.lacks } });
   else {
     for (const f of readable.slice(1)) if (missingPrice(o.market, f, readable, cfg)) warnings.push({ field: 'fallbacks', message: `${f} cannot price this market by itself and is skipped as a fallback` });
     const usdKnown = readable.some((src) => pairsFrom(src, cfg).some((g) => g === 'XMR/USD' || g === 'SOL/USD'));
@@ -649,7 +652,7 @@ function checkOffer(issues: Issues, cfg: Toml, base: string, o: ResolvedOffer, p
   // The daemon's own findings, word for word. Locally they never block: the daemon decides.
   const found = sourceFindings(cfg, o);
   for (const w of found.warnings) issues.warn(`${base}.${w.field}`, w.message);
-  for (const e of found.errors) (judge ? issues.error.bind(issues) : issues.warn.bind(issues))(`${base}.${e.field}`, e.message);
+  for (const e of found.errors) (judge ? issues.error.bind(issues) : issues.warn.bind(issues))(`${base}.${e.field}`, e.message, e.extra);
   if (chain === 'ethereum' && o.keptOffCodes.includes('no_blob_endpoint'))
     issues.warn(`${base}.enabled`, `${where}: Ethereum markets need a blob endpoint in the registry (the onion address or a contact of kind 5). None is listed, so this market stays off.`);
 

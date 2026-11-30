@@ -163,7 +163,7 @@ describe('mock daemon: Amendment 1 fields', () => {
     expect(s.caps.map((c) => c.market)).toEqual(['usdc_sol', 'sol', 'usdc_eth', 'eth']);
     expect(s.caps[0]?.caps).toMatchObject({ on: true, max_open: '1000000000000', open_value: '29294900000', headroom: '970705100000', frozen: false });
     expect(s.program_build).toMatchObject({ expected_hash: null, matches: null });
-    expect(s.watcher).toEqual({ url: null, reachable: null, solana: null, ethereum: null, watching: 0, reported: null });
+    expect(s.watcher).toEqual({ url: null, reachable: null, solana: null, ethereum: null, watching: 0, reported: null, last_error_code: null });
     // Untyped additions (A18).
     expect(s.cap_reached).toEqual([]);
     expect(s.freezes).toBe(0);
@@ -656,7 +656,7 @@ describe('reconciled with the daemon: cap-stopped offers, swap cost, parked payo
     mount('#/offers', { prepare: (d) => d.setCaps('usdc_sol', { on: true, max_swap: usdc(10), max_open: usdc(1_000_000), open_value: '0' }) });
     const offers = await screen.findByRole('table', { name: 'Offers' });
     const row = rowOf(offers, 'USDC-SOLSell XMR');
-    expect(text(row)).toContain("Stopped by a protocol capcap reached: the largest swap the protocol allows (10 USDC) is below this offer's smallest swap");
+    expect(text(row)).toContain("Stopped by a protocol capThe largest swap the protocol allows is 10 USDC.cap reached: the largest swap the protocol allows (10 USDC) is below this offer's smallest swap");
     expect(text(within(row).getByTestId('capacity-limit'))).toBe('limited by the protocol’s beta cap on one swap: 10 USDC');
     expect(text(row)).not.toContain('Off');
     // An offer the maker switched off is still just "Off".

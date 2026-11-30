@@ -53,17 +53,43 @@ export interface ParkedEntry {
   /** `withdraw` = the owner key signs; `deliver` = the daemon pushes it; `none` = only its owner can pull it. */
   action: 'withdraw' | 'deliver' | 'none';
 }
-export type SwapSummaryX = SwapSummary & SummaryExtras & { frozen?: FrozenInfo | null; parked?: ParkedEntry[] };
+/** A32: a transaction of the swap that is neither confirmed nor dead (what `needs_review` is about). */
+export interface StuckTx {
+  intent_id: string;
+  call: string;
+  tx: string | null;
+  since: number;
+  reason: string | null;
+}
+export type SwapSummaryX = SwapSummary & SummaryExtras & { frozen?: FrozenInfo | null; parked?: ParkedEntry[]; stuck?: StuckTx[] };
+/** A32: a configuration issue may carry a code with its figures. */
+export type ConfigIssueX = ConfigIssue & { code?: string; source?: string; needs?: string; has?: string | null; lacks?: string };
 /** A27: why the daemon counts itself degraded. It keeps running in every one of these. */
 export interface DegradedReason {
   code: string;
   message: string;
   chain?: ChainName;
   swap_ref?: string;
+  /** A32: the figures of each code. `chain_behind`. */
+  behind_secs?: number;
+  bound_secs?: number;
+  /** `monero_node_down`. */
+  nodes?: string[];
+  /** `fee_runway`: days on Solana, swaps on Ethereum. */
+  days?: number;
+  threshold_days?: number;
+  swaps?: number;
+  threshold_swaps?: number;
+  /** `executor_slow`. */
+  pass_ms?: number;
+  bound_ms?: number;
+  /** `watcher_not_watching`. */
+  reachable?: boolean | null;
+  error_code?: string | null;
 }
 /** A28: `withdraw-owed-tx` also says which address must sign, and in what role. */
 export type WithdrawOwedTx = RegistrationTxResponse & { account?: string; role?: 'owner' | 'payout' | 'operator' };
-export type SwapDetailX = SwapDetail & SummaryExtras & FreezeExtras & { parked?: ParkedEntry[] };
+export type SwapDetailX = SwapDetail & SummaryExtras & FreezeExtras & { parked?: ParkedEntry[]; stuck?: StuckTx[] };
 export interface SwapsX extends SwapsResponse {
   swaps: SwapSummaryX[];
 }
@@ -107,7 +133,8 @@ export interface StatusX extends StatusResponse {
   degraded?: { state: boolean; reasons: DegradedReason[] };
   /** A29: an unreadable market carries the reason. */
   caps: (MarketCaps & { reason?: string })[];
-  watcher: StatusResponse['watcher'] & { reported?: { solana: string | null; ethereum: string | null } | null };
+  /** A32: `last_error_code` is the SDK's code (`unavailable`, `WatcherRefused`, `WatchAckInvalid`, `WatcherMalformed`) or `key_mismatch`. */
+  watcher: StatusResponse['watcher'] & { reported?: { solana: string | null; ethereum: string | null } | null; last_error_code?: string | null };
   /** A12: `registry_onion` is what the registry shows; `reachable` stays `null` (the daemon runs no Tor client). */
   tor: StatusResponse['tor'] & { registry_onion?: string | null };
 }
@@ -145,7 +172,31 @@ export interface PriceWait {
   /** The primary, then the fallbacks. */
   tried?: { source: string; code: string; message: string }[];
 }
-export type OfferViewX = OfferView & OfferSourceExtras & { cap_reached?: CapCode | null; freeze_window_secs?: number; price_wait?: PriceWait | null };
+/** A31: the state of an offer, and why it is not published, as codes. */
+export const OFFER_STATES = ['live', 'waiting', 'paused', 'no_price', 'no_capacity', 'cap_reached', 'caps_unreadable', 'off'] as const;
+export type OfferState = (typeof OFFER_STATES)[number];
+export const OFFER_OFF_CODES = ['switched_off', 'config', 'operator_pause', 'price_waiting', 'price_paused', 'no_price', 'no_inventory', 'no_paying_balance', 'cap_reached', 'caps_unreadable'] as const;
+export type OfferOffCode = (typeof OFFER_OFF_CODES)[number];
+/** A31: the cap that stops an offer, with its figures. */
+export interface OfferCap {
+  code: CapCode;
+  max_swap: string;
+  max_open: string;
+  open_value: string;
+  headroom: string;
+  frozen: boolean;
+}
+export type OfferViewX = OfferView &
+  OfferSourceExtras & {
+    cap_reached?: CapCode | null;
+    freeze_window_secs?: number;
+    price_wait?: PriceWait | null;
+    /** `live` = enabled (published, or what dry run would publish); `waiting` = quoting starts by itself. */
+    state?: OfferState;
+    /** `null` when published. */
+    disabled_code?: OfferOffCode | null;
+    cap?: OfferCap | null;
+  };
 export type OffersX = Omit<OffersResponse, 'offers'> & CostExtras & { offers: OfferViewX[]; caps?: StatusResponse['caps']; swap_cost?: SwapCost };
 export type PendingApprovalX = PendingApproval & { taker_freezes?: number; freeze_window_secs?: number };
 

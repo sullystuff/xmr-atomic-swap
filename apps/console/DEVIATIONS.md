@@ -133,17 +133,24 @@ in `disabled_reason` that only its own mock produced. Fixed as a class:
   status and swap shapes as run-time values that `tsc` keeps identical to the protocol types
   plus `src/api/extensions.ts`, and every answer of the mock in fifteen states goes through them.
 
-Requests to the daemon that this leaves (shown verbatim meanwhile, nothing guessed):
+The daemon's half (1c46730, its A30 to A32) is read as sent: the offer badge and wording come
+from `state` and `disabled_code` (with `price_wait` and `cap` for the detail; the earlier
+field-based reading remains only for a daemon without `state`), `stale` is the stale-price
+guardrail, `watcher.last_error_code` is put in plain words, `stuck[]` lists the transactions a
+swap is parked for, and a configuration finding is matched with the daemon's by `code` where
+both carry one (`missing_price`). The console's lists of states and codes are checked against
+the daemon's engine source by `test/mock-contract.test.ts`.
 
-- **A code for why an offered offer is not published when it is neither price nor cap**
-  (`paused`, `no capacity`, `caps unreadable`): today the badge comes from `status.paused` and
-  the market's `caps: null`, else reads "Not published" with the daemon's reason beside it.
+Requests to the daemon that remain (shown verbatim meanwhile, nothing guessed):
+
+- **`SwapDetail.last_error` is text only.** It is shown word for word; a code would let the
+  console say what to do about it.
 - **Whether `status.mode` reflects `guardrails.dry_run`.** If not, an enabled offer in that state
   reads "Not published yet" instead of "Dry run".
-- **A `code` (and the key) on each `ConfigIssue`.** An unknown-key issue arrives on the table
-  with the key only in its message, so it is shown with every unknown key of that table; and a
-  local finding is dropped as a duplicate of a daemon error only when path and message are
-  identical (otherwise both are shown).
+- **A `code` (and the key) on every `ConfigIssue`**, not only `missing_price`. An unknown-key
+  issue arrives on the table with the key only in its message, so it is shown with every unknown
+  key of that table; and a local finding without a shared code is dropped as a duplicate of a
+  daemon error only when path and message are identical (otherwise both are shown).
 
 Price sources (daemon 99986cf, its A17 and "Price sources"): confirmed and matched. The console
 uses the daemon's exact warning and error texts for the conditions it also checks locally (as

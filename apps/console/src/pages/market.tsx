@@ -24,7 +24,8 @@ const SOURCE_NAME: Record<string, string> = { coingecko: 'CoinGecko', coinmarket
 export const sourceLabel = (s: string): string => SOURCE_NAME[s] ?? s;
 
 /** The setting behind each guardrail that can stop quoting, and where it is edited. */
-const GUARDRAIL: Record<'disagreement' | 'volatility_pause' | 'price_band', { name: string; key: string }> = {
+const GUARDRAIL: Record<'stale' | 'disagreement' | 'volatility_pause' | 'price_band', { name: string; key: string }> = {
+  stale: { name: 'the stale price pause', key: 'guardrails.stale_pause' },
   disagreement: { name: 'the disagreement pause', key: 'guardrails.disagreement_pause' },
   volatility_pause: { name: 'the volatility pause', key: 'guardrails.volatility_pause' },
   price_band: { name: 'the hard price band', key: 'guardrails.price_band_usd' },
@@ -35,11 +36,11 @@ export function priceWaitBadge(w: PriceWait): string {
   switch (w.code) {
     case 'averaging_window':
       return 'Waiting for a price';
-    case 'stale':
     case 'unavailable':
       return 'Price source down';
     case 'below_min_liquidity':
       return 'Pool below minimum liquidity';
+    case 'stale':
     case 'disagreement':
     case 'volatility_pause':
     case 'price_band':
@@ -80,13 +81,6 @@ export function PriceWaitNote({ w }: { w: PriceWait }) {
             .
           </>
         );
-      case 'stale':
-        return (
-          <>
-            {sourceLabel(w.source)} has no fresh price: {w.message}
-            {triedList}
-          </>
-        );
       case 'unavailable':
         return (
           <>
@@ -100,16 +94,19 @@ export function PriceWaitNote({ w }: { w: PriceWait }) {
             {sourceLabel(w.source)}: the pool is below your minimum liquidity, so it gives no price. {w.message} <a href="#/config/pricing">Minimum pool liquidity, under Price sources</a>
           </>
         );
+      case 'stale':
       case 'disagreement':
       case 'volatility_pause':
       case 'price_band': {
         const g = GUARDRAIL[w.code];
         return (
           <>
-            Quoting is paused by {g.name}: {w.message}{' '}
+            Quoting is paused by {g.name}: {w.code === 'stale' ? `${sourceLabel(w.source)} has no fresh price: ` : ''}
+            {w.message}{' '}
             <a href="#/config/guardrails">
               <code>{g.key}</code>, under Guardrails
             </a>
+            {triedList}
           </>
         );
       }
@@ -131,7 +128,7 @@ export function PriceWaitNote({ w }: { w: PriceWait }) {
 }
 
 /** Whether the configuration offers this market and direction at all (`terms.enabled`), whatever holds it back right now. */
-export const offerWanted = (o: OfferViewX): boolean => o.terms.enabled;
+export const offerWanted = (o: OfferViewX): boolean => (o.state !== undefined ? o.state !== 'off' : o.terms.enabled);
 
 /** Which source is pricing an offer right now, against what the file chose. */
 export function PricedBy({ o }: { o: OfferViewX }) {
@@ -162,20 +159,58 @@ export function PricedBy({ o }: { o: OfferViewX }) {
 }
 
 /**
- * The state of one offer, from fields and codes only: `live`, `terms.enabled`, `price_wait.code`,
- * `cap_reached`, `enabled`, the market's caps, and the daemon's mode and pause flags. The daemon's
- * `disabled_reason` is shown beside it word for word and never read for meaning.
+ * The state of one offer as a badge, from the daemon's `state` and `disabled_code` (A31). The
+ * daemon's `disabled_reason` is shown beside it word for word and never read for meaning.
  */
+export function offerBadge(o: OfferViewX, status: StatusX | null): { tone?: 'ok' | 'warn' | 'info'; label: string } {
+  if (o.live) return { tone: 'ok', label: 'Live' };
+  const notYet = { tone: 'info' as const, label: status?.mode === 'dry_run' ? 'Dry run' : 'Not published yet' };
+  switch (o.state) {
+    case 'live':
+      return notYet;
+    case 'waiting':
+      return { tone: 'warn', label: 'Waiting for a price' };
+    case 'paused':
+      return o.disabled_code === 'operator_pause' ? { tone: 'info', label: 'Paused' } : { tone: 'warn', label: 'Paused by a guardrail' };
+    case 'no_price':
+      return { tone: 'warn', label: o.price_wait ? priceWaitBadge(o.price_wait) : 'No price' };
+    case 'no_capacity':
+      return { tone: 'warn', label: o.disabled_code === 'no_inventory' ? 'No capacity: XMR inventory' : o.disabled_code === 'no_paying_balance' ? 'No capacity: paying balance' : 'No capacity' };
+    case 'cap_reached':
+      return { tone: 'warn', label: 'Stopped by a protocol cap' };
+    case 'caps_unreadable':
+      return { tone: 'warn', label: 'Not published: caps unreadable' };
+    case 'off':
+      return o.disabled_code === 'config' ? { tone: 'warn', label: 'Kept off by the configuration' } : { label: 'Off' };
+    default:
+      break;
+  }
+  // A daemon that sends no `state`: other fields and codes only, and its reason beside the badge.
+  if (!o.terms.enabled) return { label: 'Off' };
+  if (o.price_wait) return { tone: 'warn', label: priceWaitBadge(o.price_wait) };
+  if (o.cap_reached) return { tone: 'warn', label: 'Stopped by a protocol cap' };
+  if (o.enabled) return notYet;
+  if (status?.caps.some((c) => c.market === o.market && c.caps === null)) return { tone: 'warn', label: 'Not published: caps unreadable' };
+  if (status && (status.paused.operator || status.paused.owner)) return { tone: 'info', label: 'Paused' };
+  return { tone: 'warn', label: 'Not published' };
+}
 export function OfferStatus({ o, status }: { o: OfferViewX; status: StatusX | null }) {
-  if (o.live) return <Badge tone="ok">Live</Badge>;
-  if (!offerWanted(o)) return <Badge>Off</Badge>;
-  if (o.price_wait) return <Badge tone="warn">{priceWaitBadge(o.price_wait)}</Badge>;
-  if (o.cap_reached) return <Badge tone="warn">Stopped by a protocol cap</Badge>;
-  if (o.enabled) return <Badge tone="info">{status?.mode === 'dry_run' ? 'Dry run' : 'Not published yet'}</Badge>;
-  // Offered, not published, and no code says why: two facts the daemon does report cover every offer they touch.
-  if (status?.caps.some((c) => c.market === o.market && c.caps === null)) return <Badge tone="warn">Not published: caps unreadable</Badge>;
-  if (status && (status.paused.operator || status.paused.owner)) return <Badge tone="info">Paused</Badge>;
-  return <Badge tone="warn">Not published</Badge>;
+  const b = offerBadge(o, status);
+  return (
+    <>
+      <span data-testid="offer-state" data-state={o.state ?? ''}>
+        {b.tone ? <Badge tone={b.tone}>{b.label}</Badge> : <Badge>{b.label}</Badge>}
+      </span>
+      {o.cap ? (
+        <div className="muted" data-testid="cap-detail">
+          {o.cap.code === 'SwapCapExceeded'
+            ? `The largest swap the protocol allows is ${fmtMarketAmount(o.market, o.cap.max_swap)}.`
+            : `${fmtMarketAmount(o.market, o.cap.open_value)} of ${fmtMarketAmount(o.market, o.cap.max_open)} is open; ${fmtMarketAmount(o.market, o.cap.headroom)} is left.`}
+          {o.cap.frozen ? ' The caps are fixed for good.' : ''}
+        </div>
+      ) : null}
+    </>
+  );
 }
 
 export function OffersPage() {

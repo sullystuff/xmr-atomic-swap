@@ -7,7 +7,7 @@
  * It moves no funds and holds no keys. Transaction ids it returns are synthetic.
  */
 import { CHAIN_CONSTS, MARKET_CHAIN, base58Decode, toHex, type ChainName, type Market } from '@xmrswap/protocol';
-import type { PriceWait } from '../api/extensions.js';
+import type { OfferOffCode, OfferState, PriceWait } from '../api/extensions.js';
 import {
   ROUTES,
   WS_CHANNELS,
@@ -172,6 +172,31 @@ export const DAEMON_TEXT = {
   noBlobEndpoint: 'no blob endpoint is listed (an onion address or a contact of kind 5); Ethereum swaps need one for DLEQ proofs',
   windowFilling: 'the averaging window is not filled yet (',
 } as const;
+/** The price codes that are guardrails (the daemon's `GUARDRAIL_WAITS`). */
+const GUARDRAIL_WAITS: readonly string[] = ['stale', 'disagreement', 'volatility_pause', 'price_band'];
+/** The daemon's `offerState` (`offers/engine.ts`). */
+export function offerState(code: OfferOffCode | null): OfferState {
+  switch (code) {
+    case null:
+      return 'live';
+    case 'price_waiting':
+      return 'waiting';
+    case 'price_paused':
+    case 'operator_pause':
+      return 'paused';
+    case 'no_price':
+      return 'no_price';
+    case 'no_inventory':
+    case 'no_paying_balance':
+      return 'no_capacity';
+    case 'cap_reached':
+      return 'cap_reached';
+    case 'caps_unreadable':
+      return 'caps_unreadable';
+    default:
+      return 'off';
+  }
+}
 /** One source's reason for giving no price, as the daemon codes it. */
 export type SourceWait = Pick<PriceWait, 'code' | 'message' | 'filled_secs' | 'window_secs' | 'ready_at'>;
 
@@ -532,7 +557,8 @@ export class MockDaemon {
       if (!o.terms.enabled) return null;
       if (pricedBy === null) {
         const tried = chainOfSources.map((src) => ({ source: src, ...(waitOf(src) as SourceWait) }));
-        const last = tried[tried.length - 1] as (typeof tried)[number];
+        // The source still filling its window if there is one, else the one tried last (A30).
+        const last = tried.find((t) => t.code === 'averaging_window') ?? (tried[tried.length - 1] as (typeof tried)[number]);
         return { ...last, tried: tried.map((t) => ({ source: t.source, code: t.code, message: t.message })) };
       }
       return this.guardrailStop ? { code: this.guardrailStop.code, source: pricedBy, message: this.guardrailStop.message } : null;
@@ -552,9 +578,12 @@ export class MockDaemon {
           ? DAEMON_TEXT.paused
           : priceWait !== null
             ? pricedBy === null
-              ? DAEMON_TEXT.noReference
+              ? `${DAEMON_TEXT.noReference}: ${priceWait.source}: ${priceWait.message}`
               : `${DAEMON_TEXT.guardrail}${priceWait.code}`
             : undefined;
+    // A31: the same as a code, decided where the reason is.
+    const priceCode: OfferOffCode | null = priceWait === null ? null : priceWait.code === 'averaging_window' ? 'price_waiting' : GUARDRAIL_WAITS.includes(priceWait.code) ? 'price_paused' : 'no_price';
+    const fileCode: OfferOffCode | null = !o.wanted ? 'switched_off' : o.keptOffCodes.length > 0 ? 'config' : paused ? 'operator_pause' : priceCode;
     // Capacity: the inventory, then the maker's own daily cap, then the protocol's caps at the current price (SPEC 11.1).
     const capacity = ((): { xmr: string; limit: OfferView['capacity_limit']; stop: { code: string; reason: string } | null } => {
       let best = BigInt(o.direction === 'sell_xmr' ? this.inventory.capacity_xmr : xmr(Math.min(o.maxXmr ?? 0, 120)));
@@ -591,6 +620,8 @@ export class MockDaemon {
     })();
     const unreadable = this.disconnected[o.chain] !== undefined || this.caps[o.market] === null;
     const stopped = on && (capacity.stop !== null || unreadable);
+    const offCode: OfferOffCode | null = fileCode ?? (on && unreadable ? 'caps_unreadable' : stopped ? 'cap_reached' : null);
+    const capsNow = this.capsOf(o.market);
     const view: OfferView = {
       market: o.market,
       direction: o.direction,
@@ -614,7 +645,7 @@ export class MockDaemon {
     else if (reason !== undefined) view.disabled_reason = reason;
     // The daemon's additions (A17, A19): the file's choice, and what is pricing the offer right now.
     const solOnly = o.market === 'sol' && pricedBy !== null && isPool(pricedBy) && !chainOfSources.some((src) => !isPool(src));
-    return { ...view, ...({ source: o.source, fallbacks: o.fallbacks, cross_check: o.crossCheck, priced_by: pricedBy, price_wait: priceWait, price_unit: solOnly ? 'asset' : 'usd', cap_reached: stopped && capacity.stop ? capacity.stop.code : null, freeze_window_secs: o.terms.freeze_window_secs } as object) };
+    return { ...view, ...({ source: o.source, fallbacks: o.fallbacks, cross_check: o.crossCheck, priced_by: pricedBy, price_wait: offCode !== null && offCode === priceCode ? priceWait : null, state: offerState(offCode), disabled_code: offCode, cap: offCode === 'cap_reached' && capacity.stop && capsNow ? { code: capacity.stop.code, max_swap: capsNow.max_swap, max_open: capsNow.max_open, open_value: capsNow.open_value, headroom: capsNow.headroom, frozen: capsNow.frozen } : null, price_unit: solOnly ? 'asset' : 'usd', cap_reached: stopped && capacity.stop ? capacity.stop.code : null, freeze_window_secs: o.terms.freeze_window_secs } as object) };
   }
 
   private readonly windowFilling = new Map<string, { have: number; of: number }>();
@@ -692,6 +723,8 @@ export class MockDaemon {
       ...({
         instruction: this.instructionOf(s.ref),
         parked: this.parkedOf(s),
+        // A32: the transactions `needs_review` is about.
+        stuck: s.intents.filter((i) => i.status === 'needs_review').map((i) => ({ intent_id: i.id, call: i.kind, tx: i.tx, since: i.at, reason: s.last_error })),
         frozen,
         freeze: frozen ? { swap_ref: s.ref, chain: s.chain, direction: s.direction, taker: s.taker, watcher: s.extras.watcher, ...frozen, at: frozen.t_freeze } : null,
         watcher_ack: ack,
@@ -747,7 +780,7 @@ export class MockDaemon {
   }
   private watcherStatus(): StatusResponse['watcher'] {
     const url = getPath(this.parsed, 'watcher.url');
-    return { url: typeof url === 'string' && url !== '' ? url : null, ...this.watcherState, ...({ reported: this.watcherState.solana || this.watcherState.ethereum ? { solana: this.watcherState.solana, ethereum: this.watcherState.ethereum } : null } as object) };
+    return { url: typeof url === 'string' && url !== '' ? url : null, ...this.watcherState, ...({ reported: this.watcherState.solana || this.watcherState.ethereum ? { solana: this.watcherState.solana, ethereum: this.watcherState.ethereum } : null, last_error_code: this.watcherErrorCode ?? (this.watcherState.reachable === false ? 'unavailable' : null) } as object) };
   }
   /** Who paused each frozen swap, as the daemon infers it. Tests may set `null` (not recorded yet). */
   readonly frozenBy = new Map<string, 'taker_side' | 'maker' | 'maker_watcher' | null>();
@@ -768,6 +801,8 @@ export class MockDaemon {
   /** The Solana program build the daemon expects and the one deployed (SPEC 11.5). Tests may change it. */
   programBuild: { expected_hash: string | null; on_chain_hash: string | null } = { expected_hash: null, on_chain_hash: fakeHex('program-data', 32) };
   /** The maker's own watcher as the daemon sees it. Tests may change it. */
+  /** Test seam: the code of the watcher's last failure (`null` = derive it from `reachable`). */
+  watcherErrorCode: string | null = null;
   watcherState: { reachable: boolean | null; solana: string | null; ethereum: string | null; watching: number; last_error?: string } = { reachable: null, solana: null, ethereum: null, watching: 0 };
   /** Test seam: one chain's connection drops, so the daemon reports itself degraded. */
   disconnected: Partial<Record<ChainName, string>> = {};

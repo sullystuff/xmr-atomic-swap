@@ -13,9 +13,9 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { COUNTER_NAMES, MARKETS, SWAP_STATE_NAMES } from '@xmrswap/protocol';
 import { DaemonClient } from '../src/api/client.js';
-import { PRICE_WAIT_CODES } from '../src/api/extensions.js';
+import { OFFER_OFF_CODES, OFFER_STATES, PRICE_WAIT_CODES, type OfferOffCode } from '../src/api/extensions.js';
 import { findings, offerView, priceWait, statusView, swapDetail, swapSummary } from '../src/mock/contract.js';
-import { DAEMON_TEXT, MOCK_TOKEN, MockDaemon, type MockOptions } from '../src/mock/daemon.js';
+import { DAEMON_TEXT, MOCK_TOKEN, MockDaemon, offerState, type MockOptions } from '../src/mock/daemon.js';
 import { REF } from '../src/mock/fixtures.js';
 import { DESIGN_BOTH_TOML } from './design.js';
 import { mockFetch } from '../src/mock/transport.js';
@@ -66,6 +66,12 @@ describe('the mock answers inside the daemon’s contract', () => {
       if (o.enabled) expect([o.disabled_reason, o.price_wait ?? null, o.terms.enabled]).toEqual([undefined, null, true]);
       if (o.price_wait) expect([o.enabled, o.terms.enabled, o.price_tiers]).toEqual([false, true, []]);
       if (!o.terms.enabled) expect(o.price_wait ?? null).toBeNull();
+      // A31: `state` and `disabled_code` are the daemon's own function of each other, on every offer.
+      expect(o.state).toBe(offerState(o.disabled_code as OfferOffCode | null));
+      expect(o.disabled_code === null).toBe(o.enabled);
+      expect(o.cap === null).toBe(o.disabled_code !== 'cap_reached');
+      expect((o.price_wait ?? null) !== null).toBe(['price_waiting', 'price_paused', 'no_price'].includes(o.disabled_code ?? ''));
+      if (!o.terms.enabled) expect(['switched_off', 'config']).toContain(o.disabled_code);
     }
   });
 
@@ -118,6 +124,26 @@ describe('the shapes themselves refuse what the contract does not hold', () => {
   });
 });
 
+describe('the offer codes are the daemon’s', () => {
+  const engine = readFileSync(path.resolve(__dirname, '../../../packages/daemon/src/offers/engine.ts'), 'utf8');
+  it('every disabled_code and every state of the console’s lists is in the daemon’s engine, and the other way round', () => {
+    const codes = /export type OfferOffCode = ([^;]+);/.exec(engine)?.[1]?.match(/'([a-z_]+)'/g)?.map((x) => x.slice(1, -1));
+    expect(codes).toEqual([...OFFER_OFF_CODES]);
+    const states = /export function offerState\([^)]*\): ([^{]+)\{/.exec(engine)?.[1]?.match(/'([a-z_]+)'/g)?.map((x) => x.slice(1, -1));
+    expect(states).toEqual([...OFFER_STATES]);
+  });
+  it('the mock maps a code to a state as the daemon does', () => {
+    const body = engine.slice(engine.indexOf('export function offerState('));
+    for (const code of OFFER_OFF_CODES) {
+      // The daemon's switch: the first `return` after the case label of this code (or the default, `off`).
+      const at = body.indexOf(`case '${code}':`);
+      const want = at < 0 ? 'off' : /return '([a-z_]+)'/.exec(body.slice(at))?.[1];
+      expect([code, offerState(code)]).toEqual([code, want]);
+    }
+    expect(offerState(null)).toBe('live');
+  });
+});
+
 describe('the mock’s reasons are the daemon’s words', () => {
   const src = path.resolve(__dirname, '../../../packages/daemon/src');
   const read = (dir: string): string =>
@@ -130,14 +156,14 @@ describe('the mock’s reasons are the daemon’s words', () => {
     expect(daemonSource).toContain(words);
   });
   it('and the mock uses no other reason for an offer it does not publish, except a cap’s', async () => {
-    const fixed = [DAEMON_TEXT.switchedOff, DAEMON_TEXT.paused, DAEMON_TEXT.noReference, DAEMON_TEXT.placeholderSources, DAEMON_TEXT.noBlobEndpoint, `${DAEMON_TEXT.capsUnreadable}${DAEMON_TEXT.capsUnreadableEnd}`];
+    const fixed = [DAEMON_TEXT.switchedOff, DAEMON_TEXT.paused, DAEMON_TEXT.placeholderSources, DAEMON_TEXT.noBlobEndpoint, `${DAEMON_TEXT.capsUnreadable}${DAEMON_TEXT.capsUnreadableEnd}`];
     for (const world of Object.values(WORLDS)) {
       const daemon = new MockDaemon({ now: () => T0, ...world.options });
       await world.prepare?.(daemon);
       const client = new DaemonClient({ token: MOCK_TOKEN, fetch: mockFetch(daemon) });
       for (const o of (await client.call('offers')).offers) {
         if (o.disabled_reason === undefined || o.cap_reached) continue;
-        expect(fixed.includes(o.disabled_reason as (typeof fixed)[number]) || o.disabled_reason.startsWith(DAEMON_TEXT.guardrail)).toBe(true);
+        expect(fixed.includes(o.disabled_reason as (typeof fixed)[number]) || o.disabled_reason.startsWith(DAEMON_TEXT.guardrail) || o.disabled_reason === `${DAEMON_TEXT.noReference}: ${o.price_wait?.source}: ${o.price_wait?.message}`).toBe(true);
       }
     }
   });

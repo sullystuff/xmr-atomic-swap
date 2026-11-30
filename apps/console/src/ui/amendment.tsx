@@ -232,7 +232,16 @@ export function FrozenPanel({ swap, frozenBy }: { swap: SwapDetail; frozenBy?: F
 export const WATCHER_HONESTY =
   'It sees which swaps you fund, their amounts and timing, the joint address and the taker’s Monero lock transaction. It can do one thing: freeze a swap, which delays the taker’s claim. It cannot move funds and holds no key share. It can be down, and it can freeze a good swap by mistake.';
 
-export function WatcherCard({ watcher }: { watcher: WatcherStatus }) {
+/** The daemon's `watcher.last_error_code` (A32) in plain words; its own text is shown beside it. */
+const WATCHER_ERROR: Record<string, string> = {
+  unavailable: 'The watcher does not answer.',
+  WatcherRefused: 'The watcher refused the request.',
+  WatchAckInvalid: 'The watcher’s acknowledgement did not verify.',
+  WatcherMalformed: 'The watcher answered with something that is not an acknowledgement.',
+  key_mismatch: 'The watcher reports different keys from the ones this daemon names: swaps would name a watcher that cannot act.',
+};
+
+export function WatcherCard({ watcher }: { watcher: StatusX['watcher'] }) {
   return (
     <div data-testid="watcher-card">
       <dl className="kv">
@@ -250,7 +259,12 @@ export function WatcherCard({ watcher }: { watcher: WatcherStatus }) {
             <Badge tone="info">Not checked yet</Badge>
           )}{' '}
           {watcher.url ? <code style={{ overflowWrap: 'anywhere' }}>{watcher.url}</code> : null}
-          {watcher.last_error ? <div className="msg warning">{watcher.last_error}</div> : null}
+          {watcher.last_error_code ? (
+            <div className="msg warning" data-testid="watcher-error" data-code={watcher.last_error_code}>
+              {WATCHER_ERROR[watcher.last_error_code] ?? `The watcher check failed (${watcher.last_error_code}).`}
+            </div>
+          ) : null}
+          {watcher.last_error ? <div className="muted">{watcher.last_error}</div> : null}
         </dd>
         {watcher.url !== null ? (
           <>
