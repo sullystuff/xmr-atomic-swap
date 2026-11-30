@@ -63,7 +63,8 @@ export const orderInput = (o: Order): RouterOrder => ({
 /** Plan (or re-plan) `pay` of an order against the live offers, honouring the user's edits and exclusions. */
 export function planOrder(o: Pick<Order, 'market' | 'worstPrice' | 'deadline' | 'referencePrice' | 'minDepth' | 'excluded' | 'caps'>, rows: readonly OfferRow[], pay: bigint, maxInFlight: bigint, busyMakers: ReadonlySet<string> = new Set(), protocolCaps?: AssetCaps): RoutePlan {
   const offers = rows
-    .filter((r) => r.market === o.market && r.direction === 0 && r.problem === null && !o.excluded.includes(r.maker.pda) && !busyMakers.has(r.maker.pda))
+    // An offer left out only for its maker's fee limit goes to the router, which reports it as `fee-above-max`.
+    .filter((r) => r.market === o.market && r.direction === 0 && (r.problem === null || r.feeBlocked) && !o.excluded.includes(r.maker.pda) && !busyMakers.has(r.maker.pda))
     .map((r) => {
       // The protocol's beta caps bound every leg and the wave as a whole; the router reports what they keep out as `cap-reached`.
       const ro = routerOffer(r, protocolCaps);

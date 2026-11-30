@@ -9,6 +9,7 @@ import { lockBlockers } from '../lib/gates.js';
 import { NOT_OPEN_TITLE, capsLine, capsState, notOpenText } from '../lib/caps.js';
 import { type OfferWarning, offerWarnings, referenceFor, worstCaseClaimOpen } from '../lib/market.js';
 import { LEG_LABEL, LEG_ORDER, type Order, orderProgress, planOrder } from '../lib/orders.js';
+import { feeStatement } from '../lib/fee.js';
 import { BackupStep } from '../ui/Backup.js';
 import { ConfirmLock } from '../ui/ConfirmLock.js';
 import { href, navigate, useApp, useChainNow, useEngine, useObs, useVault } from '../ui/hooks.js';
@@ -24,6 +25,7 @@ const DROP_TEXT: Readonly<Record<string, string>> = {
   'worse-than-limit': 'worse than your worst acceptable rate',
   'below-minimum': 'what is left is below its minimum size',
   'cap-reached': 'the protocol\'s beta limit leaves no room for it (not the maker\'s limit)',
+  'fee-above-max': 'the maker pays the protocol fee and its offer does not accept the fee now in force',
 };
 const MARKETS: readonly { value: Market; label: string }[] = [
   { value: 'sol', label: 'SOL' },
@@ -300,6 +302,9 @@ function OrderEntry() {
               ) : null}
             </>
           )}
+          <p className="muted prose-w" data-testid="large-fee">
+            {feeStatement(registry.snapshot?.fee[chain] ?? null, 0, null, market)}
+          </p>
           {first ? (
             <section className="grid gap-3" aria-labelledby="lwatch-h" data-testid="watcher-option">
               <h2 id="lwatch-h">Who watches the legs if this tab closes</h2>

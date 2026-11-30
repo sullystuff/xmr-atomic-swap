@@ -13,7 +13,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Connection, type TransactionInstruction } from '@solana/web3.js';
 import type { DerivedKeys } from '@xmrswap/core-wasm';
-import { DEV_PROGRAM_ID, type Maker, type OfferTerms, SWAP_STATE, base58Decode } from '@xmrswap/protocol';
+import { DEV_PROGRAM_ID, MAX_FEE_BPS, type Maker, type OfferTerms, SWAP_STATE, base58Decode } from '@xmrswap/protocol';
 import {
   type CallMaterial,
   type Decision,
@@ -118,7 +118,7 @@ export class TestMaker {
   async publish(asset: number, direction: number, price: bigint): Promise<void> {
     const c = this.w.client;
     const o = this.opts;
-    const terms: OfferTerms = { mode: o.mode ?? 0, minXmr: XMR / 100n, maxXmr: o.maxXmr ?? 1000n * XMR, validSecs: 3600, priceAbove: [0n, 0n, 0n], depthAbove: [0n, 0n, 0n], depths: Uint8Array.of(2, 0, 0), depBps: o.depBps ?? 100, wA: 60, wN: 600, dC: 3600, wC: 1800, wF: 604_800, wZ: 0, ...o.terms };
+    const terms: OfferTerms = { mode: o.mode ?? 0, minXmr: XMR / 100n, maxXmr: o.maxXmr ?? 1000n * XMR, validSecs: 3600, priceAbove: [0n, 0n, 0n], depthAbove: [0n, 0n, 0n], depths: Uint8Array.of(2, 0, 0), depBps: o.depBps ?? 100, wA: 60, wN: 600, dC: 3600, wC: 1800, wF: 604_800, wZ: 0, maxFeeBps: MAX_FEE_BPS, ...o.terms };
     await this.w.send([c.program.setOffer(this.operator.publicKey, this.pda, asset, direction, terms)], [this.operator]);
     await this.refresh(asset, direction, price);
   }
@@ -149,12 +149,13 @@ export class TestMaker {
    * Do everything this maker's daemon would do right now, for every one of its swaps: one pass of
    * read state, ask `makerStep`, act. Returns what it did, for the test's log.
    */
-  async step(): Promise<string[]> {
+  async step(only?: string): Promise<string[]> {
     const done: string[] = [];
     const c = this.w.client;
     for (const listed of await c.listSwapsByMaker(this.pda)) {
       let s = listed;
       const ref = this.w.refOf(s);
+      if (only !== undefined && ref !== only) continue;
       for (let i = 0; i < 6; i++) {
         const now = await c.chainTime();
         const share = this.shares.get(hex(s.makerSpendPub));
@@ -244,10 +245,12 @@ export interface Stack {
   send(ixs: TransactionInstruction[], signers: SolanaSigner[]): Promise<string>;
   refOf(s: SwapView): string;
   balance(pubkey: string): Promise<bigint>;
-  /** One pass of every maker's daemon. */
-  stepMakers(): Promise<string[]>;
+  /** One pass of every maker's daemon; with `only`, over that swap alone (housekeeping left over from earlier swaps, such as a sweep that had to wait for Monero's unlock, is then not part of the answer). */
+  stepMakers(only?: string): Promise<string[]>;
   /** Set the protocol's beta caps (admin), per asset: index 0 SOL, 1 USDC. */
   setCaps(maxSwap: [bigint, bigint], maxOpen: [bigint, bigint], capsOn?: boolean): Promise<void>;
+  /** The admin sets the protocol fee (Amendment 2). A fresh deployment has none. */
+  setFee(feeBps: number): Promise<void>;
   /** The in-test watcher: an HTTP endpoint plus `watcherStep`, stepped by the test. */
   watcher: TestWatcher;
   stop(): Promise<void>;
@@ -416,6 +419,7 @@ export async function startStack(makers: MakerOpts[] = [{ price: (150n * SOL) / 
   await setCaps([100n * SOL, 100_000_000_000n], [10_000n * SOL, 10_000_000_000_000n]);
   const w = { svm, client, usdc, admin, taker, makers: [] as TestMaker[], url: '' } as Stack;
   w.setCaps = setCaps;
+  w.setFee = async (feeBps: number) => void (await send([client.program.setFee(admin.publicKey, feeBps)], [admin]));
   w.now = () => client.chainTime();
   w.warpTo = async (t) => {
     const now = await client.chainTime();
@@ -425,9 +429,9 @@ export async function startStack(makers: MakerOpts[] = [{ price: (150n * SOL) / 
   w.send = send;
   w.refOf = (s) => base58(s.swapRef);
   w.balance = async (pubkey) => (await transport.getAccount(pubkey))?.lamports ?? 0n;
-  w.stepMakers = async () => {
+  w.stepMakers = async (only) => {
     const out: string[] = [];
-    for (const m of w.makers) out.push(...(await m.step()));
+    for (const m of w.makers) out.push(...(await m.step(only)));
     return out;
   };
 

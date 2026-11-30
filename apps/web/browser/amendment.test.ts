@@ -67,6 +67,9 @@ describe('selling XMR to a fresh payout address (11.2)', () => {
     await page.getByText('This address has no USDC account yet').first().waitFor();
     expect(await page.getByTestId('payout').innerText()).toMatch(/whoever sends the claim pays for it: 0\.\d+ SOL of account rent/);
     expect(await page.getByTestId('paid-to').innerText()).toContain(fresh.slice(0, 8));
+    // No protocol fee on a fresh deployment: what the page shows is the whole amount.
+    expect(await page.getByTestId('you-receive').innerText()).toBe('37.50 USDC');
+    expect(await page.getByTestId('protocol-fee').innerText()).toMatch(/^None during the beta\./);
     // The maker can pause this offer: said before the take.
     await page.getByText('This maker can pause the swap for up to 1 d').first().waitFor();
     // The payout is written into the recovery file before the take: this is the file the user saves.
@@ -107,8 +110,11 @@ describe('selling XMR to a fresh payout address (11.2)', () => {
     expect(await w.stepMakers()).toEqual(['1: set_ready']);
     await expect.poll(async () => (await w.client.getSwap(ref))?.state ?? SWAP_STATE.DONE, { timeout: 60_000 }).toBe(SWAP_STATE.DONE);
 
-    // The proceeds (amount − 0.05% fee, with the deposit) are in the fresh address's new account; the taking wallet only got its deposit debited.
-    await expect.poll(() => usdcOf(fresh), { timeout: 30_000 }).toBe(37_500_000n - 18_750n + 375_000n);
+    // Exactly what was shown (37.50 USDC, no fee), with the deposit, is in the fresh address's new account; the taking wallet only got its deposit debited.
+    expect((await w.client.getSwap(ref))?.feeBps ?? 0).toBe(0);
+    await expect.poll(() => usdcOf(fresh), { timeout: 30_000 }).toBe(37_500_000n + 375_000n);
+    expect(await page.locator('#sold-outcome').innerText()).toMatch(/37\.50 USDC and your deposit were paid to the payout address/);
+    expect(await page.locator('#sold-outcome').innerText()).not.toMatch(/fee/i);
     expect((await usdcOf(w.taker.publicKey))!).toBe(takerBefore - 375_000n);
     expect(await w.balance(fresh)).toBe(0n);
     // One wallet signature in all: the take. The claim and the account creation were the session key's.
@@ -152,7 +158,9 @@ describe('selling XMR to a fresh payout address (11.2)', () => {
     await page.getByTestId('swap-page').waitFor();
     const ref = refOf(page);
     const view = (await w.client.getSwap(ref))!;
-    const proceeds = view.amount - (view.amount * 5n) / 10_000n + view.deposit;
+    // What the claim pays, from the fee this swap opened with (none here).
+    const proceeds = view.amount - (view.amount * BigInt(view.feeBps)) / 10_000n + view.deposit;
+    expect(view.feeBps).toBe(0);
 
     expect(await w.stepMakers()).toEqual(['1: funded']);
     const pay = page.getByTestId('pay-xmr');
@@ -386,7 +394,7 @@ describe('the wallet-derived key (11.3)', () => {
     expect(wallet2.messages).toBe(1);
     expect(wallet2.signed).toBe(0);
     await page2.getByTestId('safe-banner').waitFor();
-    expect(await w.stepMakers()).toEqual(['1: claimed']);
+    expect(await w.stepMakers(ref)).toEqual(['1: claimed']);
     expect(errors2).toEqual([]);
     await context2.close();
   });
@@ -451,5 +459,74 @@ describe('the protocol cap (11.1) and the release record (11.5)', () => {
     await shots(page, 'release-panel');
     expect(errors).toEqual([]);
     await context.close();
+  });
+});
+
+describe('the protocol fee (Amendment 2)', () => {
+  it('a sale reviewed at no fee is not taken when the admin raises the fee before the signature: the page shows the new fee and asks again', async () => {
+    const context = await browser.newContext({ acceptDownloads: true });
+    const wallet = await injectWallet(context, w.taker);
+    const page = await context.newPage();
+    const errors = watchErrors(page);
+    const takerBefore = (await usdcOf(w.taker.publicKey))!;
+    try {
+      await page.goto(w.url);
+      await connectWallet(page);
+      await page.getByRole('group', { name: 'Direction' }).getByRole('button', { name: 'Sell XMR' }).click();
+      await page.getByRole('button', { name: 'USDC · Solana' }).click();
+      await page.getByTestId('offer').getByRole('link', { name: 'Sell XMR' }).click();
+      await page.getByLabel('XMR to sell').fill('0.25');
+      await page.getByLabel('Your XMR refund address').fill(await xmr.walletAddress());
+      await expect.poll(() => page.getByTestId('you-receive').innerText()).toBe('37.50 USDC');
+      await saveRecoveryFile(page);
+      await page.getByTestId('lock-button').click();
+      const confirm = page.getByTestId('confirm-lock');
+      expect(await confirm.getByTestId('confirm-fee').innerText()).toMatch(/^Protocol fee: none during the beta\./);
+      await confirm.getByRole('checkbox').check();
+
+      // The admin raises the fee to the ceiling after the review and before the signature.
+      await w.setFee(5);
+      await confirm.getByRole('button', { name: /^Post deposit/ }).click();
+      const changed = page.locator('#fee-changed');
+      await changed.waitFor({ timeout: 30_000 });
+      // Nothing was signed, nothing was opened, nothing moved.
+      expect(wallet.signed).toBe(0);
+      expect((await w.client.listSwapsByTaker(w.taker.publicKey)).filter((s) => s.state === SWAP_STATE.PENDING)).toEqual([]);
+      expect((await usdcOf(w.taker.publicKey))!).toBe(takerBefore);
+      // 37.5 USDC at 0.05% = 0.01875 USDC.
+      expect(await changed.innerText()).toMatch(/The protocol fee was raised while you were reviewing\. Nothing was sent[\s\S]*You agreed to no protocol fee; the fee in force is now 0\.05%\. With it you would receive 37\.48125 USDC \(0\.01875 USDC of fee\) for 0\.25 XMR, and your deposit back\./);
+      expect(await confirm.getByTestId('confirm-fee').innerText()).toMatch(/^Protocol fee: 0\.05%\. You pay it when selling XMR: 0\.01875 USDC is taken out of what you receive\./);
+      await shots(page, 'fee-raised');
+      // The old tick does not stand for the new figures.
+      expect(await confirm.getByRole('checkbox').isChecked()).toBe(false);
+      expect(await confirm.getByRole('button', { name: /^Post deposit/ }).isDisabled()).toBe(true);
+
+      // Asked again and agreed: one signature, and the swap is pinned to the fee that was shown.
+      await confirm.getByRole('checkbox').check();
+      await confirm.getByRole('button', { name: /^Post deposit/ }).click();
+      await page.getByTestId('swap-page').waitFor();
+      const ref = refOf(page);
+      const view = (await w.client.getSwap(ref))!;
+      expect(view.feeBps).toBe(5);
+      expect(wallet.signed).toBe(1);
+
+      // The admin removes the fee again: this swap keeps the fee it opened with, and pays exactly that.
+      await w.setFee(0);
+      expect(await w.stepMakers(ref)).toEqual(['1: funded']);
+      const pay = page.getByTestId('pay-xmr');
+      await pay.waitFor({ timeout: 60_000 });
+      await xmr.pay((await pay.locator('code').first().getAttribute('title'))!, XMR / 4n);
+      await expect.poll(async () => (await w.client.getSwap(ref))!.state, { timeout: 60_000 }).toBe(SWAP_STATE.NOTICED);
+      await xmr.settle(2);
+      await w.warpTo(deadlinesOf('solana', (await w.client.getSwap(ref))!).tReadyMin!);
+      expect(await w.stepMakers(ref)).toEqual(['1: set_ready']);
+      await expect.poll(async () => (await w.client.getSwap(ref))?.state ?? SWAP_STATE.DONE, { timeout: 60_000 }).toBe(SWAP_STATE.DONE);
+      await expect.poll(() => usdcOf(w.taker.publicKey), { timeout: 30_000 }).toBe(takerBefore + 37_500_000n - 18_750n);
+      await expect.poll(() => page.locator('#sold-outcome').innerText(), { timeout: 30_000 }).toMatch(/37\.50 USDC, less the 0\.05% protocol fee this swap opened with \(0\.01875 USDC\), and your deposit are in your wallet\./);
+      expect(errors).toEqual([]);
+    } finally {
+      await w.setFee(0);
+      await context.close();
+    }
   });
 });

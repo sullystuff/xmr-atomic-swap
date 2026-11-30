@@ -172,7 +172,7 @@ export function MakerPage({ pda }: { pda: string }) {
               </tbody>
             </table>
           </div>
-          <p className="text-sm muted">Refunds cost no fee, so a maker trading with itself can inflate approvals and returned deposits cheaply. Completed swaps cost the 0.05% protocol fee, which is why every figure is also shown against them.</p>
+          <p className="text-sm muted">Refunds cost no fee, so a maker trading with itself can inflate approvals and returned deposits cheaply. Only completed swaps can carry a protocol fee (none during the beta), so completed swaps are the figure that is hardest to inflate, which is why every other figure is also shown against them.</p>
         </section>
       </div>
 

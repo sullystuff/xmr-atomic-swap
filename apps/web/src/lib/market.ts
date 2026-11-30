@@ -5,8 +5,9 @@
  * 10); and the reference price the rate is compared with.
  */
 import type { EthQuote } from '@xmrswap/core-wasm';
+import type { ProtocolFee } from '@xmrswap/protocol';
 import { type Address, type AssetCaps, CHAIN_CONSTS, type ChainName, ETH_NATIVE, MARKET_CHAIN, type Market, type Offer, PICONERO_PER_XMR, takerDepthFor } from '@xmrswap/protocol';
-import { type EthereumClient, type LinkMemory, type MakerProfile, type Pricing, type RouterOffer, type SolanaClient, hex, hex0x, listMakerProfiles, listOffers, priceEthQuote, priceOffer, rememberPastLinks, tierValue, verifiedBoardQuotes } from '@xmrswap/sdk';
+import { type EthereumClient, type LinkMemory, type MakerProfile, type Pricing, type RouterOffer, type SolanaClient, formatFeeBps, hex, hex0x, listMakerProfiles, listOffers, priceEthQuote, priceOffer, rememberPastLinks, tierValue, verifiedBoardQuotes } from '@xmrswap/sdk';
 import { ASSET_LABEL, bpsPercent, formatAsset, formatDuration, formatTime } from './format.js';
 import type { Settings } from './settings.js';
 
@@ -41,7 +42,20 @@ export interface OfferRow {
   problem: string | null;
   /** `W_z`: how long a watcher's (or the locker's own) pause can hold the claim back. 0 = this offer accepts no watcher. */
   freezeWindow: number;
-  /** With `caps`, a size the deployment's beta caps refuse throws `CapReached` (not a maker limit). */
+  /**
+   * The protocol fee in force on this offer's chain when the registry was read (Amendment 2), or
+   * `null` when it could not be read. A swap pins the fee in force when it opens.
+   */
+  fee: ProtocolFee | null;
+  /** `problem` is the fee limit and nothing else: a buy-XMR offer whose maker accepts less than the fee in force. */
+  feeBlocked: boolean;
+  /** The highest protocol fee the maker of a buy-XMR offer accepts (it pays the fee there). Not checked when selling. */
+  makerMaxFeeBps: number;
+  /**
+   * With `caps`, a size the deployment's beta caps refuse throws `CapReached` (not a maker limit).
+   * The fee in the result is the one in force (`feeKnown`); when it could not be read it is only the
+   * bound at the ceiling and must never be shown as what a swap pays.
+   */
   price(xmr: bigint, caps?: AssetCaps): Pricing;
   depthFor(xmr: bigint): number;
   source: { offer: Offer } | { quote: EthQuote; sig: Uint8Array; slot: number };
@@ -52,15 +66,25 @@ export const marketOf = (chain: ChainName, asset: string | number): Market => {
   return String(asset).toLowerCase() === ETH_NATIVE ? 'eth' : 'usdc_eth';
 };
 
+/** The maker pays the protocol fee when the taker buys XMR, and this maker's offer does not accept the fee now in force. */
+export const FEE_ABOVE_MAKER_LIMIT = 'Not available: the maker pays the protocol fee on this swap, and its offer does not accept the fee now in force. It can be locked against again when the maker re-posts the offer.';
+
 const PROBLEM_TEXT: Readonly<Record<string, string>> = {
   Paused: 'The maker has paused new swaps.',
   OfferDisabled: 'The maker switched this offer off.',
   OfferStale: 'The maker has not refreshed this offer; it has lapsed.',
   TermsChanged: 'The offer changed since you looked at it.',
   SeqTooOld: 'The offer changed since you looked at it.',
+  FeeAboveMax: FEE_ABOVE_MAKER_LIMIT,
 };
 
-export function solanaRow(pubkey: string, offer: Offer, maker: MakerProfile, problem: string | null): OfferRow {
+/** Why a buy-XMR offer cannot be locked against for its fee limit, with the two figures. */
+export const feeAboveMakerLimitText = (feeBps: number, makerMaxFeeBps: number): string =>
+  `${FEE_ABOVE_MAKER_LIMIT} The fee in force is ${formatFeeBps(feeBps)}; this maker accepts ${makerMaxFeeBps === 0 ? 'none' : `at most ${formatFeeBps(makerMaxFeeBps)}`}.`;
+/** The problem of a buy-XMR row whose maker accepts less than the fee in force (the lock would be refused on-chain with `FeeAboveMax`). */
+const feeProblem = (direction: number, fee: ProtocolFee | null, makerMaxFeeBps: number): string | null => (direction === 0 && fee !== null && fee.feeBps > makerMaxFeeBps ? feeAboveMakerLimitText(fee.feeBps, makerMaxFeeBps) : null);
+
+export function solanaRow(pubkey: string, offer: Offer, maker: MakerProfile, problem: string | null, fee: ProtocolFee | null = null): OfferRow {
   const market = marketOf('solana', offer.asset);
   const direction = offer.direction === 0 ? 0 : 1;
   // Outside window mode a buy starts ACTIVE at once; a sell always waits for the maker's funds.
@@ -84,15 +108,18 @@ export function solanaRow(pubkey: string, offer: Offer, maker: MakerProfile, pro
     capacityXmr: offer.capacityXmr,
     basePrice: offer.prices[0] ?? 0n,
     volume: maker.solana.volume[offer.asset] ?? 0n,
-    problem: problem ? (PROBLEM_TEXT[problem] ?? problem) : null,
+    problem: problem && problem !== 'FeeAboveMax' ? (PROBLEM_TEXT[problem] ?? problem) : feeProblem(direction, fee, offer.maxFeeBps),
     freezeWindow: offer.wZ,
-    price: (xmr, caps) => priceOffer(offer, xmr, caps),
+    fee,
+    feeBlocked: (!problem || problem === 'FeeAboveMax') && feeProblem(direction, fee, offer.maxFeeBps) !== null,
+    makerMaxFeeBps: offer.maxFeeBps,
+    price: (xmr, caps) => priceOffer(offer, xmr, caps, fee?.feeBps),
     depthFor: (xmr) => Number(tierValue(offer.depthAbove, [...offer.depths].map(BigInt), xmr)),
     source: { offer },
   };
 }
 
-export function ethereumRow(maker: MakerProfile, slot: number, quote: EthQuote, sig: Uint8Array, usdc: Address | null, volume: bigint, now: bigint): OfferRow {
+export function ethereumRow(maker: MakerProfile, slot: number, quote: EthQuote, sig: Uint8Array, usdc: Address | null, volume: bigint, now: bigint, fee: ProtocolFee | null = null): OfferRow {
   const token = hex0x(quote.token);
   const market: Market = token === ETH_NATIVE ? 'eth' : 'usdc_eth';
   const left = Number(quote.validUntil - now);
@@ -116,9 +143,12 @@ export function ethereumRow(maker: MakerProfile, slot: number, quote: EthQuote, 
     capacityXmr: quote.maxXmr,
     basePrice: quote.tierPrice[0],
     volume,
-    problem: token !== ETH_NATIVE && usdc !== null && token.toLowerCase() !== usdc.toLowerCase() ? 'This quote names a token the contract does not accept.' : left < 36 ? 'This quote is about to expire.' : null,
+    problem: token !== ETH_NATIVE && usdc !== null && token.toLowerCase() !== usdc.toLowerCase() ? 'This quote names a token the contract does not accept.' : left < 36 ? 'This quote is about to expire.' : feeProblem(quote.direction, fee, quote.maxFeeBps),
     freezeWindow: quote.freezeWindow,
-    price: (xmr, caps) => priceEthQuote(quote, xmr, caps),
+    fee,
+    feeBlocked: !(token !== ETH_NATIVE && usdc !== null && token.toLowerCase() !== usdc.toLowerCase()) && left >= 36 && feeProblem(quote.direction, fee, quote.maxFeeBps) !== null,
+    makerMaxFeeBps: quote.maxFeeBps,
+    price: (xmr, caps) => priceEthQuote(quote, xmr, caps, fee?.feeBps),
     depthFor: (xmr) => priceEthQuote(quote, xmr).depth,
     source: { quote, sig, slot },
   };
@@ -132,6 +162,8 @@ export interface RegistrySnapshot {
   /** The protocol's beta caps per market, read with the offers (SPEC 11.1). Absent = could not be read. */
   caps: Partial<Record<Market, AssetCaps>>;
   now: { solana: bigint; ethereum: bigint | null };
+  /** The protocol fee in force and its ceiling per chain, read from the chain with the offers (Amendment 2). `null` = not read. */
+  fee: { solana: ProtocolFee | null; ethereum: ProtocolFee | null };
 }
 
 /** Read the whole registry: makers with merged history, every Solana offer, every verified Ethereum quote. */
@@ -158,9 +190,23 @@ export async function readRegistry(solana: SolanaClient, ethereum: EthereumClien
       }
     }
   }
+  // The fee in force is read from the chain, never assumed. Unreadable: sell offers cannot be priced and say so.
+  const fee: RegistrySnapshot['fee'] = { solana: null, ethereum: null };
+  try {
+    fee.solana = await solana.getFee();
+  } catch {
+    fee.solana = null;
+  }
+  if (eth) {
+    try {
+      fee.ethereum = await eth.getFee('latest');
+    } catch {
+      fee.ethereum = null;
+    }
+  }
   const makers = await listMakerProfiles(solana, eth, clock, memory);
   const rows: OfferRow[] = [];
-  for (const asset of [0, 1]) for (const direction of [0, 1]) for (const o of await listOffers(solana, makers, { asset, direction }, nowSol)) rows.push(solanaRow(o.pubkey, o.offer, o.maker, o.problem));
+  for (const asset of [0, 1]) for (const direction of [0, 1]) for (const o of await listOffers(solana, makers, { asset, direction }, nowSol)) rows.push(solanaRow(o.pubkey, o.offer, o.maker, o.problem, fee.solana));
   const discarded: RegistrySnapshot['discarded'] = [];
   if (eth && nowEth !== null && /^0x[0-9a-fA-F]{40}$/.test(settings.contract)) {
     const d = { chainId: settings.ethereumChainId, contract: settings.contract as Address };
@@ -181,7 +227,7 @@ export async function readRegistry(solana: SolanaClient, ethereum: EthereumClien
         } catch {
           volume = 0n;
         }
-        rows.push(ethereumRow(m, q.slot, q.quote, q.sig, usdc, volume, nowEth));
+        rows.push(ethereumRow(m, q.slot, q.quote, q.sig, usdc, volume, nowEth, fee.ethereum));
       }
     }
   }
@@ -200,7 +246,7 @@ export async function readRegistry(solana: SolanaClient, ethereum: EthereumClien
       // as above
     }
   }
-  return { makers, rows, discarded, caps, now: { solana: nowSol, ethereum: nowEth } };
+  return { makers, rows, discarded, caps, now: { solana: nowSol, ethereum: nowEth }, fee };
 }
 
 export interface OfferFilter {
@@ -281,6 +327,9 @@ export function routerOffer(r: OfferRow, caps?: AssetCaps): RouterOffer {
     faultRate: rep.perCompleted.faults,
     price: (xmr) => r.price(xmr),
     ...(caps ? { caps, capsKey: r.market } : {}),
+    // A leg is a buy: the maker pays the fee, and a lock above its limit is refused. The router leaves such an offer out.
+    maxFeeBps: r.makerMaxFeeBps,
+    ...(r.fee ? { feeBps: r.fee.feeBps } : {}),
   };
 }
 

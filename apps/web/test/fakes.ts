@@ -26,7 +26,7 @@ import {
   seedSigner,
   takerSwapKeys,
 } from '@xmrswap/sdk';
-import type { Maker, Offer } from '@xmrswap/protocol';
+import type { Maker, Offer, ProtocolFee } from '@xmrswap/protocol';
 import type { GuardEnv } from '../src/lib/guard.js';
 import { type OfferRow, solanaRow } from '../src/lib/market.js';
 import type { CallDecision, ChainPort, MoneroPort, TxStatus } from '../src/lib/ports.js';
@@ -53,6 +53,8 @@ export interface LockOpts {
   seed?: Uint8Array;
   nonce?: Uint8Array;
   swapRef?: Uint8Array;
+  /** The payer's fee limit: the offer's (buy) or the taker's argument (sell). Default: any fee up to the ceiling. */
+  maxFeeBps?: number;
   makerPda?: string;
   chain?: ChainName;
   /** Direction B: the payout address (default: the taker). */
@@ -77,6 +79,8 @@ export class ModelChain implements ChainPort {
   payoutBlocked = false;
   /** Make every `exec` fail until cleared. */
   failAlways: Error | null = null;
+  /** The protocol fee in force on this chain, basis points: none, as on a fresh deployment. The admin can change it at any time. */
+  feeBps = 0;
   /** Transactions the page actually tried to send (after any wallet gate), failed or not. */
   attempts = 0;
   private counter = 0;
@@ -139,7 +143,8 @@ export class ModelChain implements ChainPort {
     const nonce = o.nonce ?? new Uint8Array(16).fill(++this.counter);
     const keys = takerSwapKeys(o.seed ?? TAKER_SEED, this.chain, nonce);
     const args = { xmr, offerMode: o.mode ?? 0, approval: false, amount, ...(this.chain === 'ethereum' ? { wA: o.wA ?? 120, wN: 1800, dC: o.dC ?? 10_800, wC: 5400 } : { wA: o.wA ?? 60, wN: 600, dC: o.dC ?? 3600, wC: 1800 }), wF: 604_800, depth: o.depth ?? 2, depBps: o.depBps ?? 100, wZ: o.wZ ?? 0, ...(direction === 1 ? { payout: o.payout && o.payout !== TAKER ? ('other' as const) : ('taker' as const) } : {}), ...(o.watcher ? { watcher: true } : {}) };
-    const fx = apply(this.chain, NO_SWAP, { name: direction === 0 ? 'lock' : 'take', args }, 'taker', this.now_);
+    // The open pins the fee in force and is refused above the payer's limit (Amendment 2).
+    const fx = apply(this.chain, NO_SWAP, { name: direction === 0 ? 'lock' : 'take', args: { ...args, ...(o.maxFeeBps !== undefined ? { maxFeeBps: o.maxFeeBps } : {}) } }, 'taker', this.now_, { ...machine.ENV_OK, feeBps: this.feeBps });
     const swapRef = o.swapRef ?? new Uint8Array(32).fill(200 + this.counter);
     const share = fx.swap.state === SWAP_STATE.ACTIVE ? this.newShare() : null;
     const view: SwapView = {
@@ -380,6 +385,7 @@ export function offer(maker: string, o: Partial<Offer> & { price?: bigint } = {}
     wC: 1800,
     wF: 604_800,
     wZ: 0,
+    maxFeeBps: FEE_CEILING,
     termsHash: zero32(),
     poolFilled: 0xff,
     poolUsed: 0,
@@ -389,9 +395,14 @@ export function offer(maker: string, o: Partial<Offer> & { price?: bigint } = {}
   };
 }
 
-export function row(n: number, o: Partial<Offer> & { price?: bigint } = {}, m: Parameters<typeof makerRecord>[1] = {}): OfferRow {
+/** The ceiling of the protocol fee in these tests: what the model's chains report. */
+export const FEE_CEILING = 5;
+/** A fresh deployment: no fee. */
+export const NO_FEE: ProtocolFee = { feeBps: 0, maxFeeBps: FEE_CEILING };
+
+export function row(n: number, o: Partial<Offer> & { price?: bigint } = {}, m: Parameters<typeof makerRecord>[1] = {}, fee: ProtocolFee | null = NO_FEE): OfferRow {
   const p = profile(n, m);
-  return solanaRow(pda(n + 50), offer(p.pda, o), p, null);
+  return solanaRow(pda(n + 50), offer(p.pda, o), p, null, fee);
 }
 
 // ------------------------------------------------------------------ browser environment for the guard

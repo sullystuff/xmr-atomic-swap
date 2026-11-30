@@ -23,6 +23,15 @@ export interface ConfirmLockProps {
   now: bigint;
   warnings: OfferWarning[];
   large?: boolean;
+  /** The protocol fee statement for this swap, as on the review screen. */
+  fee?: string;
+  /**
+   * What the user is agreeing to beyond the tab warning (the fee, for a sale). When it changes while
+   * the dialog is open the box is unticked: a new figure is never confirmed by an old tick.
+   */
+  reviewKey?: string;
+  /** The figures changed since the box was ticked (the fee was raised): said above the box, before asking again. */
+  changed?: { title: string; text: string } | null;
   busy: boolean;
   error: string | null;
   onConfirm: () => void;
@@ -35,6 +44,9 @@ export function ConfirmLock(p: ConfirmLockProps) {
   useEffect(() => {
     if (!p.open) setTicked(false);
   }, [p.open]);
+  useEffect(() => {
+    setTicked(false);
+  }, [p.reviewKey, p.changed?.text]);
   return (
     <FullscreenDialog open={p.open} onClose={p.onClose} labelledBy={h}>
       <div className="mx-auto grid max-w-3xl grid-cols-[minmax(0,1fr)] gap-8 px-4 py-8 sm:py-14" data-testid="confirm-lock">
@@ -74,6 +86,16 @@ export function ConfirmLock(p: ConfirmLockProps) {
               </Notice>
             ))}
           </div>
+        ) : null}
+        {p.fee ? (
+          <p className="prose-w" data-testid="confirm-fee">
+            {p.fee}
+          </p>
+        ) : null}
+        {p.changed ? (
+          <Notice kind="warn" title={p.changed.title} role="alert" id="fee-changed">
+            {p.changed.text}
+          </Notice>
         ) : null}
         <label className="check">
           <input type="checkbox" checked={ticked} onChange={(e) => setTicked(e.target.checked)} />

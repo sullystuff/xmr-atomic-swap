@@ -130,7 +130,7 @@ describe('sell XMR for USDC in the browser (H-B)', () => {
     await page.getByTestId('offer').getByRole('link', { name: 'Sell XMR' }).click();
     await page.getByLabel('XMR to sell').fill('0.25');
     await page.getByLabel('Your XMR refund address').fill(await xmr.walletAddress());
-    await expect.poll(() => page.getByTestId('you-receive').innerText()).toBe('37.48 USDC');
+    await expect.poll(() => page.getByTestId('you-receive').innerText()).toBe('37.50 USDC');
     await page.getByText(/You pay XMR from your own wallet/).first().waitFor();
     await page.getByText(/USDC can be frozen by its issuer/).first().waitFor();
     await saveRecoveryFile(page);
@@ -166,8 +166,8 @@ describe('sell XMR for USDC in the browser (H-B)', () => {
     await page.getByText('Complete', { exact: true }).first().waitFor({ timeout: 60_000 });
     const done = (await w.client.getSwap(ref))!;
     expect(done).toMatchObject({ state: SWAP_STATE.DONE, outcome: COUNTER.completed });
-    // amount − 0.05% fee; the deposit came back with it.
-    expect((await usdcOf(w.taker.publicKey)) - before).toBe(37_500_000n - 18_750n);
+    // No fee on a fresh deployment: the whole amount; the deposit came back with it.
+    expect((await usdcOf(w.taker.publicKey)) - before).toBe(37_500_000n);
     expect(wallet.signed).toBe(1);
     expect(errors).toEqual([]);
     await context.close();

@@ -1,8 +1,9 @@
 /** One swap in progress: what state the money is in, the next deadline, and what the tab is doing about it. */
 import { B_ADDRESS_MIN_LEFT_SECS, MONERO_LOCK_WINDOW, type Market, SWAP_STATE } from '@xmrswap/protocol';
-import { type Refusal, deadlinesOf, endedInClaim, endedInRefund, hex } from '@xmrswap/sdk';
+import { type Refusal, type SwapView, deadlinesOf, endedInClaim, endedInRefund, hex } from '@xmrswap/sdk';
 import { useState } from 'react';
 import type { Tracked } from '../lib/engine.js';
+import { soldSum } from '../lib/fee.js';
 import { type Proceeds, proceedsOf } from '../lib/outcome.js';
 import { ASSET_LABEL, CHAIN_LABEL, formatAsset, formatDuration, formatTime, formatXmrAmount, looksLikeXmrAddress } from '../lib/format.js';
 import { marketOf } from '../lib/market.js';
@@ -22,9 +23,14 @@ interface Step {
 }
 
 /** Where the proceeds of a claimed sell-XMR swap are, for this swap: never "in your wallet" unless they are. */
-function SoldOutcome({ p, amount, market }: { p: Proceeds; amount: bigint; market: Market }) {
+function SoldOutcome({ p, s, amount, market, notedFeeBps }: { p: Proceeds; s: SwapView | null; amount: bigint; market: Market; notedFeeBps?: number | undefined }) {
   const asset = ASSET_LABEL[market];
-  const sum = `${formatAsset(amount, market)} ${asset}, less the 0.05% protocol fee, and your deposit`;
+  // The figures of this swap come from the fee it opened with. With the account closed that fee is no longer readable, and no fee is claimed either way.
+  const sum = s
+    ? soldSum(s, market).text
+    : notedFeeBps !== undefined
+      ? soldSum({ direction: 1, amount, deposit: 0n, feeBps: notedFeeBps }, market).text
+      : `${formatAsset(amount, market)} ${asset}, less the protocol fee this swap opened with (if it had one), and your deposit`;
   if (p.where === 'wallet')
     return (
       <Notice kind="safe" title="Complete" id="sold-outcome">
@@ -635,7 +641,7 @@ export function SwapPage({ swapRef }: { swapRef: string }) {
           <SweepStatus t={t} />
         </section>
       ) : null}
-      {!buying && claimed ? <SoldOutcome p={proceedsOf(s, t.note.payout)} amount={amount} market={market} /> : null}
+      {!buying && claimed ? <SoldOutcome p={proceedsOf(s, t.note.payout)} s={s} amount={amount} market={market} notedFeeBps={t.note.feeBps} /> : null}
 
       {asked ? (
         <section className="grid gap-3" aria-label="Your request" data-testid="request-outcome" data-refused={refusal ?? ''}>

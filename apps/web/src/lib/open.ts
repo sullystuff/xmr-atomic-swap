@@ -22,6 +22,9 @@ import {
   hex0x,
   leafArgument,
   newSwapNonce,
+  FeeAboveMax,
+  formatFeeBps,
+  isFeeAboveMax,
   offerProblem,
   pickLeaf,
   planEthereumOpen,
@@ -34,11 +37,40 @@ import {
 } from '@xmrswap/sdk';
 import { encodeFunctionData, erc20Abi } from 'viem';
 import { capErrorText } from './caps.js';
-import type { OfferRow, UpgradeStatus } from './market.js';
+import { FEE_ABOVE_MAKER_LIMIT, type OfferRow, type UpgradeStatus, feeAboveMakerLimitText } from './market.js';
 import type { EthereumPort, SolanaPort } from './ports.js';
 import { type Settings, relayUrlOf } from './settings.js';
 
 export class OpenRefused extends Error {}
+
+/**
+ * The open was refused for the protocol fee (Amendment 2, `FeeAboveMax`): the fee in force is above
+ * what the fee's payer accepted. Selling XMR the payer is the taker and its limit is the fee shown
+ * on the review screen, so this means the fee was raised between review and signing: nothing was
+ * sent, and the page shows the new fee and asks again. Buying, the payer is the maker.
+ */
+export class FeeRefused extends OpenRefused {
+  constructor(
+    readonly payer: 'maker' | 'taker',
+    /** The fee now in force, when known. */
+    readonly feeBps: number | null,
+    /** The payer's limit: the fee the taker reviewed, or the maker's offer limit. */
+    readonly maxFeeBps: number | null,
+  ) {
+    super(
+      payer === 'taker'
+        ? `The protocol fee was raised while you were reviewing${feeBps !== null && maxFeeBps !== null ? `: it is now ${formatFeeBps(feeBps)}, and you agreed to ${maxFeeBps === 0 ? 'none' : formatFeeBps(maxFeeBps)}` : ''}. Nothing was sent. Review the new figures and confirm again.`
+        : `${feeBps !== null && maxFeeBps !== null ? feeAboveMakerLimitText(feeBps, maxFeeBps) : FEE_ABOVE_MAKER_LIMIT} Nothing was locked.`,
+    );
+  }
+}
+/** Turn the SDK's or the chain's fee refusal into `FeeRefused`; `null` for anything else. */
+export function feeRefusal(e: unknown, direction: number, reviewed: { feeBps?: number | null; maxFeeBps?: number | null } = {}): FeeRefused | null {
+  if (e instanceof FeeRefused) return e;
+  if (!isFeeAboveMax(e)) return null;
+  const x = e instanceof FeeAboveMax ? e : null;
+  return new FeeRefused(direction === 0 ? 'maker' : 'taker', x?.feeBps ?? reviewed.feeBps ?? null, x?.maxFeeBps ?? reviewed.maxFeeBps ?? null);
+}
 
 const PROBLEM: Readonly<Record<string, string>> = {
   Paused: 'The maker paused new swaps a moment ago. Nothing was locked.',
@@ -46,6 +78,7 @@ const PROBLEM: Readonly<Record<string, string>> = {
   OfferStale: 'This offer lapsed: the maker has not refreshed it. Nothing was locked.',
   TermsChanged: 'The maker changed the terms of this offer after you reviewed them. Nothing was locked; review the new terms.',
   SeqTooOld: 'The maker changed this offer after you reviewed it. Nothing was locked; review it again.',
+  FeeAboveMax: `${FEE_ABOVE_MAKER_LIMIT} Nothing was locked.`,
 };
 
 export interface SolanaLeg {
@@ -59,6 +92,8 @@ export interface SolanaLeg {
   watcher?: string | null;
   /** A nonce reserved beforehand, so the swap's reference was known (and written to the recovery file) before this open. Never reused. */
   swapNonce?: Uint8Array;
+  /** Direction B: the protocol fee shown on the review screen, in basis points. It is the taker's limit: a higher fee in force refuses the take. */
+  maxFeeBps?: number;
 }
 
 /** Build the open plans of a set of Solana legs against the offers and the caps as they stand now, refusing any whose terms changed since review. */
@@ -67,6 +102,8 @@ export async function planSolanaLegs(client: SolanaClient, taker: string, seed: 
   const rent0 = await client.transport.getMinimumBalanceForRentExemption(0);
   // The caps are read at the state the open executes on, and shared by the legs of this wave.
   const caps = new Map<number, AssetCaps>();
+  // The fee in force, read at the state the open executes on (never assumed, never taken from the review screen).
+  const fee = await client.getFee();
   const plans = [];
   for (const leg of legs) {
     if (!('offer' in leg.row.source)) throw new OpenRefused('Not a Solana offer.');
@@ -75,7 +112,8 @@ export async function planSolanaLegs(client: SolanaClient, taker: string, seed: 
     const maker = await client.getMaker(makerPda);
     const offer = await client.getOffer(makerPda, reviewed.asset, reviewed.direction);
     if (!maker || !offer) throw new OpenRefused('This offer is gone from the registry. Nothing was locked.');
-    const problem = offerProblem(offer, maker, now, { termsHash: reviewed.termsHash });
+    const problem = offerProblem(offer, maker, now, { termsHash: reviewed.termsHash, feeBps: fee.feeBps });
+    if (problem === 'FeeAboveMax') throw new FeeRefused('maker', fee.feeBps, offer.maxFeeBps);
     if (problem) throw new OpenRefused(PROBLEM[problem] ?? `The offer cannot be locked against (${problem}). Nothing was locked.`);
     const approval = approvals(makerPda);
     if (offer.mode === 2 && !approval) throw new OpenRefused('This maker only accepts takers it approved in advance. Ask for an approval on the maker page first. Nothing was locked.');
@@ -98,8 +136,13 @@ export async function planSolanaLegs(client: SolanaClient, taker: string, seed: 
         ...(leg.payoutTokenRent ? { payoutTokenRent: leg.payoutTokenRent } : {}),
         ...(leg.watcher ? { watcher: leg.watcher } : {}),
         ...(leg.swapNonce ? { swapNonce: leg.swapNonce } : {}),
+        fee,
+        // Selling, the taker pays the fee: its limit is exactly what it reviewed, so a raise is refused, not absorbed.
+        ...(offer.direction === 1 ? { maxFeeBps: leg.maxFeeBps ?? fee.feeBps } : {}),
       });
     } catch (e) {
+      const refused = feeRefusal(e, offer.direction, { feeBps: fee.feeBps, maxFeeBps: offer.direction === 1 ? (leg.maxFeeBps ?? null) : offer.maxFeeBps });
+      if (refused) throw refused;
       const text = capErrorText(e, caps.get(offer.asset), leg.row.market, leg.row.direction);
       if (text) throw new OpenRefused(text);
       throw e;
@@ -126,7 +169,10 @@ export async function openSolanaWave(port: SolanaPort, taker: string, seed: Uint
       for (const i of group) opened[i] = await port.client.getSwap(plans[i]!.swapPda);
     } catch (e) {
       // The chain's own cap refusal (the caps moved between the plan and the transaction) is said as what it is.
-      for (const i of group) errors[i] = capErrorText(e, undefined, legs[i]!.row.market, legs[i]!.row.direction) ?? (e instanceof Error ? e.message : String(e));
+      // The chain's own refusal (the fee or the caps moved between the plan and the transaction) is said as what it is.
+      for (const i of group) errors[i] = feeRefusal(e, legs[i]!.row.direction, { maxFeeBps: legs[i]!.maxFeeBps ?? null })?.message ?? capErrorText(e, undefined, legs[i]!.row.market, legs[i]!.row.direction) ?? (e instanceof Error ? e.message : String(e));
+      // A single swap: the caller shows the new fee and asks again, so it gets the refusal itself.
+      if (legs.length === 1 && isFeeAboveMax(e)) throw feeRefusal(e, legs[group[0]!]!.row.direction, { maxFeeBps: legs[group[0]!]!.maxFeeBps ?? null })!;
     }
   }
   return { opened, errors };
@@ -146,7 +192,7 @@ export function makerHttp(maker: OfferRow['maker'], settings: Settings): MakerHt
 
 export const NO_BLOB_ROUTE = 'Ethereum swaps need the maker\'s key proofs, which are too large for any chain. Neither the relay nor a direct route to this maker\'s endpoint is available in the current connection mode, so nothing can be locked. Switch to a relay mode in Settings.';
 
-export async function openEthereum(port: EthereumPort, taker: Address, seed: Uint8Array, row: OfferRow, xmr: bigint, slippageBps: number, settings: Settings, extra: { payout?: string; watcher?: string | null; swapNonce?: Uint8Array } = {}): Promise<SwapView> {
+export async function openEthereum(port: EthereumPort, taker: Address, seed: Uint8Array, row: OfferRow, xmr: bigint, slippageBps: number, settings: Settings, extra: { payout?: string; watcher?: string | null; swapNonce?: Uint8Array; maxFeeBps?: number } = {}): Promise<SwapView> {
   if (!('quote' in row.source)) throw new OpenRefused('Not an Ethereum quote.');
   const { quote, sig } = row.source;
   const client: EthereumClient = port.client;
@@ -157,7 +203,10 @@ export async function openEthereum(port: EthereumPort, taker: Address, seed: Uin
   const now = await client.chainTime('latest');
   const rec = row.maker.ethereum.record;
   const cancelled = await client.isQuoteCancelled(row.maker.ethereum.address, quote.quoteId, 'latest');
-  const problem = await ethQuoteProblem(d, quote, sig, { operator: rec.operator, quoteEpoch: rec.quoteEpoch, approvalEpoch: rec.approvalEpoch, paused: rec.paused }, { now, direction: row.direction, sender: taker, cancelled });
+  // The fee in force, read at the state the open executes on.
+  const fee = await client.getFee('latest');
+  const problem = await ethQuoteProblem(d, quote, sig, { operator: rec.operator, quoteEpoch: rec.quoteEpoch, approvalEpoch: rec.approvalEpoch, paused: rec.paused }, { now, direction: row.direction, sender: taker, cancelled, feeBps: fee.feeBps });
+  if (problem === 'FeeAboveMax') throw new FeeRefused('maker', fee.feeBps, quote.maxFeeBps);
   if (problem) throw new OpenRefused(`This quote can no longer be used (${problem}). Nothing was locked; refresh the offers.`);
 
   const swapNonce = extra.swapNonce ?? newSwapNonce();
@@ -177,8 +226,10 @@ export async function openEthereum(port: EthereumPort, taker: Address, seed: Uin
   const caps = await client.capsOf(token0, 'latest');
   let plan;
   try {
-    plan = planEthereumOpen({ contract: client.contract, taker, quote, sig, maker: { encKeyVersion: row.maker.solana.encKeyVersion, encKey: row.maker.solana.encKey }, seed, swapNonce, xmr, slippageBps, sessionBudget, caps, ...(leaf ? { leaf } : {}), ...(extra.payout ? { payout: extra.payout as Address } : {}), ...(extra.watcher ? { watcher: extra.watcher as Address } : {}) });
+    plan = planEthereumOpen({ contract: client.contract, taker, quote, sig, maker: { encKeyVersion: row.maker.solana.encKeyVersion, encKey: row.maker.solana.encKey }, seed, swapNonce, xmr, slippageBps, sessionBudget, caps, ...(leaf ? { leaf } : {}), ...(extra.payout ? { payout: extra.payout as Address } : {}), ...(extra.watcher ? { watcher: extra.watcher as Address } : {}), fee, ...(row.direction === 1 ? { maxFeeBps: extra.maxFeeBps ?? fee.feeBps } : {}) });
   } catch (e) {
+    const refused = feeRefusal(e, row.direction, { feeBps: fee.feeBps, maxFeeBps: row.direction === 1 ? (extra.maxFeeBps ?? null) : quote.maxFeeBps });
+    if (refused) throw refused;
     const text = capErrorText(e, caps, row.market, row.direction);
     if (text) throw new OpenRefused(text);
     throw e;
@@ -189,7 +240,14 @@ export async function openEthereum(port: EthereumPort, taker: Address, seed: Uin
     const allowanceHex = (await client.transport.request({ method: 'eth_call', params: [{ to: token, data: encodeFunctionData({ abi: erc20Abi, functionName: 'allowance', args: [taker, client.contract.address] }) }, 'latest'] })) as string;
     if (BigInt(allowanceHex) < need) await port.sendWithWallet({ to: token, data: encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [client.contract.address, need] }), value: 0n });
   }
-  await port.sendWithWallet(plan.call);
+  try {
+    await port.sendWithWallet(plan.call);
+  } catch (e) {
+    // The fee was raised between the plan and the transaction: the simulation refuses it and nothing is sent.
+    const refused = feeRefusal(e, row.direction, { maxFeeBps: plan.maxFeeBps });
+    if (refused) throw refused;
+    throw e;
+  }
   const view = await client.getSwap(plan.swapId, 'latest', true);
   if (!view) throw new Error('The lock was sent but the swap cannot be read yet. Open Activity: it will appear there.');
   return view;

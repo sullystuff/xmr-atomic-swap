@@ -1,6 +1,8 @@
 /** "Checking it works": what the page can reach, whether the Monero nodes agree, and whether the contracts can still be upgraded. */
 import { PROGRAM_HASH, PROGRAM_ID } from '@xmrswap/protocol';
-import { useEffect, useState } from 'react';
+import { formatFeeBps } from '@xmrswap/sdk';
+import { Fragment, useEffect, useState } from 'react';
+import { CHAIN_LABEL } from '../lib/format.js';
 import { type Check, runStatus } from '../lib/status.js';
 import { href, useApp, useEngine, useGuard, useObs } from '../ui/hooks.js';
 import { Icon, Notice, SkeletonRows } from '../ui/kit.js';
@@ -168,6 +170,28 @@ export function StatusPage() {
           </ul>
         </>
       )}
+
+      <section className="grid gap-3" aria-labelledby="fee-h" data-testid="fee-status">
+        <h2 id="fee-h">Protocol fee</h2>
+        <p className="muted prose-w">Read from each chain with the offers. The claimer pays it out of what it receives: the maker when you buy XMR, you when you sell XMR. A swap keeps the fee it opened with.</p>
+        <dl className="kv">
+          {(['solana', 'ethereum'] as const).map((c) => {
+            const fee = registry.snapshot?.fee[c] ?? null;
+            return (
+              <Fragment key={c}>
+                <dt>{CHAIN_LABEL[c]}</dt>
+                <dd data-testid={`fee-${c}`}>
+                  {fee
+                    ? `${fee.feeBps === 0 ? 'None in force (none during the beta)' : `${formatFeeBps(fee.feeBps)} in force`}. Ceiling: ${formatFeeBps(fee.maxFeeBps)}, the most the protocol's admin can set.`
+                    : c === 'ethereum' && !settings.ethereumRpc
+                      ? 'Not read: no Ethereum RPC is set.'
+                      : 'Not read from the chain yet.'}
+                </dd>
+              </Fragment>
+            );
+          })}
+        </dl>
+      </section>
 
       <ReleasePanel />
 

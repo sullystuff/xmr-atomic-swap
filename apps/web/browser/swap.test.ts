@@ -52,6 +52,10 @@ describe('buy XMR with SOL in the browser (H-A, U-1)', () => {
     await page.getByLabel('XMR to buy').fill('0.5');
     await page.getByLabel('Your XMR address').fill(destination);
     await expect.poll(() => page.getByTestId('you-pay').innerText()).toBe('0.75 SOL');
+    // The fee is read from the chain: a fresh deployment has none, and the page says so where the user decides.
+    expect(await w.client.getFee()).toEqual({ feeBps: 0, maxFeeBps: 5 });
+    expect(await page.getByTestId('protocol-fee').innerText()).toBe("None during the beta. The protocol's admin can set up to 0.05%; a swap keeps the fee it opened with.");
+    const treasuryBefore = await w.balance(w.client.program.treasury.toBase58());
     // Offer-specific warnings are on the page before any lock: claim delay, deposit, upgrade status.
     await text(page, /After 1 h the maker can take your payment even if you have not confirmed/).waitFor();
     await text(page, /up to 0\.0075 SOL can be withheld for up to 60 days and half of it lost/).waitFor();
@@ -113,7 +117,9 @@ describe('buy XMR with SOL in the browser (H-A, U-1)', () => {
     // ---- the maker claims; the XMR is ours but not spendable before 10 blocks
     expect(await w.stepMakers()).toEqual(['1: claimed']);
     await text(page, /The XMR is yours, spendable in \d+ blocks?/).waitFor({ timeout: 60_000 });
-    expect(await w.balance(maker.payout.publicKey)).toBe(payoutBefore + (75n * SOL) / 100n - (75n * SOL) / 100n / 2000n);
+    // No fee: the maker received exactly what the taker was shown and locked, and the treasury received nothing.
+    expect(await w.balance(maker.payout.publicKey)).toBe(payoutBefore + (75n * SOL) / 100n);
+    expect(await w.balance(w.client.program.treasury.toBase58())).toBe(treasuryBefore);
     await xmr.settle(9);
     await text(page, /Sweep sent, waiting for a block/).waitFor({ timeout: 120_000 });
     await xmr.settle(1);

@@ -47,7 +47,7 @@ import { Engine, type EngineState, type SwapNote, type Tracked } from './engine.
 import { Guard, type GuardEnv } from './guard.js';
 import { Inbox, type ReplyKey, type Thread } from './inbox.js';
 import { type OfferRow, type RegistrySnapshot, type UpgradeStatus, marketOf, readRegistry } from './market.js';
-import { OpenRefused, type ProofResult, checkFundedShare, ethereumSessionBudget, ethereumUpgradeStatus, makerHttp, openEthereum, openSolanaWave, solanaUpgradeStatus } from './open.js';
+import { FeeRefused, OpenRefused, type ProofResult, feeRefusal, checkFundedShare, ethereumSessionBudget, ethereumUpgradeStatus, makerHttp, openEthereum, openSolanaWave, solanaUpgradeStatus } from './open.js';
 import { type Order, type OrderLeg, nextWave, orderProgress, planOrder, stalledMakers } from './orders.js';
 import { type ChainPort, EthereumPort, type EthereumWallet, type MoneroPort, SolanaPort, type SolanaWallet, httpEthTransport, moneroPort, swapRefOf } from './ports.js';
 import { type Safety, safetyOf } from './safety.js';
@@ -95,6 +95,8 @@ export interface LegRequest {
   watcher?: string | null;
   /** The nonce reserved when the payout was written to the recovery file. */
   swapNonce?: Uint8Array;
+  /** Selling: the protocol fee the user reviewed, in basis points; the take is refused on-chain above it. */
+  maxFeeBps?: number;
 }
 
 /** The page's verdict on a payout address (SPEC 11.2). */
@@ -423,9 +425,11 @@ export class App {
     const errors: (string | null)[] = [];
     for (const leg of legs) {
       try {
-        opened.push(await openEthereum(port, w.ethereum.address, seed, leg.row, leg.xmr, slippageBps, this.settings.get(), { ...(leg.payout ? { payout: leg.payout } : {}), ...(leg.watcher ? { watcher: leg.watcher } : {}), ...(leg.swapNonce ? { swapNonce: leg.swapNonce } : {}) }));
+        opened.push(await openEthereum(port, w.ethereum.address, seed, leg.row, leg.xmr, slippageBps, this.settings.get(), { ...(leg.payout ? { payout: leg.payout } : {}), ...(leg.watcher ? { watcher: leg.watcher } : {}), ...(leg.swapNonce ? { swapNonce: leg.swapNonce } : {}), ...(leg.maxFeeBps !== undefined ? { maxFeeBps: leg.maxFeeBps } : {}) }));
         errors.push(null);
       } catch (e) {
+        // A single swap refused for the fee: the caller shows the new fee and asks again.
+        if (legs.length === 1 && e instanceof FeeRefused) throw e;
         opened.push(null);
         errors.push(message(e));
       }
@@ -464,17 +468,25 @@ export class App {
    * names where the proceeds go (default: the taking wallet); buying, `watcher` names a watcher the
    * user chose. Returns the swap's reference.
    */
-  async openSwap(a: { row: OfferRow; xmr: bigint; destination: string; acknowledged: boolean; slippageBps?: number; payout?: string; payoutTokenRent?: bigint; watcher?: WatcherNote }): Promise<string> {
+  async openSwap(a: { row: OfferRow; xmr: bigint; destination: string; acknowledged: boolean; slippageBps?: number; payout?: string; payoutTokenRent?: bigint; watcher?: WatcherNote; maxFeeBps?: number }): Promise<string> {
     // The payout is in the recovery file before the take: a note made only now leaves the file unsaved, and the gate below refuses.
     if (a.row.direction === 1) this.reservePayout(a.row, a.payout ?? null);
     this.assertMayLock(a.acknowledged);
     if (this.programBuild.get()?.status === 'mismatch') throw new OpenRefused(PROGRAM_MISMATCH);
     if (a.watcher && a.row.freezeWindow === 0) throw new OpenRefused('This offer accepts no watcher. Nothing was locked.');
-    const leg: LegRequest = { row: a.row, xmr: a.xmr, ...(a.row.direction === 1 && a.payout ? { payout: a.payout } : {}), ...(a.payoutTokenRent ? { payoutTokenRent: a.payoutTokenRent } : {}), ...(a.row.direction === 0 && a.watcher ? { watcher: a.watcher.address } : {}), ...(a.row.direction === 1 && this.reservation ? { swapNonce: this.reservation.nonce } : {}) };
+    const leg: LegRequest = { row: a.row, xmr: a.xmr, ...(a.row.direction === 1 && a.payout ? { payout: a.payout } : {}), ...(a.payoutTokenRent ? { payoutTokenRent: a.payoutTokenRent } : {}), ...(a.row.direction === 0 && a.watcher ? { watcher: a.watcher.address } : {}), ...(a.row.direction === 1 && this.reservation ? { swapNonce: this.reservation.nonce } : {}), ...(a.row.direction === 1 && a.maxFeeBps !== undefined ? { maxFeeBps: a.maxFeeBps } : {}) };
+    // Selling, the taker pays the protocol fee: the fee reviewed is its limit, and a take without one is never built.
+    if (a.row.direction === 1 && a.maxFeeBps === undefined) throw new OpenRefused('The protocol fee could not be read from the chain, so what you would receive is not known. Nothing was sent.');
     let r: OpenResult;
     try {
       r = await this.openLegs([leg], [[0]], a.slippageBps ?? 0);
     } catch (e) {
+      // The fee moved: never retried silently. The offers and the fee are read again so the page can show the new figures.
+      const fee = feeRefusal(e, a.row.direction, { maxFeeBps: a.maxFeeBps ?? null });
+      if (fee) {
+        await this.refreshRegistry();
+        throw fee;
+      }
       const cap = capErrorText(e, this.registry.get().snapshot?.caps[a.row.market], a.row.market, a.row.direction);
       throw cap ? new OpenRefused(cap) : e;
     }

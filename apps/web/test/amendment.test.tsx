@@ -403,7 +403,7 @@ describe('11.2 fresh payout address when selling XMR', () => {
     expect(rig.chain.calls.at(-1)).toEqual([ref, 'withdraw_owed', 'anyone']);
     // Delivered: the page now says where the money is, and it is not "your wallet".
     await waitFor(() => expect(document.getElementById('sold-outcome')!.textContent).toMatch(/^Complete: paid to the payout address/));
-    expect(document.getElementById('sold-outcome')!.textContent).toMatch(/1\.50 SOL, less the 0\.05% protocol fee, and your deposit were paid to the payout address .*, not to the wallet that took the offer\. On a completed sale the deposit goes with the proceeds\./);
+    expect(document.getElementById('sold-outcome')!.textContent).toMatch(/1\.50 SOL and your deposit were paid to the payout address .*, not to the wallet that took the offer\. On a completed sale the deposit goes with the proceeds\./);
     expect(within(document.getElementById('sold-outcome')!).getByTitle(FRESH)).toBeTruthy();
     expect(document.body.textContent).not.toMatch(/are in your wallet/);
   });
@@ -471,7 +471,7 @@ describe('11.2 fresh payout address when selling XMR', () => {
     rig.chain.advance(200);
     rig.chain.maker.ready(ref);
     await rig.pass();
-    await waitFor(() => expect(document.getElementById('sold-outcome')!.textContent).toMatch(/^Complete1\.50 SOL, less the 0\.05% protocol fee, and your deposit are in your wallet\./));
+    await waitFor(() => expect(document.getElementById('sold-outcome')!.textContent).toMatch(/^Complete1\.50 SOL and your deposit are in your wallet\./));
     cleanup();
 
     const two = makeRig({ rows: [row(1, { direction: 1 })] });

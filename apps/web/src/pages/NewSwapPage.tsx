@@ -1,6 +1,6 @@
 /** One swap, before the lock: review, the offer's warnings, the recovery file, then the full-screen confirmation (SPEC 8.2 "Swap"). */
 import { capsRefusal } from '@xmrswap/protocol';
-import { type Pricing, type WatchInfo, isCapReached } from '@xmrswap/sdk';
+import { type Pricing, type WatchInfo, formatFeeBps, isCapReached } from '@xmrswap/sdk';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { PROGRAM_MISMATCH, type PayoutVerdict } from '../lib/app.js';
 import { NOT_OPEN_TITLE, capRefusalText, capsLine, capsState, notOpenText } from '../lib/caps.js';
@@ -8,6 +8,8 @@ import { ASSET_LABEL, bpsPercent, formatAsset, formatDuration, formatPrice, form
 import { lockBlockers } from '../lib/gates.js';
 import { expectedSecs, isUsdc, offerWarnings, referenceFor, vsReferenceBps, worstCaseClaimOpen } from '../lib/market.js';
 import { WATCHER_CAN, WATCHER_SEES, type WatcherNote, freezeGain, freezeGainText } from '../lib/watcher.js';
+import { FEE_UNREADABLE, feeStatement } from '../lib/fee.js';
+import { FeeRefused } from '../lib/open.js';
 import { BackupStep } from '../ui/Backup.js';
 import { ConfirmLock } from '../ui/ConfirmLock.js';
 import { href, navigate, useApp, useChainNow, useObs, useVault } from '../ui/hooks.js';
@@ -51,6 +53,8 @@ export function NewSwapPage({ offerId }: { offerId: string }) {
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** The fee the user had reviewed when a take was refused because the fee had been raised. */
+  const [feeRaised, setFeeRaised] = useState<{ was: number; now: number | null } | null>(null);
   const [approvalOk, setApprovalOk] = useState<boolean | null>(null);
   const [funding, setFunding] = useState<{ budget: bigint; fee: bigint | null } | null>(null);
 
@@ -180,6 +184,8 @@ export function NewSwapPage({ offerId }: { offerId: string }) {
   const inputError =
     priced.error ??
     (xmrText.trim() === '' ? 'Type the amount of XMR.' : null) ??
+    // Selling, the taker pays the fee: without the fee in force there is no figure to agree to.
+    (selling && pricing && !pricing.feeKnown ? FEE_UNREADABLE : null) ??
     destError ??
     (dest.trim() === '' ? (buying ? 'Give the XMR address that should receive the XMR.' : 'Give an XMR refund address now: your XMR returns there if the swap unwinds.') : null) ??
     payoutError ??
@@ -193,7 +199,11 @@ export function NewSwapPage({ offerId }: { offerId: string }) {
     ...lockBlockers({ backedUp: vault.backedUp, chain: row.chain, walletConnected: wallets[row.chain] !== null, settings, inputError: closed ? null : inputError, offerProblem: row.problem, approvalMissing: row.mode === 2 && approvalOk === false }),
   ];
   const payLabel = pricing ? `${formatAsset(buying ? pricing.amount : pricing.deposit, row.market)} ${asset}` : '';
-  const fee = pricing ? pricing.fee : 0n;
+  // The fee that would apply to this swap: the one in force on its chain, read with the offers. Never a bound shown as a price.
+  const feeKnown = !!pricing?.feeKnown && row.fee !== null;
+  const fee = pricing && feeKnown ? pricing.fee : 0n;
+  const receive = pricing && (buying || feeKnown) ? (buying ? null : pricing.amount - fee) : null;
+  const feeText = feeStatement(row.fee, row.direction, pricing && feeKnown ? fee : null, row.market);
   const native = row.chain === 'solana' ? 'SOL' : 'ETH';
 
   const lock = async () => {
@@ -202,11 +212,20 @@ export function NewSwapPage({ offerId }: { offerId: string }) {
     setError(null);
     try {
       opened.current = true;
-      const refId = await app.openSwap({ row, xmr, destination: dest.trim(), acknowledged: true, ...(fresh ? { payout: payoutTyped } : {}), ...(tokenRent > 0n ? { payoutTokenRent: tokenRent } : {}), ...(watcherNote ? { watcher: watcherNote } : {}) });
+      const reviewed = selling && feeKnown ? pricing.feeBps : undefined;
+      setFeeRaised(null);
+      const refId = await app.openSwap({ row, xmr, destination: dest.trim(), acknowledged: true, ...(reviewed !== undefined ? { maxFeeBps: reviewed } : {}), ...(fresh ? { payout: payoutTyped } : {}), ...(tokenRent > 0n ? { payoutTokenRent: tokenRent } : {}), ...(watcherNote ? { watcher: watcherNote } : {}) });
       setConfirming(false);
       navigate('swap', refId);
     } catch (e) {
       opened.current = false;
+      // The fee was raised between review and signing: nothing was sent and nothing is retried. The offers and the fee
+      // were read again; the dialog stays open with the new figures and asks for a new tick.
+      if (e instanceof FeeRefused && e.payer === 'taker') {
+        setFeeRaised({ was: pricing.feeKnown ? pricing.feeBps : 0, now: e.feeBps });
+        setError(null);
+        return;
+      }
       // The offers and caps are read again when the dialog closes, so the reason stays on screen until the user has read it.
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -378,15 +397,17 @@ export function NewSwapPage({ offerId }: { offerId: string }) {
               <div className="grid gap-0.5">
                 <span className="label">You receive</span>
                 <span className="figure" data-testid="you-receive">
-                  {pricing ? (buying ? `${formatXmrAmount(xmr!, 6)} XMR` : `${formatAsset(pricing.amount - fee, row.market)} ${asset}`) : '—'}
+                  {pricing ? (buying ? `${formatXmrAmount(xmr!, 6)} XMR` : receive !== null ? `${formatAsset(receive, row.market, 6)} ${asset}` : '—') : '—'}
                 </span>
-                <span className="text-sm muted">{buying ? 'Less the Monero network fee of the final sweep.' : `After the 0.05% protocol fee (${pricing ? formatAsset(fee, row.market, 6) : '…'} ${asset}); your deposit comes back with it.`}</span>
+                <span className="text-sm muted">{buying ? 'Less the Monero network fee of the final sweep.' : !row.fee ? FEE_UNREADABLE : row.fee.feeBps === 0 ? 'No protocol fee is taken; your deposit comes back with it.' : `After the ${formatFeeBps(row.fee.feeBps)} protocol fee${pricing ? ` (${formatAsset(fee, row.market, 6)} ${asset})` : ''}, which the seller of XMR pays; your deposit comes back with it.`}</span>
               </div>
             </div>
             <hr className="rule" />
             <dl className="kv">
               <dt>Rate</dt>
               <dd className="num">{formatPrice(pricing?.price ?? row.basePrice, row.market)} per XMR</dd>
+              <dt>Protocol fee</dt>
+              <dd data-testid="protocol-fee">{feeText.replace(/^Protocol fee: /, '').replace(/^./, (c) => c.toUpperCase())}</dd>
               <dt>Monero confirmations</dt>
               <dd>{pricing ? pricing.depth : '—'}</dd>
               <dt>Expected duration</dt>
@@ -444,7 +465,17 @@ export function NewSwapPage({ offerId }: { offerId: string }) {
         <ConfirmLock
           open={confirming}
           action={buying ? `Lock ${payLabel}` : `Post deposit ${payLabel}`}
-          summary={buying ? `${payLabel} for ${formatXmrAmount(xmr, 6)} XMR` : `${formatXmrAmount(xmr, 6)} XMR for ${formatAsset(pricing.amount, row.market)} ${asset}`}
+          summary={buying ? `${payLabel} for ${formatXmrAmount(xmr, 6)} XMR` : `${formatXmrAmount(xmr, 6)} XMR for ${formatAsset(receive ?? pricing.amount, row.market, 6)} ${asset}`}
+          fee={feeText}
+          reviewKey={`${pricing.feeBps}:${pricing.fee}`}
+          changed={
+            feeRaised && row.fee
+              ? {
+                  title: 'The protocol fee was raised while you were reviewing. Nothing was sent',
+                  text: `You agreed to ${feeRaised.was === 0 ? 'no protocol fee' : `a protocol fee of ${formatFeeBps(feeRaised.was)}`}; the fee in force is now ${formatFeeBps(row.fee.feeBps)}. With it you would receive ${formatAsset(pricing.amount - (pricing.feeKnown ? pricing.fee : 0n), row.market, 6)} ${asset} (${formatAsset(pricing.feeKnown ? pricing.fee : 0n, row.market, 6)} ${asset} of fee) for ${formatXmrAmount(xmr, 6)} XMR, and your deposit back. Tick the box again to accept the new figures, or go back.`,
+                }
+              : null
+          }
           expectedSecs={expectedSecs(row, pricing.depth)}
           deadline={worstCaseClaimOpen(row, now)}
           now={now}
@@ -456,6 +487,7 @@ export function NewSwapPage({ offerId }: { offerId: string }) {
           onClose={() => {
             if (busy) return;
             setConfirming(false);
+            setFeeRaised(null);
             if (error) {
               setError(null);
               void app.refreshRegistry();

@@ -74,6 +74,8 @@ export interface SwapNote {
   amount?: string;
   direction?: number;
   lastState?: number;
+  /** The protocol fee this swap opened with, basis points (pinned in the swap; kept here for when the account is closed). */
+  feeBps?: number;
   /** The watcher named at lock, and its acknowledgement once verified (SPEC 11.6). */
   watcher?: WatcherNote;
   /** The user asked to pause (freeze) the swap from this tab. */
@@ -468,7 +470,7 @@ export class Engine {
     }
     const ended = endedInClaim(t.view) ? 'claim' : endedInRefund(t.view) ? 'refund' : undefined;
     if (t.note.lastState !== t.view.state || t.note.ended !== ended || !t.note.openedAt)
-      this.patchNote(t, { xmr: t.view.xmr.toString(), amount: t.view.amount.toString(), direction: t.view.direction, lastState: t.view.state, ...(ended ? { ended } : {}), ...(t.note.openedAt ? {} : { openedAt: Number(t.view.tLock) }) });
+      this.patchNote(t, { xmr: t.view.xmr.toString(), amount: t.view.amount.toString(), direction: t.view.direction, lastState: t.view.state, feeBps: t.view.feeBps, ...(ended ? { ended } : {}), ...(t.note.openedAt ? {} : { openedAt: Number(t.view.tLock) }) });
     if (t.view.state === SWAP_STATE.FROZEN && !t.note.wasFrozen) this.patchNote(t, { wasFrozen: true });
     let makerProofOk: boolean | undefined;
     this.registerWatcher(t, keys, now);
