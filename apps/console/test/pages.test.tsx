@@ -108,7 +108,7 @@ describe('offers', () => {
     expect(text(rows[2] as HTMLElement)).toContain('3 of 16 Low');
     expect(text(rows[2] as HTMLElement)).toContain('Approval window · window 60 s');
     expect(text(rows[4] as HTMLElement)).toContain('window 120 s');
-    expect(text(rows[6] as HTMLElement)).toContain('OffSwitched off in the configuration');
+    expect(text(rows[6] as HTMLElement)).toContain('Offswitched off');
   });
 
   it('shows the update-cost panel: estimate, actual spend, runway, occasional costs', async () => {
@@ -125,7 +125,8 @@ describe('offers', () => {
   it('shows dry-run offers as computed but not published', async () => {
     mount('#/offers', { toml: DESIGN_BOTH_TOML });
     const rows = rowsOf(await screen.findByRole('table', { name: 'Offers' }));
-    expect(text(rows[0] as HTMLElement)).toContain('Dry runDry run: computed but not published');
+    // The daemon gives no reason for an offer it would publish: the badge comes from its mode.
+    expect(text(rows[0] as HTMLElement)).toContain('Dry runCoinGecko');
     expect(text(rows[0] as HTMLElement)).toContain('418.5352 USDC');
     expect(text(rows[0] as HTMLElement)).toContain('not published');
   });

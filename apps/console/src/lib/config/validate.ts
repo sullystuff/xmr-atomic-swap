@@ -88,6 +88,8 @@ export interface ResolvedOffer {
   wanted: boolean;
   /** Reasons the daemon keeps a wanted offer off. Empty when it runs. */
   keptOff: string[];
+  /** The same reasons as codes, in the same order. */
+  keptOffCodes: ('no_blob_endpoint' | 'placeholder_sources')[];
   /** The primary source, exactly as the maker chose it. */
   source: string;
   fallbacks: string[];
@@ -141,6 +143,7 @@ export function resolveOffer(cfg: Toml, market: Market, direction: MarketDirecti
   if (direction === 'sell_xmr' && file.withhold_policy === undefined && typeof file.freeze_window_hours === 'number' && file.freeze_window_hours > 0) values.withhold_policy = 'price_moved';
   const wanted = values.enabled === true;
   const keptOff: string[] = [];
+  const keptOffCodes: ResolvedOffer['keptOffCodes'] = [];
 
   const fallbacks = Array.isArray(values.fallbacks) ? values.fallbacks.filter((x): x is string => typeof x === 'string') : [];
   const source = typeof values.source === 'string' ? values.source : 'coingecko';
@@ -148,9 +151,15 @@ export function resolveOffer(cfg: Toml, market: Market, direction: MarketDirecti
   const wantedCross = typeof values.cross_check === 'string' && values.cross_check !== '' ? values.cross_check : getPath(cfg, 'pricing.cross_check');
   const crossCheck = typeof wantedCross === 'string' && wantedCross !== '' && wantedCross !== 'none' ? wantedCross : null;
   const disagreementApplies = crossCheck !== null && crossCheck !== source;
-  if (chain === 'ethereum' && ctx.blobEndpoint === false) keptOff.push('no blob endpoint is listed in the registry');
+  if (chain === 'ethereum' && ctx.blobEndpoint === false) {
+    keptOff.push('no blob endpoint is listed in the registry');
+    keptOffCodes.push('no_blob_endpoint');
+  }
   const pools = [source, ...fallbacks].filter((x) => isPool(x));
-  if (pools.length === [source, ...fallbacks].length && pools.every((x) => poolState(cfg, x) === 'incomplete')) keptOff.push('none of its price sources can be read yet (placeholder addresses)');
+  if (pools.length === [source, ...fallbacks].length && pools.every((x) => poolState(cfg, x) === 'incomplete')) {
+    keptOff.push('none of its price sources can be read yet (placeholder addresses)');
+    keptOffCodes.push('placeholder_sources');
+  }
 
   const ladderMax = largestLadderSize(cfg);
   const maxXmr = typeof values.max_xmr === 'number' ? values.max_xmr : ladderMax;
@@ -179,7 +188,7 @@ export function resolveOffer(cfg: Toml, market: Market, direction: MarketDirecti
     freeze_window_secs: Math.round(n('freeze_window_hours', 0) * 3_600),
     min_claim_delay_secs: minClaimDelaySecs(chain, deepestDepth),
   };
-  return { market, direction, chain, wanted, keptOff, source, fallbacks, crossCheck, disagreementApplies, values, maxXmr, depthTiers, deepestDepth, claimDelayMinutes, minClaimDelayMinutes: minDelay, terms };
+  return { market, direction, chain, wanted, keptOff, keptOffCodes, source, fallbacks, crossCheck, disagreementApplies, values, maxXmr, depthTiers, deepestDepth, claimDelayMinutes, minClaimDelayMinutes: minDelay, terms };
 }
 
 export function resolveOffers(cfg: Toml, ctx: Pick<ValidateContext, 'blobEndpoint'>): ResolvedOffer[] {
@@ -641,7 +650,7 @@ function checkOffer(issues: Issues, cfg: Toml, base: string, o: ResolvedOffer, p
   const found = sourceFindings(cfg, o);
   for (const w of found.warnings) issues.warn(`${base}.${w.field}`, w.message);
   for (const e of found.errors) (judge ? issues.error.bind(issues) : issues.warn.bind(issues))(`${base}.${e.field}`, e.message);
-  if (chain === 'ethereum' && o.keptOff.some((r) => r.includes('blob endpoint')))
+  if (chain === 'ethereum' && o.keptOffCodes.includes('no_blob_endpoint'))
     issues.warn(`${base}.enabled`, `${where}: Ethereum markets need a blob endpoint in the registry (the onion address or a contact of kind 5). None is listed, so this market stays off.`);
 
   // Sizes.
@@ -862,13 +871,15 @@ export function unknownKeys(cfg: Toml): string[] {
   return [...new Set(out)].sort();
 }
 
-/** The daemon's issues that concern one unknown key: on the key itself, or its parent naming it ("Unrecognized key"). */
+/**
+ * The daemon's issues that may concern one unknown key, by path alone: on the key itself, below
+ * it, or on the table that holds it (where the daemon reports a key it does not know). The
+ * message is never read: an issue on the table is shown with every unknown key of that table.
+ */
 export function issuesAboutKey(list: readonly ConfigIssue[], key: string): ConfigIssue[] {
   const dot = key.lastIndexOf('.');
   const parent = dot < 0 ? '' : key.slice(0, dot);
-  const leaf = key.slice(dot + 1);
-  const names = (m: string): boolean => m.includes(`"${leaf}"`) || m.includes(`'${leaf}'`);
-  return list.filter((i) => i.path === key || i.path.startsWith(`${key}.`) || (i.path === parent && names(i.message)) || (key.startsWith('rebalance.') && i.path === 'rebalance' && names(i.message)));
+  return list.filter((i) => i.path === key || i.path.startsWith(`${key}.`) || i.path === parent || (key.startsWith('rebalance.') && i.path === 'rebalance'));
 }
 
 // ------------------------------------------------------------------ exchange withdrawal keys

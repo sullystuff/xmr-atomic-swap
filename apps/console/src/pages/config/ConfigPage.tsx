@@ -53,8 +53,13 @@ const SECTIONS: { id: string; label: string }[] = [
   { id: 'cfg-log', label: 'Change log' },
 ];
 
-export function ConfigPage() {
+export function ConfigPage({ section }: { section?: string } = {}) {
   const config = useQuery('configGet');
+  // `#/config/guardrails` and the like open the page at that section, once the file is loaded.
+  const loaded = config.data !== undefined;
+  useEffect(() => {
+    if (section && loaded) document.getElementById(`cfg-${section}`)?.scrollIntoView?.({ block: 'start' });
+  }, [section, loaded]);
   const registration = useQuery('registration');
   const fees = useQuery('fees');
   const offers = useQuery('offers');

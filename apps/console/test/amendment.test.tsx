@@ -660,7 +660,7 @@ describe('reconciled with the daemon: cap-stopped offers, swap cost, parked payo
     expect(text(within(row).getByTestId('capacity-limit'))).toBe('limited by the protocol’s beta cap on one swap: 10 USDC');
     expect(text(row)).not.toContain('Off');
     // An offer the maker switched off is still just "Off".
-    expect(text(rowOf(offers, 'ETHSell XMR'))).toContain('OffSwitched off in the configuration');
+    expect(text(rowOf(offers, 'ETHSell XMR'))).toContain('Offswitched off');
   });
 
   it('shows what one swap costs, from the daemon’s own figures', async () => {
@@ -879,7 +879,7 @@ describe('the daemon’s A27 to A29: degraded, parked payouts, unreadable caps, 
     expect(text(eth)).toBe('USDC-ETHEthereumNot readable The caps could not be read from the chain (not connected: ETHEREUM_RPC_URL is not set). Offers on this asset are not published until they can.n/an/an/an/a');
     expect(rowOf(caps, 'USDC-SOL').getAttribute('data-caps')).toBe('open');
     const offers = screen.getByRole('table', { name: 'Offers' });
-    await waitFor(() => expect(text(rowOf(offers, 'USDC-ETHSell XMR'))).toContain('Not published: caps unreadablenot published: the caps of this market could not be read'));
+    await waitFor(() => expect(text(rowOf(offers, 'USDC-ETHSell XMR'))).toContain('Not published: caps unreadablethe on-chain caps could not be read: nothing is published until they can'));
     expect(text(rowOf(offers, 'USDC-SOLSell XMR'))).toContain('Live');
   });
 

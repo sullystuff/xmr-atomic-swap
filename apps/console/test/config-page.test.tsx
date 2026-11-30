@@ -548,7 +548,8 @@ describe('configuration: price sources, guardrails, liquidity, rebalancing', () 
     await waitFor(async () => expect((await m.client.call('offers')).offers.some((o) => o.live)).toBe(false));
     const offers = (await m.client.call('offers')).offers;
     expect(offers.filter((o) => o.enabled)).toHaveLength(4);
-    expect(offers.find((o) => o.enabled)?.disabled_reason).toBe('Dry run: computed but not published');
+    // As the daemon answers: computed, enabled, not live, and no reason.
+    expect(offers.find((o) => o.enabled)).not.toHaveProperty('disabled_reason');
   });
 
   it('edits liquidity: ladder, reserve, allocation, caps and exposure limits', async () => {

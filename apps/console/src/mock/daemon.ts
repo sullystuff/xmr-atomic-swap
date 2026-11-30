@@ -7,6 +7,7 @@
  * It moves no funds and holds no keys. Transaction ids it returns are synthetic.
  */
 import { CHAIN_CONSTS, MARKET_CHAIN, base58Decode, toHex, type ChainName, type Market } from '@xmrswap/protocol';
+import type { PriceWait } from '../api/extensions.js';
 import {
   ROUTES,
   WS_CHANNELS,
@@ -154,6 +155,25 @@ type Params = Record<string, string>;
 type Handler = (ctx: { params: Params; query: URLSearchParams; body: unknown }) => unknown;
 
 const OPEN_STATES = new Set(['PENDING', 'ACTIVE', 'NOTICED', 'READY', 'FROZEN', 'ABORTED_FREE', 'ABORTED_HOLD', 'HOLD', 'WITHHELD']);
+
+/**
+ * The daemon's own words for why an offer is not published (`packages/daemon/src/offers`,
+ * `config/load.ts`, `pricing/sources.ts`). A test reads the daemon's sources and fails when one of
+ * these no longer appears there, so the mock cannot say something the daemon does not.
+ */
+export const DAEMON_TEXT = {
+  switchedOff: 'switched off',
+  paused: 'paused',
+  noReference: 'no reference price',
+  guardrail: 'guardrail: ',
+  capsUnreadable: 'the on-chain caps could not be read',
+  capsUnreadableEnd: ': nothing is published until they can',
+  placeholderSources: 'none of its price sources can be read yet (placeholder addresses)',
+  noBlobEndpoint: 'no blob endpoint is listed (an onion address or a contact of kind 5); Ethereum swaps need one for DLEQ proofs',
+  windowFilling: 'the averaging window is not filled yet (',
+} as const;
+/** One source's reason for giving no price, as the daemon codes it. */
+export type SourceWait = Pick<PriceWait, 'code' | 'message' | 'filled_secs' | 'window_secs' | 'ready_at'>;
 
 export class MockDaemon {
   readonly token: string;
@@ -404,7 +424,7 @@ export class MockDaemon {
 
   private status(): StatusResponse {
     const now = this.now();
-    const guardrails: string[] = [];
+    const guardrails: string[] = this.guardrailStop ? [this.guardrailStop.code] : [];
     return {
       version: '0.1.0-mock',
       core_version: '0.1.0',
@@ -498,25 +518,42 @@ export class MockDaemon {
     }
     // Which source prices it right now: the first of the offer's sources that can be read and has a price.
     const chainOfSources = [o.source, ...o.fallbacks];
-    const filling = (src: string): string | null => {
+    const waitOf = (src: string): SourceWait | null => {
       const f = this.windowFilling.get(src);
-      return f ? `${src}: the averaging window is not filled yet (${f.have} of ${f.of} s)` : null;
+      if (f) return { code: 'averaging_window', message: `${DAEMON_TEXT.windowFilling}${f.have} of ${f.of} s)`, filled_secs: f.have, window_secs: f.of, ready_at: now + (f.of - f.have) };
+      const fault = this.sourceFaults.get(src);
+      if (fault) return fault;
+      if (isPool(src) && poolState(this.parsed, src) !== 'ready') return { code: 'missing_price', message: `[pricing.sources.${src}] has placeholder addresses` };
+      return null;
     };
-    const pricedBy = chainOfSources.find((src) => (!isPool(src) || poolState(this.parsed, src) === 'ready') && filling(src) === null) ?? null;
-    const noPrice = o.terms.enabled && pricedBy === null ? (chainOfSources.map(filling).find((x) => x !== null) ?? 'no price source can be read') : null;
-    const on = o.terms.enabled && noPrice === null;
-    const live = on && !this.dryRun && !this.paused.operator && !this.paused.owner;
+    const pricedBy = chainOfSources.find((src) => waitOf(src) === null) ?? null;
+    // BUG-6: why there is no price, as a code; `null` when there is one (or the offer is not wanted).
+    const priceWait = ((): PriceWait | null => {
+      if (!o.terms.enabled) return null;
+      if (pricedBy === null) {
+        const tried = chainOfSources.map((src) => ({ source: src, ...(waitOf(src) as SourceWait) }));
+        const last = tried[tried.length - 1] as (typeof tried)[number];
+        return { ...last, tried: tried.map((t) => ({ source: t.source, code: t.code, message: t.message })) };
+      }
+      return this.guardrailStop ? { code: this.guardrailStop.code, source: pricedBy, message: this.guardrailStop.message } : null;
+    })();
+    const paused = this.paused.operator || this.paused.owner;
+    const on = o.terms.enabled && priceWait === null && !paused;
+    const live = on && !this.dryRun;
     const eth = o.chain === 'ethereum';
+    // The daemon's own words and order (`offers/engine.ts`, `config/load.ts`): the file, the pause, the price.
     const reason = !o.wanted
-      ? 'Switched off in the configuration'
-      : o.keptOff.length > 0
-        ? `Kept off: ${o.keptOff.join('; ')}`
-        : noPrice !== null
-          ? noPrice
-        : this.paused.operator || this.paused.owner
-          ? 'Paused'
-          : this.dryRun
-            ? 'Dry run: computed but not published'
+      ? DAEMON_TEXT.switchedOff
+      : o.keptOffCodes.length > 0
+        ? o.keptOffCodes[0] === 'no_blob_endpoint'
+          ? DAEMON_TEXT.noBlobEndpoint
+          : DAEMON_TEXT.placeholderSources
+        : paused
+          ? DAEMON_TEXT.paused
+          : priceWait !== null
+            ? pricedBy === null
+              ? DAEMON_TEXT.noReference
+              : `${DAEMON_TEXT.guardrail}${priceWait.code}`
             : undefined;
     // Capacity: the inventory, then the maker's own daily cap, then the protocol's caps at the current price (SPEC 11.1).
     const capacity = ((): { xmr: string; limit: OfferView['capacity_limit']; stop: { code: string; reason: string } | null } => {
@@ -572,15 +609,29 @@ export class MockDaemon {
       updated_at: live ? now - 6 : null,
       valid_until: live ? now - 6 + (typeof o.values.offer_valid_seconds === 'number' ? o.values.offer_valid_seconds : 60) : null,
     };
-    if (on && unreadable) view.disabled_reason = 'not published: the caps of this market could not be read';
+    if (on && unreadable) view.disabled_reason = `${DAEMON_TEXT.capsUnreadable}${DAEMON_TEXT.capsUnreadableEnd}`;
     else if (stopped && capacity.stop) view.disabled_reason = capacity.stop.reason;
     else if (reason !== undefined) view.disabled_reason = reason;
     // The daemon's additions (A17, A19): the file's choice, and what is pricing the offer right now.
     const solOnly = o.market === 'sol' && pricedBy !== null && isPool(pricedBy) && !chainOfSources.some((src) => !isPool(src));
-    return { ...view, ...({ source: o.source, fallbacks: o.fallbacks, cross_check: o.crossCheck, priced_by: this.paused.operator || this.paused.owner ? null : pricedBy, price_unit: solOnly ? 'asset' : 'usd', cap_reached: stopped && capacity.stop ? capacity.stop.code : null, freeze_window_secs: o.terms.freeze_window_secs } as object) };
+    return { ...view, ...({ source: o.source, fallbacks: o.fallbacks, cross_check: o.crossCheck, priced_by: pricedBy, price_wait: priceWait, price_unit: solOnly ? 'asset' : 'usd', cap_reached: stopped && capacity.stop ? capacity.stop.code : null, freeze_window_secs: o.terms.freeze_window_secs } as object) };
   }
 
   private readonly windowFilling = new Map<string, { have: number; of: number }>();
+  private readonly sourceFaults = new Map<string, SourceWait>();
+  private guardrailStop: { code: 'disagreement' | 'volatility_pause' | 'price_band'; message: string } | null = null;
+  /** Test seam: a price source gives no price, for the coded reason, or does again (`null`). */
+  sourceFault(source: string, fault: SourceWait | null): void {
+    if (fault) this.sourceFaults.set(source, fault);
+    else this.sourceFaults.delete(source);
+    this.push('offers');
+  }
+  /** Test seam: a guardrail stops quoting on every offer, or lets go (`null`). */
+  guardrail(stop: { code: 'disagreement' | 'volatility_pause' | 'price_band'; message: string } | null): void {
+    this.guardrailStop = stop;
+    this.push('offers');
+    this.push('status');
+  }
   /** Test seam: a pool's time-weighted price is not available yet (its averaging window is still filling), or is again (`null`). */
   poolWindow(source: string, filling: { have: number; of: number } | null): void {
     if (filling) this.windowFilling.set(source, filling);

@@ -2,7 +2,7 @@
 import { useId, useState } from 'react';
 import { MARKET_CHAIN } from '@xmrswap/protocol';
 import type { AssetId, OfferView, RebalanceResponse, RefillView, VenueId } from '@xmrswap/protocol/daemon-api';
-import type { OfferViewX, RefillViewX } from '../api/extensions.js';
+import type { OfferViewX, PriceWait, RefillViewX, StatusX } from '../api/extensions.js';
 import { useAction, useClient, useLive, useQuery } from '../api/hooks.js';
 import { capacityLimitText, capsState } from '../lib/amendment.js';
 import { CapsPanel, SwapCostTable } from '../ui/amendment.js';
@@ -20,30 +20,133 @@ import { Async, Badge, Button, Card, ConfirmButton, Countdown, Empty, Id, Meter,
 
 const MODE_LABEL = { auto: 'Auto-accept', window: 'Approval window', advance: 'Approved in advance' } as const;
 
-/** Why an enabled-in-the-file offer has no price, in the daemon's words turned plain. */
-export function noPriceText(reason: string | undefined): string {
-  const m = /averaging window is not filled yet \((\d+) of (\d+) s\)/.exec(reason ?? '');
-  if (m) return `No price yet: the pool’s averaging window is still filling (${m[1]} of ${m[2]} s). Quoting starts when it is full.`;
-  return `No price right now${reason ? `: ${reason}` : ''}.`;
-}
 const SOURCE_NAME: Record<string, string> = { coingecko: 'CoinGecko', coinmarketcap: 'CoinMarketCap', wxmr_pool: 'wXMR pool', wxmr_pool_sol: 'wXMR pool (SOL-quoted)' };
 export const sourceLabel = (s: string): string => SOURCE_NAME[s] ?? s;
+
+/** The setting behind each guardrail that can stop quoting, and where it is edited. */
+const GUARDRAIL: Record<'disagreement' | 'volatility_pause' | 'price_band', { name: string; key: string }> = {
+  disagreement: { name: 'the disagreement pause', key: 'guardrails.disagreement_pause' },
+  volatility_pause: { name: 'the volatility pause', key: 'guardrails.volatility_pause' },
+  price_band: { name: 'the hard price band', key: 'guardrails.price_band_usd' },
+};
+
+/** The badge for an offer that has no price, from the daemon's code alone. */
+export function priceWaitBadge(w: PriceWait): string {
+  switch (w.code) {
+    case 'averaging_window':
+      return 'Waiting for a price';
+    case 'stale':
+    case 'unavailable':
+      return 'Price source down';
+    case 'below_min_liquidity':
+      return 'Pool below minimum liquidity';
+    case 'disagreement':
+    case 'volatility_pause':
+    case 'price_band':
+      return 'Paused by a guardrail';
+    case 'missing_price':
+      return 'Configuration problem';
+    default:
+      return 'No price';
+  }
+}
+
+/** Why an offer has no price, from the daemon's `price_wait`. Nothing here reads the daemon's free text for meaning. */
+export function PriceWaitNote({ w }: { w: PriceWait }) {
+  const tried = w.tried ?? [];
+  const triedList =
+    tried.length > 0 ? (
+      <ul className="plain" aria-label="Sources tried" style={{ margin: '4px 0 0', paddingLeft: 16 }}>
+        {tried.map((t, i) => (
+          <li key={`${t.source}-${i}`} data-code={t.code}>
+            {i === 0 ? 'Primary' : 'Fallback'} {sourceLabel(t.source)}: {t.message}
+          </li>
+        ))}
+      </ul>
+    ) : null;
+  const body = ((): React.ReactNode => {
+    switch (w.code) {
+      case 'averaging_window':
+        return (
+          <>
+            {sourceLabel(w.source)}: the pool’s averaging window is still filling
+            {w.filled_secs !== undefined && w.window_secs !== undefined ? ` (${w.filled_secs} of ${w.window_secs} s)` : ''}; quoting starts by itself
+            {w.ready_at !== undefined ? (
+              <>
+                {' '}
+                in <Countdown to={w.ready_at} passed="a moment" />
+              </>
+            ) : null}
+            .
+          </>
+        );
+      case 'stale':
+        return (
+          <>
+            {sourceLabel(w.source)} has no fresh price: {w.message}
+            {triedList}
+          </>
+        );
+      case 'unavailable':
+        return (
+          <>
+            {sourceLabel(w.source)} does not answer: {w.message}
+            {triedList}
+          </>
+        );
+      case 'below_min_liquidity':
+        return (
+          <>
+            {sourceLabel(w.source)}: the pool is below your minimum liquidity, so it gives no price. {w.message} <a href="#/config/pricing">Minimum pool liquidity, under Price sources</a>
+          </>
+        );
+      case 'disagreement':
+      case 'volatility_pause':
+      case 'price_band': {
+        const g = GUARDRAIL[w.code];
+        return (
+          <>
+            Quoting is paused by {g.name}: {w.message}{' '}
+            <a href="#/config/guardrails">
+              <code>{g.key}</code>, under Guardrails
+            </a>
+          </>
+        );
+      }
+      case 'missing_price':
+        return (
+          <>
+            The configuration gives this offer no usable price: {w.message} <a href="#/config/pricing">Price sources in Configuration</a>
+          </>
+        );
+      default:
+        return w.message;
+    }
+  })();
+  return (
+    <span className="msg warning" style={{ display: 'block' }} data-testid="price-wait" data-code={w.code}>
+      {body}
+    </span>
+  );
+}
+
+/** Whether the configuration offers this market and direction at all (`terms.enabled`), whatever holds it back right now. */
+export const offerWanted = (o: OfferViewX): boolean => o.terms.enabled;
 
 /** Which source is pricing an offer right now, against what the file chose. */
 export function PricedBy({ o }: { o: OfferViewX }) {
   if (o.source === undefined) return <span className="muted">not reported</span>;
-  const wanted = o.enabled || o.price_tiers.length > 0 || (o.disabled_reason !== undefined && !/switched off/i.test(o.disabled_reason));
-  if (!wanted) return <span className="muted">not offered</span>;
-  if (o.priced_by === null || o.priced_by === undefined) {
+  if (!offerWanted(o)) return <span className="muted">not offered</span>;
+  if (o.price_wait) {
     return (
       <span data-testid="no-price">
         <Badge tone="warn">No price</Badge>
-        <span className="msg warning" style={{ display: 'block' }}>
-          {noPriceText(o.disabled_reason)}
-        </span>
+        <PriceWaitNote w={o.price_wait} />
       </span>
     );
   }
+  // No price and no code for why (an older daemon): the Status column has the daemon's own words.
+  if (o.priced_by === null || o.priced_by === undefined) return <span className="muted">none right now</span>;
   const fallback = o.priced_by !== o.source;
   return (
     <span>
@@ -58,13 +161,21 @@ export function PricedBy({ o }: { o: OfferViewX }) {
   );
 }
 
-function OfferStatus({ o }: { o: OfferViewX }) {
+/**
+ * The state of one offer, from fields and codes only: `live`, `terms.enabled`, `price_wait.code`,
+ * `cap_reached`, `enabled`, the market's caps, and the daemon's mode and pause flags. The daemon's
+ * `disabled_reason` is shown beside it word for word and never read for meaning.
+ */
+export function OfferStatus({ o, status }: { o: OfferViewX; status: StatusX | null }) {
   if (o.live) return <Badge tone="ok">Live</Badge>;
-  if (o.disabled_reason?.startsWith('not published: the caps')) return <Badge tone="warn">Not published: caps unreadable</Badge>;
+  if (!offerWanted(o)) return <Badge>Off</Badge>;
+  if (o.price_wait) return <Badge tone="warn">{priceWaitBadge(o.price_wait)}</Badge>;
   if (o.cap_reached) return <Badge tone="warn">Stopped by a protocol cap</Badge>;
-  if (o.source !== undefined && o.priced_by === null && o.disabled_reason !== undefined && /averaging window|no price/i.test(o.disabled_reason)) return <Badge tone="warn">Waiting for a price</Badge>;
-  if (o.enabled) return <Badge tone="info">{o.disabled_reason?.startsWith('Paused') ? 'Paused' : 'Dry run'}</Badge>;
-  return <Badge>Off</Badge>;
+  if (o.enabled) return <Badge tone="info">{status?.mode === 'dry_run' ? 'Dry run' : 'Not published yet'}</Badge>;
+  // Offered, not published, and no code says why: two facts the daemon does report cover every offer they touch.
+  if (status?.caps.some((c) => c.market === o.market && c.caps === null)) return <Badge tone="warn">Not published: caps unreadable</Badge>;
+  if (status && (status.paused.operator || status.paused.owner)) return <Badge tone="info">Paused</Badge>;
+  return <Badge tone="warn">Not published</Badge>;
 }
 
 export function OffersPage() {
@@ -115,7 +226,7 @@ export function OffersPage() {
                             </div>
                           </th>
                           <td>
-                            <OfferStatus o={o} />
+                            <OfferStatus o={o} status={status} />
                             {o.disabled_reason ? <div className="muted">{o.disabled_reason}</div> : null}
                           </td>
                           <td>

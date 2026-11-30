@@ -11,7 +11,7 @@ import { ACTION_NOUN, DIR_LABEL, DepositSummary, InstructionNote, MessageThread,
 import { OwnerTransaction, TxNotice } from '../ui/owner-tx.js';
 import { CapsPanel, FrozenPanel, SwapWatcherStatus } from '../ui/amendment.js';
 import { freezeCounts } from '../lib/amendment.js';
-import { PricedBy } from './market.js';
+import { PricedBy, offerWanted } from './market.js';
 import { Async, Badge, Button, Card, ConfirmButton, Countdown, Empty, Id, Notice, PageHead, Stat, Time } from '../ui/kit.js';
 
 // ------------------------------------------------------------------ dashboard
@@ -143,7 +143,7 @@ export function DashboardPage() {
         <Card title="Pricing now" note="The source pricing each offer at this moment." actions={<a href="#/offers">All offers</a>} flush>
           <Async query={offers} what="the offers">
             {(r) => {
-              const shown = r.offers.filter((o) => o.enabled || (o.source !== undefined && o.priced_by === null && o.disabled_reason !== undefined && !/switched off/i.test(o.disabled_reason)));
+              const shown = r.offers.filter(offerWanted);
               return shown.length === 0 ? (
                 <Empty title="No offer is on">Switch a market on under Configuration.</Empty>
               ) : (
@@ -157,7 +157,7 @@ export function DashboardPage() {
                     </thead>
                     <tbody>
                       {shown.map((o) => (
-                        <tr key={`${o.market}.${o.direction}`} className={o.priced_by === null || (o.priced_by !== undefined && o.priced_by !== o.source) ? 'attention' : undefined}>
+                        <tr key={`${o.market}.${o.direction}`} className={o.price_wait || (o.priced_by !== undefined && o.priced_by !== null && o.priced_by !== o.source) ? 'attention' : undefined}>
                           <th scope="row">
                             {MARKET_LABEL[o.market]} · {o.direction === 'sell_xmr' ? 'Sell XMR' : 'Buy XMR'}
                           </th>

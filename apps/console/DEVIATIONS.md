@@ -116,14 +116,41 @@ Amendment 1: the three requests left after A18 to A26 were answered in the daemo
 
 Nothing from Amendment 1 is still open.
 
+BUG-6 (the console never said a pool's averaging window was filling): the console matched words
+in `disabled_reason` that only its own mock produced. Fixed as a class:
+
+- Offers read `OfferView.price_wait { code, source, message, filled_secs?, window_secs?,
+  ready_at?, tried? }` and nothing else for why there is no price: a badge and a sentence per
+  code, a countdown from `ready_at`, the sources tried, the guardrail or setting linked
+  (`#/config/<section>` opens Configuration at that section). `disabled_reason` is shown beside
+  the badge word for word and is never read for meaning; a daemon without `price_wait` gets
+  exactly that.
+- "Offered at all" is `terms.enabled`; "Dry run" is `status.mode`; "Paused" is `status.paused`;
+  "caps unreadable" is `caps: null` for the market. No regular expression, `includes` or
+  `startsWith` on any text from the daemon is left in `src/` outside the mock.
+- The mock answers in the daemon's words (`DAEMON_TEXT`, checked against the daemon's source by
+  `test/mock-contract.test.ts`) and inside its contract: `src/mock/contract.ts` holds the offer,
+  status and swap shapes as run-time values that `tsc` keeps identical to the protocol types
+  plus `src/api/extensions.ts`, and every answer of the mock in fifteen states goes through them.
+
+Requests to the daemon that this leaves (shown verbatim meanwhile, nothing guessed):
+
+- **A code for why an offered offer is not published when it is neither price nor cap**
+  (`paused`, `no capacity`, `caps unreadable`): today the badge comes from `status.paused` and
+  the market's `caps: null`, else reads "Not published" with the daemon's reason beside it.
+- **Whether `status.mode` reflects `guardrails.dry_run`.** If not, an enabled offer in that state
+  reads "Not published yet" instead of "Dry run".
+- **A `code` (and the key) on each `ConfigIssue`.** An unknown-key issue arrives on the table
+  with the key only in its message, so it is shown with every unknown key of that table; and a
+  local finding is dropped as a duplicate of a daemon error only when path and message are
+  identical (otherwise both are shown).
+
 Price sources (daemon 99986cf, its A17 and "Price sources"): confirmed and matched. The console
 uses the daemon's exact warning and error texts for the conditions it also checks locally (as
 warnings; a sentence the daemon reports as an error is shown once, as the error), reads
 `source`, `fallbacks`, `cross_check`, `priced_by` and `price_unit` on offers, and shows a pool's
 averaging window still filling as "no price yet".
 
-- **"No price yet" is read from `disabled_reason` text** (`the averaging window is not filled yet
-  (N of M s)`); a structured field for why `priced_by` is `null` would be sturdier.
 - `docs/DESIGN.md` and SPEC 7.2 still state the old cross-check-only rule (the architect's to update).
 
 1. **Nothing on a swap says a payout is parked** (only an alert). The console therefore offers

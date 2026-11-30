@@ -6,8 +6,9 @@ import { getPath, parseToml } from '../src/lib/config/toml.js';
 import { MOCK_TOKEN, MockDaemon } from '../src/mock/daemon.js';
 import { DEFAULT_TOML } from '../src/mock/fixtures.js';
 import { mockFetch } from '../src/mock/transport.js';
-import { noPriceText } from '../src/pages/market.js';
-import { mount, text } from './harness.js';
+import { PRICE_WAIT_CODES, type PriceWait } from '../src/api/extensions.js';
+import { priceWaitBadge } from '../src/pages/market.js';
+import { T0, mount, text } from './harness.js';
 
 const READY = DEFAULT_TOML.replace('token = "<wXMR token address>"\npool = "<pool address>"', 'token = "WXMRexampleToken"\npool = "PoolExample"\nbase_vault = "BaseVaultExample"\nquote_vault = "QuoteVaultExample"');
 const rowOf = (table: HTMLElement, head: string): HTMLElement => within(table).getAllByRole('row').find((r) => text(r).startsWith(head)) as HTMLElement;
@@ -26,16 +27,29 @@ describe('offer views: source fields', () => {
   });
   it('report no price, with the reason, when the only source is a pool whose window is still filling', async () => {
     const only = '[pricing.sources.wxmr_pool]\ntoken = "T"\npool = "P"\nbase_vault = "B"\nquote_vault = "Q"\n[liquidity]\noutput_ladder = [{ size_xmr = 5, count = 4 }]\n[daemon]\nmode = "live"\n[markets.usdc_sol.sell_xmr]\nenabled = true\nsource = "wxmr_pool"\n';
-    const daemon = new MockDaemon({ toml: only });
+    const daemon = new MockDaemon({ toml: only, now: () => T0 });
     const client = new DaemonClient({ token: MOCK_TOKEN, fetch: mockFetch(daemon) });
     daemon.poolWindow('wxmr_pool', { have: 40, of: 300 });
     const o = (await client.call('offers')).offers.find((x) => x.market === 'usdc_sol' && x.direction === 'sell_xmr');
-    expect(o).toMatchObject({ enabled: false, live: false, priced_by: null, source: 'wxmr_pool', fallbacks: [], cross_check: null, price_tiers: [], disabled_reason: 'wxmr_pool: the averaging window is not filled yet (40 of 300 s)' });
+    expect(o).toMatchObject({ enabled: false, live: false, priced_by: null, source: 'wxmr_pool', fallbacks: [], cross_check: null, price_tiers: [] });
+    // What the daemon really says there (BUG-6): its reason is "no reference price", and the code for why is beside it.
+    expect(o?.disabled_reason).toBe('no reference price');
+    expect(o?.terms.enabled).toBe(true);
+    expect(o?.price_wait).toEqual({
+      code: 'averaging_window',
+      source: 'wxmr_pool',
+      message: 'the averaging window is not filled yet (40 of 300 s)',
+      filled_secs: 40,
+      window_secs: 300,
+      ready_at: T0 + 260,
+      tried: [{ source: 'wxmr_pool', code: 'averaging_window', message: 'the averaging window is not filled yet (40 of 300 s)' }],
+    });
+    daemon.poolWindow('wxmr_pool', null);
+    expect((await client.call('offers')).offers.find((x) => x.market === 'usdc_sol' && x.direction === 'sell_xmr')).toMatchObject({ enabled: true, priced_by: 'wxmr_pool', price_wait: null });
   });
-  it('puts the wait in plain words', () => {
-    expect(noPriceText('wxmr_pool: the averaging window is not filled yet (40 of 300 s)')).toBe('No price yet: the pool’s averaging window is still filling (40 of 300 s). Quoting starts when it is full.');
-    expect(noPriceText('no price source can be read')).toBe('No price right now: no price source can be read.');
-    expect(noPriceText(undefined)).toBe('No price right now.');
+  it('has a badge for every code of the contract, and none of them is "Off"', () => {
+    const badges = PRICE_WAIT_CODES.map((code) => priceWaitBadge({ code, source: 's', message: 'm' }));
+    expect(badges).toEqual(['Waiting for a price', 'Price source down', 'Price source down', 'Pool below minimum liquidity', 'Paused by a guardrail', 'Paused by a guardrail', 'Paused by a guardrail', 'Configuration problem', 'No price']);
   });
 });
 
@@ -63,14 +77,145 @@ describe('Offers page: priced by, now', () => {
     const m = mount('#/offers', { toml: only, prepare: (d) => d.poolWindow('wxmr_pool', { have: 40, of: 300 }) });
     const table = await screen.findByRole('table', { name: 'Offers' });
     const row = (): HTMLElement => rowOf(table, 'USDC-SOLSell XMR');
-    expect(text(within(row()).getByTestId('no-price'))).toBe('No priceNo price yet: the pool’s averaging window is still filling (40 of 300 s). Quoting starts when it is full.');
-    expect(text(row())).toContain('Waiting for a price');
+    expect(text(within(row()).getByTestId('no-price'))).toBe('No pricewXMR pool: the pool’s averaging window is still filling (40 of 300 s); quoting starts by itself in 4m 20s.');
+    expect(within(row()).getByTestId('price-wait').getAttribute('data-code')).toBe('averaging_window');
+    // Never "Off": the badge says it is waiting, and the daemon's own reason stands beside it word for word.
+    const status = within(row()).getAllByRole('cell')[0] as HTMLElement;
+    expect(text(status)).toBe('Waiting for a priceno reference price');
     // The window fills: the daemon pushes, and the offer shows its source and price.
     act(() => m.daemon.poolWindow('wxmr_pool', null));
     await waitFor(() => expect(within(row()).queryByTestId('no-price')).toBeNull());
     expect(text(row())).toContain('Live');
     expect(text(row())).toContain('wXMR pool no fallback · no cross-check');
     expect(text(row())).toContain('420.597 USDC');
+  });
+});
+
+describe('Offers page: why an offer has no price, from the daemon’s code (BUG-6)', () => {
+  const ONLY = '[pricing.sources.wxmr_pool]\ntoken = "T"\npool = "P"\nbase_vault = "B"\nquote_vault = "Q"\nmin_liquidity_usd = 50000\n[liquidity]\noutput_ladder = [{ size_xmr = 5, count = 4 }]\n[daemon]\nmode = "live"\n[markets.usdc_sol.sell_xmr]\nenabled = true\nsource = "wxmr_pool"\nfallbacks = ["coingecko"]\n';
+  const statusCell = (table: HTMLElement): HTMLElement => within(rowOf(table, 'USDC-SOLSell XMR')).getAllByRole('cell')[0] as HTMLElement;
+  const noPrice = (table: HTMLElement): HTMLElement => within(rowOf(table, 'USDC-SOLSell XMR')).getByTestId('no-price');
+
+  it('counts the wait down from ready_at', async () => {
+    const realSet = globalThis.setInterval;
+    const ticks: (() => void)[] = [];
+    globalThis.setInterval = ((fn: () => void) => (ticks.push(fn), 0)) as unknown as typeof setInterval;
+    try {
+      const m = mount('#/offers', { toml: ONLY.replace('fallbacks = ["coingecko"]\n', ''), prepare: (d) => d.poolWindow('wxmr_pool', { have: 0, of: 150 }) });
+      const table = await screen.findByRole('table', { name: 'Offers' });
+      expect(text(noPrice(table))).toContain('(0 of 150 s); quoting starts by itself in 2m 30s.');
+      m.advance(100);
+      act(() => ticks.forEach((t) => t()));
+      expect(text(noPrice(table))).toContain('quoting starts by itself in 50s.');
+      m.advance(100);
+      act(() => ticks.forEach((t) => t()));
+      expect(text(noPrice(table))).toContain('quoting starts by itself in a moment.');
+    } finally {
+      globalThis.setInterval = realSet;
+    }
+  });
+
+  it('says a source is down, with the primary and each fallback that was tried', async () => {
+    mount('#/offers', {
+      toml: ONLY,
+      prepare: (d) => {
+        d.sourceFault('wxmr_pool', { code: 'stale', message: 'the last sample is 95 s old' });
+        d.sourceFault('coingecko', { code: 'unavailable', message: 'HTTP 429 from the API' });
+      },
+    });
+    const table = await screen.findByRole('table', { name: 'Offers' });
+    expect(text(statusCell(table))).toBe('Price source downno reference price');
+    expect(text(noPrice(table))).toBe('No priceCoinGecko does not answer: HTTP 429 from the APIPrimary wXMR pool: the last sample is 95 s oldFallback CoinGecko: HTTP 429 from the API');
+    expect(within(noPrice(table)).getAllByRole('listitem').map((li) => li.getAttribute('data-code'))).toEqual(['stale', 'unavailable']);
+  });
+
+  it('says a stale source is stale', async () => {
+    mount('#/offers', { toml: ONLY.replace('fallbacks = ["coingecko"]\n', ''), prepare: (d) => d.sourceFault('wxmr_pool', { code: 'stale', message: 'the last sample is 95 s old' }) });
+    const table = await screen.findByRole('table', { name: 'Offers' });
+    expect(text(noPrice(table))).toBe('No pricewXMR pool has no fresh price: the last sample is 95 s oldPrimary wXMR pool: the last sample is 95 s old');
+  });
+
+  it('says the pool is below the minimum liquidity, with the setting linked', async () => {
+    mount('#/offers', { toml: ONLY.replace('fallbacks = ["coingecko"]\n', ''), prepare: (d) => d.sourceFault('wxmr_pool', { code: 'below_min_liquidity', message: 'the pool holds 31,200 USD; the minimum is 50,000 USD' }) });
+    const table = await screen.findByRole('table', { name: 'Offers' });
+    expect(text(statusCell(table))).toBe('Pool below minimum liquidityno reference price');
+    expect(text(noPrice(table))).toBe('No pricewXMR pool: the pool is below your minimum liquidity, so it gives no price. the pool holds 31,200 USD; the minimum is 50,000 USD Minimum pool liquidity, under Price sources');
+    expect(within(noPrice(table)).getByRole('link').getAttribute('href')).toBe('#/config/pricing');
+  });
+
+  it.each([
+    ['disagreement', 'the disagreement pause', 'guardrails.disagreement_pause', 'coingecko and coinmarketcap differ by 4.1%'],
+    ['volatility_pause', 'the volatility pause', 'guardrails.volatility_pause', 'the price moved 6.2% in 60 s'],
+    ['price_band', 'the hard price band', 'guardrails.price_band_usd', '612.00 USD per XMR is outside 100 to 600'],
+  ] as const)('says quoting is paused by the %s guardrail, with its setting linked', async (code, name, key, message) => {
+    const m = mount('#/offers', { prepare: (d) => d.guardrail({ code, message }) });
+    const table = await screen.findByRole('table', { name: 'Offers' });
+    expect(text(statusCell(table))).toBe(`Paused by a guardrailguardrail: ${code}`);
+    expect(text(noPrice(table))).toBe(`No priceQuoting is paused by ${name}: ${message} ${key}, under Guardrails`);
+    expect(within(noPrice(table)).getByRole('link').getAttribute('href')).toBe('#/config/guardrails');
+    expect((await m.client.call('status')).paused.guardrails).toEqual([code]);
+    // An offer the file switches off stays "Off", whatever the guardrails do.
+    expect(text(within(rowOf(table, 'ETHSell XMR')).getAllByRole('cell')[0] as HTMLElement)).toBe('Offswitched off');
+    // It lets go: the offers are live again.
+    act(() => m.daemon.guardrail(null));
+    await waitFor(() => expect(text(statusCell(table))).toBe('Live'));
+  });
+
+  it('names a configuration that gives the offer no price, and shows any other reason word for word', async () => {
+    const m = mount('#/offers', { toml: ONLY.replace('fallbacks = ["coingecko"]\n', ''), prepare: (d) => d.sourceFault('wxmr_pool', { code: 'missing_price', message: 'USDC-SOL needs XMR/USD; wxmr_pool gives XMR/SOL and nothing gives SOL/USD' }) });
+    const table = await screen.findByRole('table', { name: 'Offers' });
+    expect(text(statusCell(table))).toBe('Configuration problemno reference price');
+    expect(text(noPrice(table))).toBe('No priceThe configuration gives this offer no usable price: USDC-SOL needs XMR/USD; wxmr_pool gives XMR/SOL and nothing gives SOL/USD Price sources in Configuration');
+    act(() => m.daemon.sourceFault('wxmr_pool', { code: 'other', message: 'Averaging window? No price. Switched off? Paused.' }));
+    // Words that the old pattern matching would have misread are shown as they are.
+    await waitFor(() => expect(text(noPrice(table))).toBe('No priceAveraging window? No price. Switched off? Paused.'));
+    expect(text(statusCell(table))).toBe('No priceno reference price');
+  });
+
+  it('shows an older daemon’s disabled_reason word for word, and reads nothing into it', async () => {
+    // No `price_wait`, no `terms.enabled` change: only the text, which says things the console once matched on.
+    const m = mount('#/offers', { toml: ONLY.replace('fallbacks = ["coingecko"]\n', ''), prepare: (d) => d.poolWindow('wxmr_pool', { have: 40, of: 300 }) });
+    const table = await screen.findByRole('table', { name: 'Offers' });
+    await waitFor(() => expect(text(statusCell(table))).toBe('Waiting for a priceno reference price'));
+    const older = m.daemon.handle.bind(m.daemon);
+    m.daemon.handle = ((req: Parameters<typeof older>[0]) => {
+      const res = older(req);
+      if (req.path === '/api/offers' && res.status === 200) {
+        const body = res.body as { offers: { price_wait?: unknown; disabled_reason?: string; enabled: boolean }[] };
+        for (const o of body.offers) {
+          delete o.price_wait;
+          if (!o.enabled && o.disabled_reason === 'no reference price') o.disabled_reason = 'wxmr_pool: the averaging window is not filled yet (40 of 300 s), no price, Paused';
+        }
+      }
+      return res;
+    }) as typeof older;
+    act(() => m.daemon.poolWindow('wxmr_pool', { have: 41, of: 300 }));
+    await waitFor(() => expect(text(statusCell(table))).toBe('Not publishedwxmr_pool: the averaging window is not filled yet (40 of 300 s), no price, Paused'));
+    expect(within(rowOf(table, 'USDC-SOLSell XMR')).queryByTestId('no-price')).toBeNull();
+    expect(text(rowOf(table, 'USDC-SOLSell XMR'))).toContain('none right now');
+  });
+
+  it('shows Paused from the daemon’s pause flag, with its reason beside it', async () => {
+    const m = mount('#/offers');
+    const table = await screen.findByRole('table', { name: 'Offers' });
+    await m.client.call('pause');
+    await waitFor(() => expect(text(statusCell(table))).toBe('Pausedpaused'));
+    expect(text(within(rowOf(table, 'ETHSell XMR')).getAllByRole('cell')[0] as HTMLElement)).toBe('Offswitched off');
+  });
+
+  it('opens Configuration at the section a link names', async () => {
+    const seen: string[] = [];
+    const real = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (this: Element) {
+      seen.push(this.id);
+    };
+    try {
+      mount('#/config/guardrails');
+      await screen.findByRole('region', { name: 'Guardrails' });
+      await waitFor(() => expect(seen).toContain('cfg-guardrails'));
+    } finally {
+      Element.prototype.scrollIntoView = real;
+    }
   });
 });
 
@@ -89,7 +234,7 @@ describe('Dashboard: pricing now', () => {
     const only = '[pricing.sources.wxmr_pool]\ntoken = "T"\npool = "P"\nbase_vault = "B"\nquote_vault = "Q"\n[liquidity]\noutput_ladder = [{ size_xmr = 5, count = 4 }]\n[daemon]\nmode = "live"\n[markets.usdc_sol.sell_xmr]\nenabled = true\nsource = "wxmr_pool"\n';
     mount('', { toml: only, empty: true, prepare: (d) => d.poolWindow('wxmr_pool', { have: 40, of: 300 }) });
     const table = await within(await screen.findByRole('region', { name: 'Pricing now' })).findByRole('table', { name: 'Pricing now' });
-    expect(text(within(table).getByTestId('no-price'))).toContain('the pool’s averaging window is still filling (40 of 300 s)');
+    expect(text(within(table).getByTestId('no-price'))).toContain('the pool’s averaging window is still filling (40 of 300 s); quoting starts by itself in 4m 20s.');
   });
 });
 

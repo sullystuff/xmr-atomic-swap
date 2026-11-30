@@ -362,7 +362,8 @@ describe('the rest of the file', () => {
     // The console itself does not call them errors; it lists them for the daemon to judge.
     expect(check('[mystery]\nx = 1\n[offers]\nturbo = true').ok).toBe(true);
     expect(unknownKeys(parseToml('[mystery]\nx = 1\n[offers]\nturbo = true\n[liquidity]\noutput_ladder = [{ size_xmr = 5, count = 1, colour = "red" }]'))).toEqual(['liquidity.output_ladder.0.colour', 'mystery', 'offers.turbo']);
-    expect(issuesAboutKey([{ path: 'offers', message: 'Unrecognized key: "turbo"' }, { path: 'offers', message: 'Unrecognized key: "other"' }], 'offers.turbo')).toHaveLength(1);
+    // By path alone: an issue on the table is shown with each unknown key of that table; its words are never read.
+    expect(issuesAboutKey([{ path: 'offers', message: 'anything at all' }, { path: 'offers.turbo', message: 'x' }, { path: 'pricing', message: 'Unrecognized key: "turbo"' }], 'offers.turbo')).toEqual([{ path: 'offers', message: 'anything at all' }, { path: 'offers.turbo', message: 'x' }]);
     expect(check('[daemon]\nconsole_dir = "./console"\ncors_origins = ["http://127.0.0.1:5183"]\n[ethereum]\nfrom_block = 100\n[registration]\ncontacts = [{ kind = 5, value = "https://blobs.example.org" }]').ok).toBe(true);
     expect(check('[guardrails]\nvolatility_pause = false\nprice_band_usd = false').ok).toBe(true);
   });

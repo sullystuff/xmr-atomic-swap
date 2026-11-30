@@ -255,7 +255,7 @@ function Page({ page, arg }: { page: PageId; arg: string | undefined }): ReactNo
     case 'rebalancing':
       return <RebalancingPage />;
     case 'config':
-      return <ConfigPage />;
+      return <ConfigPage {...(arg ? { section: arg } : {})} />;
     case 'registration':
       return <RegistrationPage />;
     case 'keys':

@@ -128,7 +128,24 @@ export interface OfferSourceExtras {
   /** `"asset"` when a SOL-quoted pool prices the SOL market with no USD figure. */
   price_unit?: 'usd' | 'asset';
 }
-export type OfferViewX = OfferView & OfferSourceExtras & { cap_reached?: CapCode | null; freeze_window_secs?: number };
+/** BUG-6: why an offer has no price, as a code. Absent or `null` when it has one. */
+export const PRICE_WAIT_CODES = ['averaging_window', 'stale', 'unavailable', 'below_min_liquidity', 'disagreement', 'volatility_pause', 'price_band', 'missing_price', 'other'] as const;
+export type PriceWaitCode = (typeof PRICE_WAIT_CODES)[number];
+export interface PriceWait {
+  code: PriceWaitCode;
+  /** The source tried last, for example `wxmr_pool`. */
+  source: string;
+  /** Plain words. */
+  message: string;
+  /** `averaging_window` only. */
+  filled_secs?: number;
+  window_secs?: number;
+  /** Unix seconds when quoting is expected to start, when knowable. */
+  ready_at?: number;
+  /** The primary, then the fallbacks. */
+  tried?: { source: string; code: string; message: string }[];
+}
+export type OfferViewX = OfferView & OfferSourceExtras & { cap_reached?: CapCode | null; freeze_window_secs?: number; price_wait?: PriceWait | null };
 export type OffersX = Omit<OffersResponse, 'offers'> & CostExtras & { offers: OfferViewX[]; caps?: StatusResponse['caps']; swap_cost?: SwapCost };
 export type PendingApprovalX = PendingApproval & { taker_freezes?: number; freeze_window_secs?: number };
 
