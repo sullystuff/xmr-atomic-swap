@@ -141,6 +141,7 @@ pub fn generate() -> Vec<VectorFile> {
   files.push(machine::amounts());
   files.push(machine::deadlines());
   files.push(machine::transitions());
+  files.push(machine::fee());
   files.push(VectorFile { path: "monero_tx.json".into(), bytes: MONERO_TX_FIXTURE.as_bytes().to_vec() });
   files
 }

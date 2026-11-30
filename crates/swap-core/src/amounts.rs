@@ -12,7 +12,7 @@ pub use escrow_logic::amounts::{
 };
 pub use escrow_logic::bounds::{
   check_bounds, deadlines, delta_cut, freeze_window_ok, min_claim_delay, min_claim_window, min_final_window, pending_window,
-  BoundError, Chain, ChainConsts, Deadlines, EventTimes, Pending, SwapParams, DAY_SECS, ETHEREUM, MAX_FREEZE_SECS,
+  BoundError, Chain, ChainConsts, Deadlines, EventTimes, Pending, SwapParams, DAY_SECS, ETHEREUM, MAX_FEE_BPS, MAX_FREEZE_SECS,
   MIN_APPROVAL_SECS, MIN_FREEZE_SECS, SOLANA,
 };
 pub use escrow_logic::caps::{close_value, counted_value, open_check, CapError, Caps};

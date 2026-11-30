@@ -552,7 +552,8 @@ pub fn terms_hash(f: JsValue) -> JsResult<Vec<u8>> {
       direction: get_u8(&f, "direction")?,
       mode: get_u8(&f, "mode")?,
       dep_bps: get_u16(&f, "depBps")?,
-      fee_bps: if has(&f, "feeBps") { get_u16(&f, "feeBps")? } else { amounts::SOLANA.fee_bps },
+      // The offer's `max_fee_bps` (Amendment 2); `feeBps` is the pre-amendment name of the slot.
+      fee_bps: if has(&f, "maxFeeBps") { get_u16(&f, "maxFeeBps")? } else if has(&f, "feeBps") { get_u16(&f, "feeBps")? } else { amounts::MAX_FEE_BPS },
       w_a: get_u32(&f, "wA")?,
       w_n: get_u32(&f, "wN")?,
       d_c: get_u32(&f, "dC")?,
@@ -649,6 +650,7 @@ fn quote_of(q: &JsValue) -> JsResult<EthQuote> {
     key_root: get_bytes(q, "keyRoot")?,
     quote_id: get_u64(q, "quoteId")?,
     freeze_window: get_u32(q, "freezeWindow")?,
+    max_fee_bps: get_u16(q, "maxFeeBps")?,
   })
 }
 fn quote_obj(q: &EthQuote) -> JsValue {
@@ -676,13 +678,14 @@ fn quote_obj(q: &EthQuote) -> JsValue {
     .set("keyRoot", bytes(&q.key_root))
     .set("quoteId", big(q.quote_id as u128))
     .set("freezeWindow", q.freeze_window)
+    .set("maxFeeBps", q.max_fee_bps)
     .done()
 }
 fn domain_of(d: &JsValue) -> JsResult<Eip712Domain> {
   Ok(Eip712Domain { chain_id: get_u64(d, "chainId")?, verifying_contract: get_bytes(d, "verifyingContract")? })
 }
 
-/// `encodeEthQuoteCompact(quote, sig?)` → 255 bytes, or 320 with the signature.
+/// `encodeEthQuoteCompact(quote, sig?)` → 257 bytes, or 322 with the signature.
 #[wasm_bindgen(js_name = encodeEthQuoteCompact)]
 pub fn encode_eth_quote_compact(quote: JsValue, sig: Option<Vec<u8>>) -> JsResult<Vec<u8>> {
   let q = quote_of(&quote)?;
@@ -762,6 +765,32 @@ pub fn deposit_of(amount: JsValue, bps: u16) -> JsResult<JsValue> {
 #[wasm_bindgen(js_name = feeOf)]
 pub fn fee_of(amount: JsValue, bps: u16) -> JsResult<JsValue> {
   Ok(big(amounts::fee_of(to_u128(&amount, "amount")?, bps)))
+}
+
+/// Amendment 2: the ceiling of the protocol fee, in basis points (5).
+#[wasm_bindgen(js_name = maxFeeBps)]
+pub fn max_fee_bps() -> u16 {
+  amounts::MAX_FEE_BPS
+}
+
+/// Amendment 2: the fee of a fresh deployment (0).
+#[wasm_bindgen(js_name = initialFeeBps)]
+pub fn initial_fee_bps() -> u16 {
+  escrow_logic::fee::INITIAL_FEE_BPS
+}
+
+/// Amendment 2: the model of `set_fee` / `setFeeBps`. Returns the new fee in force; throws
+/// `Unauthorized` (not the admin), then `FeeTooHigh` (above the ceiling).
+#[wasm_bindgen(js_name = setFee)]
+pub fn set_fee(is_admin: bool, new_fee_bps: u16) -> JsResult<u16> {
+  escrow_logic::fee::set_fee(is_admin, new_fee_bps).map_err(|e| JsError::new(e.name()))
+}
+
+/// Amendment 2: whether an open at `fee_bps` in force is accepted by a paying party that
+/// accepts at most `max_fee_bps` (otherwise the chain answers `FeeAboveMax`).
+#[wasm_bindgen(js_name = feeAccepted)]
+pub fn fee_accepted(fee_bps: u16, max_fee_bps: u16) -> bool {
+  escrow_logic::fee::fee_accepted(fee_bps, max_fee_bps)
 }
 
 /// `{ toTaker, toTreasury }` of a 60-day split.

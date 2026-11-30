@@ -6,8 +6,9 @@
 //!   as decimal strings); `null` means "no such swap" (the state a `lock` or `take` starts from);
 //! * call: its name (`"lock"`, `"refund"`, …) and an `args` object;
 //! * caller: `"taker"`, `"session"`, `"operator"`, `"owner"`, `"watcher"`, `"payout"`, `"anyone"`;
-//! * env: which destinations can receive, the maker's `open_pending` and pause, and the asset's
-//!   caps with its open value before the call;
+//! * env: which destinations can receive, the maker's `open_pending` and pause, the asset's
+//!   caps with its open value before the call, and the protocol fee in force (`fee_bps`; an
+//!   absent env or key means 5, the ceiling: pass the chain's configured fee);
 //! * result: `{ "ok": true, state, counter, payouts, …, swap }` or `{ "ok": false, "error" }`
 //!   with the chain's error name.
 
@@ -33,13 +34,21 @@ pub fn dir_name(d: Direction) -> &'static str {
 
 pub fn call_args(call: &Call) -> Value {
   match call {
-    Call::Open(a) => json!({
-      "direction": dir_name(a.direction), "offer_mode": a.offer_mode, "approval": a.approval, "xmr": d(a.xmr),
-      "amount": d(a.amount),
-      "w_a": a.params.w_a, "w_n": a.params.w_n, "d_c": a.params.d_c, "w_c": a.params.w_c, "w_f": a.params.w_f,
-      "depth": a.params.depth, "dep_bps": a.params.dep_bps, "w_z": a.params.w_z,
-      "payout": a.payout.name(), "watcher": a.watcher,
-    }),
+    Call::Open(a) => {
+      let mut j = json!({
+        "direction": dir_name(a.direction), "offer_mode": a.offer_mode, "approval": a.approval, "xmr": d(a.xmr),
+        "amount": d(a.amount),
+        "w_a": a.params.w_a, "w_n": a.params.w_n, "d_c": a.params.d_c, "w_c": a.params.w_c, "w_f": a.params.w_f,
+        "depth": a.params.depth, "dep_bps": a.params.dep_bps, "w_z": a.params.w_z,
+        "payout": a.payout.name(), "watcher": a.watcher,
+      });
+      // Amendment 2. Written only when it is not the ceiling, so that every form written before
+      // the amendment is byte for byte what it was (absent = the ceiling).
+      if a.max_fee_bps != crate::amounts::MAX_FEE_BPS {
+        j.as_object_mut().unwrap().insert("max_fee_bps".into(), json!(a.max_fee_bps));
+      }
+      j
+    }
     Call::Approve { open_ok } => json!({ "open_ok": open_ok }),
     Call::Fund { open_ok, watcher } => json!({ "open_ok": open_ok, "watcher": watcher }),
     Call::Reject { open_ok, reason } => json!({ "open_ok": open_ok, "reason": *reason as u8 }),
@@ -51,12 +60,18 @@ pub fn call_args(call: &Call) -> Value {
   }
 }
 pub fn env_json(e: &Env) -> Value {
-  json!({
+  let mut j = json!({
     "taker_can_receive": e.taker_can_receive, "maker_can_receive": e.maker_can_receive,
     "treasury_can_receive": e.treasury_can_receive, "payout_can_receive": e.payout_can_receive,
     "open_pending": e.open_pending, "maker_paused": e.maker_paused,
     "caps": { "on": e.caps.on, "max_swap": d(e.caps.max_swap), "max_open": d(e.caps.max_open), "open_value": d(e.caps.open_value) },
-  })
+  });
+  // Amendment 2. Written only when it is not 5 bps, the fee every earlier vector was generated
+  // at, so that those are byte for byte what they were (absent = 5).
+  if e.fee_bps != Env::OK.fee_bps {
+    j.as_object_mut().unwrap().insert("fee_bps".into(), json!(e.fee_bps));
+  }
+  j
 }
 pub fn swap_json(s: &SwapState) -> Value {
   json!({
@@ -194,6 +209,8 @@ pub fn call_from_json(name: &str, a: &Value) -> Parsed<Call> {
           }
         },
         watcher: if a["watcher"].is_null() { false } else { flag(&a["watcher"], "watcher")? },
+        // Absent: the party that pays the fee accepts any fee up to the ceiling.
+        max_fee_bps: if a["max_fee_bps"].is_null() { crate::amounts::MAX_FEE_BPS } else { num(&a["max_fee_bps"], "max_fee_bps")? },
       })
     }
     "approve" => Call::Approve { open_ok: flag(&a["open_ok"], "open_ok")? },
@@ -261,6 +278,7 @@ pub fn env_from_json(e: &Value) -> Parsed<Env> {
       }
     },
     maker_paused: if e["maker_paused"].is_null() { false } else { flag(&e["maker_paused"], "maker_paused")? },
+    fee_bps: if e["fee_bps"].is_null() { Env::OK.fee_bps } else { num(&e["fee_bps"], "fee_bps")? },
   })
 }
 /// `null` is "no such swap".

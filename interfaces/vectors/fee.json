@@ -1,0 +1,440 @@
+{
+  "cases": [
+    {
+      "input": {
+        "caller": "admin",
+        "fee_bps": 0,
+        "new_fee_bps": 5,
+        "op": "set_fee"
+      },
+      "name": "set-fee-at-the-ceiling",
+      "output": {
+        "event": {
+          "new": 5,
+          "old": 0
+        },
+        "fee_bps": 5
+      },
+      "valid": true
+    },
+    {
+      "error": "FeeTooHigh",
+      "input": {
+        "caller": "admin",
+        "fee_bps": 0,
+        "new_fee_bps": 6,
+        "op": "set_fee"
+      },
+      "name": "set-fee-one-above-the-ceiling",
+      "valid": false
+    },
+    {
+      "error": "FeeTooHigh",
+      "input": {
+        "caller": "admin",
+        "fee_bps": 5,
+        "new_fee_bps": 65535,
+        "op": "set_fee"
+      },
+      "name": "set-fee-far-above-the-ceiling",
+      "valid": false
+    },
+    {
+      "input": {
+        "caller": "admin",
+        "fee_bps": 5,
+        "new_fee_bps": 0,
+        "op": "set_fee"
+      },
+      "name": "set-fee-to-zero",
+      "output": {
+        "event": {
+          "new": 0,
+          "old": 5
+        },
+        "fee_bps": 0
+      },
+      "valid": true
+    },
+    {
+      "input": {
+        "caller": "admin",
+        "fee_bps": 5,
+        "new_fee_bps": 2,
+        "op": "set_fee"
+      },
+      "name": "set-fee-lowered",
+      "output": {
+        "event": {
+          "new": 2,
+          "old": 5
+        },
+        "fee_bps": 2
+      },
+      "valid": true
+    },
+    {
+      "input": {
+        "caller": "admin",
+        "fee_bps": 2,
+        "new_fee_bps": 4,
+        "op": "set_fee"
+      },
+      "name": "set-fee-raised",
+      "output": {
+        "event": {
+          "new": 4,
+          "old": 2
+        },
+        "fee_bps": 4
+      },
+      "valid": true
+    },
+    {
+      "input": {
+        "caller": "admin",
+        "fee_bps": 3,
+        "new_fee_bps": 3,
+        "op": "set_fee"
+      },
+      "name": "set-fee-unchanged",
+      "output": {
+        "event": {
+          "new": 3,
+          "old": 3
+        },
+        "fee_bps": 3
+      },
+      "valid": true
+    },
+    {
+      "error": "Unauthorized",
+      "input": {
+        "caller": "treasury_authority",
+        "fee_bps": 0,
+        "new_fee_bps": 1,
+        "op": "set_fee"
+      },
+      "name": "set-fee-by-the-treasury-authority",
+      "valid": false
+    },
+    {
+      "error": "Unauthorized",
+      "input": {
+        "caller": "operator",
+        "fee_bps": 0,
+        "new_fee_bps": 1,
+        "op": "set_fee"
+      },
+      "name": "set-fee-by-an-operator",
+      "valid": false
+    },
+    {
+      "error": "Unauthorized",
+      "input": {
+        "caller": "anyone",
+        "fee_bps": 0,
+        "new_fee_bps": 5,
+        "op": "set_fee"
+      },
+      "name": "set-fee-by-a-stranger",
+      "valid": false
+    },
+    {
+      "error": "Unauthorized",
+      "input": {
+        "caller": "anyone",
+        "fee_bps": 0,
+        "new_fee_bps": 6,
+        "op": "set_fee"
+      },
+      "name": "set-fee-by-a-stranger-above-the-ceiling",
+      "valid": false
+    },
+    {
+      "chains": [
+        "solana",
+        "ethereum"
+      ],
+      "input": {
+        "amount": "1500000000",
+        "fee_bps": 0,
+        "op": "fee"
+      },
+      "name": "fee-of-1500000000-at-0-bps",
+      "output": {
+        "fee": "0",
+        "to_claimer": "1500000000",
+        "treasury_payout": false
+      },
+      "valid": true
+    },
+    {
+      "chains": [
+        "solana",
+        "ethereum"
+      ],
+      "input": {
+        "amount": "1500000000",
+        "fee_bps": 1,
+        "op": "fee"
+      },
+      "name": "fee-of-1500000000-at-1-bps",
+      "output": {
+        "fee": "150000",
+        "to_claimer": "1499850000",
+        "treasury_payout": true
+      },
+      "valid": true
+    },
+    {
+      "chains": [
+        "solana",
+        "ethereum"
+      ],
+      "input": {
+        "amount": "1500000000",
+        "fee_bps": 5,
+        "op": "fee"
+      },
+      "name": "fee-of-1500000000-at-5-bps",
+      "output": {
+        "fee": "750000",
+        "to_claimer": "1499250000",
+        "treasury_payout": true
+      },
+      "valid": true
+    },
+    {
+      "chains": [
+        "solana",
+        "ethereum"
+      ],
+      "input": {
+        "amount": "1999",
+        "fee_bps": 5,
+        "op": "fee"
+      },
+      "name": "fee-of-1999-at-5-bps",
+      "output": {
+        "fee": "0",
+        "to_claimer": "1999",
+        "treasury_payout": false
+      },
+      "valid": true
+    },
+    {
+      "chains": [
+        "solana",
+        "ethereum"
+      ],
+      "input": {
+        "amount": "2000",
+        "fee_bps": 5,
+        "op": "fee"
+      },
+      "name": "fee-of-2000-at-5-bps",
+      "output": {
+        "fee": "1",
+        "to_claimer": "1999",
+        "treasury_payout": true
+      },
+      "valid": true
+    },
+    {
+      "chains": [
+        "solana",
+        "ethereum"
+      ],
+      "input": {
+        "amount": "9999",
+        "fee_bps": 1,
+        "op": "fee"
+      },
+      "name": "fee-of-9999-at-1-bps",
+      "output": {
+        "fee": "0",
+        "to_claimer": "9999",
+        "treasury_payout": false
+      },
+      "valid": true
+    },
+    {
+      "chains": [
+        "solana",
+        "ethereum"
+      ],
+      "input": {
+        "amount": "10000",
+        "fee_bps": 1,
+        "op": "fee"
+      },
+      "name": "fee-of-10000-at-1-bps",
+      "output": {
+        "fee": "1",
+        "to_claimer": "9999",
+        "treasury_payout": true
+      },
+      "valid": true
+    },
+    {
+      "chains": [
+        "solana",
+        "ethereum"
+      ],
+      "input": {
+        "amount": "18446744073709551615",
+        "fee_bps": 0,
+        "op": "fee"
+      },
+      "name": "fee-of-18446744073709551615-at-0-bps",
+      "output": {
+        "fee": "0",
+        "to_claimer": "18446744073709551615",
+        "treasury_payout": false
+      },
+      "valid": true
+    },
+    {
+      "chains": [
+        "solana",
+        "ethereum"
+      ],
+      "input": {
+        "amount": "18446744073709551615",
+        "fee_bps": 5,
+        "op": "fee"
+      },
+      "name": "fee-of-18446744073709551615-at-5-bps",
+      "output": {
+        "fee": "9223372036854775",
+        "to_claimer": "18437520701672696840",
+        "treasury_payout": true
+      },
+      "valid": true
+    },
+    {
+      "chains": [
+        "ethereum"
+      ],
+      "input": {
+        "amount": "340282366920938463463374607431768211455",
+        "fee_bps": 0,
+        "op": "fee"
+      },
+      "name": "fee-of-340282366920938463463374607431768211455-at-0-bps",
+      "output": {
+        "fee": "0",
+        "to_claimer": "340282366920938463463374607431768211455",
+        "treasury_payout": false
+      },
+      "valid": true
+    },
+    {
+      "chains": [
+        "ethereum"
+      ],
+      "input": {
+        "amount": "340282366920938463463374607431768211455",
+        "fee_bps": 5,
+        "op": "fee"
+      },
+      "name": "fee-of-340282366920938463463374607431768211455-at-5-bps",
+      "output": {
+        "fee": "170141183460469231731687303715884105",
+        "to_claimer": "340112225737477994231642920128052327350",
+        "treasury_payout": true
+      },
+      "valid": true
+    },
+    {
+      "input": {
+        "fee_bps": 0,
+        "max_fee_bps": 0,
+        "op": "accept"
+      },
+      "name": "open-at-0-bps-accepting-0",
+      "output": {
+        "swap_fee_bps": 0
+      },
+      "valid": true
+    },
+    {
+      "input": {
+        "fee_bps": 0,
+        "max_fee_bps": 5,
+        "op": "accept"
+      },
+      "name": "open-at-0-bps-accepting-5",
+      "output": {
+        "swap_fee_bps": 0
+      },
+      "valid": true
+    },
+    {
+      "input": {
+        "fee_bps": 5,
+        "max_fee_bps": 5,
+        "op": "accept"
+      },
+      "name": "open-at-5-bps-accepting-5",
+      "output": {
+        "swap_fee_bps": 5
+      },
+      "valid": true
+    },
+    {
+      "error": "FeeAboveMax",
+      "input": {
+        "fee_bps": 3,
+        "max_fee_bps": 2,
+        "op": "accept"
+      },
+      "name": "open-at-3-bps-accepting-2",
+      "valid": false
+    },
+    {
+      "error": "FeeAboveMax",
+      "input": {
+        "fee_bps": 1,
+        "max_fee_bps": 0,
+        "op": "accept"
+      },
+      "name": "open-at-1-bps-accepting-0",
+      "valid": false
+    },
+    {
+      "error": "FeeAboveMax",
+      "input": {
+        "fee_bps": 5,
+        "max_fee_bps": 4,
+        "op": "accept"
+      },
+      "name": "open-at-5-bps-accepting-4",
+      "valid": false
+    },
+    {
+      "input": {
+        "fee_bps": 5,
+        "max_fee_bps": 65535,
+        "op": "accept"
+      },
+      "name": "open-at-5-bps-accepting-65535",
+      "output": {
+        "swap_fee_bps": 5
+      },
+      "valid": true
+    }
+  ],
+  "format": "xmrswap-vectors/1",
+  "initial_fee_bps": 0,
+  "max_fee_bps": 5,
+  "rules": {
+    "accept": "the claimer pays the fee: the maker in direction A, the taker in direction B. A: max_fee_bps of the maker's offer or quote; B: max_fee_bps of the taker's take. fee in force > max_fee_bps is FeeAboveMax",
+    "pinned": "lock and take copy the fee in force into the swap (Swap.fee_bps / feeBps); no later call reads the configuration",
+    "set_fee": "admin only (Solana: Config.admin, ConfigFrozen after freeze_config; Ethereum: the owner). Check order: caller (Unauthorized), then the ceiling (FeeTooHigh). Raising and lowering are both allowed. Emits FeeChanged { old, new }",
+    "split": "the 60-day split of a withheld deposit pays the treasury its half as before: it is not a fee and is unchanged",
+    "zero": "at a fee of 0 a claim has one payout: nothing is transferred to, accrued for or parked for the treasury, and its account is not needed"
+  },
+  "suite": "fee"
+}

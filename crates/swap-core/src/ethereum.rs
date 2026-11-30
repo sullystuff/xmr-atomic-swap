@@ -10,7 +10,7 @@ use crate::{
 pub const EIP712_NAME: &str = "XmrAtomicSwap";
 pub const EIP712_VERSION: &str = "1";
 pub const DOMAIN_TYPE: &str = "EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)";
-pub const QUOTE_TYPE: &str = "Quote(address maker,address taker,address token,uint8 direction,uint8 approvalMode,uint64 minXmr,uint64 maxXmr,uint64[3] tierXmr,uint256[3] tierPrice,uint64[3] depthXmr,uint8[3] depth,uint16 depositBps,uint32 approvalWindow,uint32 noticeWindow,uint32 claimDelay,uint32 claimWindow,uint32 finalWindow,uint64 validUntil,uint32 epoch,bytes32 keyRoot,uint64 quoteId,uint32 freezeWindow)";
+pub const QUOTE_TYPE: &str = "Quote(address maker,address taker,address token,uint8 direction,uint8 approvalMode,uint64 minXmr,uint64 maxXmr,uint64[3] tierXmr,uint256[3] tierPrice,uint64[3] depthXmr,uint8[3] depth,uint16 depositBps,uint32 approvalWindow,uint32 noticeWindow,uint32 claimDelay,uint32 claimWindow,uint32 finalWindow,uint64 validUntil,uint32 epoch,bytes32 keyRoot,uint64 quoteId,uint32 freezeWindow,uint16 maxFeeBps)";
 pub const APPROVAL_TYPE: &str = "Approval(address maker,address taker,address token,uint8 direction,uint64 maxXmr,uint64 notBefore,uint64 validUntil,uint32 epoch,bytes32 approvalId)";
 
 /// `token` wildcard in an `Approval`.
@@ -18,7 +18,7 @@ pub const ANY_TOKEN: [u8; 20] = [0xff; 20];
 /// `direction` wildcard in an `Approval`.
 pub const ANY_DIRECTION: u8 = 255;
 /// Compact quote without the signature.
-pub const COMPACT_QUOTE_LEN: usize = 255;
+pub const COMPACT_QUOTE_LEN: usize = 257;
 pub const ETH_SIG_LEN: usize = 65;
 /// Compact quote followed by its 65-byte signature.
 pub const COMPACT_QUOTE_SIGNED_LEN: usize = COMPACT_QUOTE_LEN + ETH_SIG_LEN;
@@ -64,6 +64,10 @@ pub struct EthQuote {
   /// `W_z` (SPEC 11.6); 0 = no watcher accepted. The last field of the struct, of the type
   /// string and of the compact form.
   pub freeze_window: u32,
+  /// Amendment 2: the highest protocol fee the maker accepts for a direction-A swap against
+  /// this quote (the maker pays the fee there); a `lock` at a higher fee in force is
+  /// `FeeAboveMax`. Not checked in direction B, where the taker pays and states its own maximum.
+  pub max_fee_bps: u16,
 }
 
 /// The signed Ethereum advance approval.
@@ -140,6 +144,7 @@ pub fn quote_struct_hash(q: &EthQuote) -> [u8; 32] {
     &q.key_root,
     &word_u(q.quote_id as u128),
     &word_u(q.freeze_window as u128),
+    &word_u(q.max_fee_bps as u128),
   ])
 }
 
@@ -170,8 +175,8 @@ pub fn approval_digest(d: &Eip712Domain, a: &EthApproval) -> [u8; 32] {
 }
 
 /// `encodeEthQuoteCompact(fields)`: the struct fields in order, little-endian, `address` as 20
-/// bytes, prices as `u128`: 255 bytes. Dynamic fields: `tierPrice` at 102..150, `validUntil` at
-/// 199..207, `quoteId` at 243..251; `freezeWindow` (Amendment 1) at 251..255.
+/// bytes, prices as `u128`: 257 bytes. Dynamic fields: `tierPrice` at 102..150, `validUntil` at
+/// 199..207, `quoteId` at 243..251; `freezeWindow` (Amendment 1) at 251..255, `maxFeeBps` (Amendment 2) at 255..257.
 pub fn encode_eth_quote_compact(q: &EthQuote) -> [u8; COMPACT_QUOTE_LEN] {
   let mut v = Vec::with_capacity(COMPACT_QUOTE_LEN);
   v.extend_from_slice(&q.maker);
@@ -200,7 +205,8 @@ pub fn encode_eth_quote_compact(q: &EthQuote) -> [u8; COMPACT_QUOTE_LEN] {
   v.extend_from_slice(&q.key_root);
   v.extend_from_slice(&q.quote_id.to_le_bytes());
   v.extend_from_slice(&q.freeze_window.to_le_bytes());
-  v.try_into().expect("255 bytes")
+  v.extend_from_slice(&q.max_fee_bps.to_le_bytes());
+  v.try_into().expect("257 bytes")
 }
 
 /// The compact form followed by the 65-byte signature, as stored in an `EthBoard` slot pair.
@@ -211,7 +217,7 @@ pub fn encode_eth_quote_compact_signed(q: &EthQuote, sig: &[u8; ETH_SIG_LEN]) ->
   out
 }
 
-/// `decodeEthQuoteCompact(bytes)`: accepts 255 bytes (no signature) or 320 (with one).
+/// `decodeEthQuoteCompact(bytes)`: accepts 257 bytes (no signature) or 322 (with one).
 pub fn decode_eth_quote_compact(b: &[u8]) -> Result<(EthQuote, Option<[u8; ETH_SIG_LEN]>)> {
   if b.len() != COMPACT_QUOTE_LEN && b.len() != COMPACT_QUOTE_SIGNED_LEN {
     return Err(Error::BadLength);
@@ -250,6 +256,7 @@ pub fn decode_eth_quote_compact(b: &[u8]) -> Result<(EthQuote, Option<[u8; ETH_S
   let key_root: [u8; 32] = take(32).try_into().unwrap();
   let quote_id = u64le(take(8));
   let freeze_window = u32le(take(4));
+  let max_fee_bps = u16::from_le_bytes(take(2).try_into().unwrap());
   let sig = (b.len() == COMPACT_QUOTE_SIGNED_LEN).then(|| take(ETH_SIG_LEN).try_into().unwrap());
   Ok((
     EthQuote {
@@ -275,6 +282,7 @@ pub fn decode_eth_quote_compact(b: &[u8]) -> Result<(EthQuote, Option<[u8; ETH_S
       key_root,
       quote_id,
       freeze_window,
+      max_fee_bps,
     },
     sig,
   ))
@@ -385,6 +393,7 @@ pub(crate) mod tests {
       key_root: [0xab; 32],
       quote_id: 42,
       freeze_window: 86_400,
+      max_fee_bps: 5,
     }
   }
   pub(crate) fn sample_domain() -> Eip712Domain {
@@ -395,7 +404,7 @@ pub(crate) mod tests {
   fn type_hashes() {
     // Independent values: `cast keccak "<type string>"`.
     assert_eq!(hex::encode(keccak256(&[DOMAIN_TYPE.as_bytes()])), "8b73c3c69bb8fe3d512ecc4cf759cc79239f7b179b0ffacaa9a75d522b39400f");
-    assert_eq!(hex::encode(quote_type_hash()), "437d6c8f35b49f337029753c191dddc397d9a50cdb809108aa224041acc17c28");
+    assert_eq!(hex::encode(quote_type_hash()), "e3271e61fd7ddc4e11400cf167c3d9abc15605298a795dc9c404de08da03d83e");
     assert_eq!(hex::encode(approval_type_hash()), "6a011fedd9a048a0d601d9ffb67283b6b706782fc0291875b93d3521c799de3f");
   }
 
@@ -409,7 +418,7 @@ pub(crate) mod tests {
   fn compact_layout_and_round_trip() {
     let q = sample_quote();
     let c = encode_eth_quote_compact(&q);
-    assert_eq!(c.len(), 255);
+    assert_eq!(c.len(), 257);
     // Offsets frozen in SPEC 4.2 (EthBoard).
     assert_eq!(&c[..20], &[0x11; 20]);
     assert_eq!(c[60], 0);
@@ -425,11 +434,15 @@ pub(crate) mod tests {
     assert_eq!(&c[243..251], &42u64.to_le_bytes());
     // Amendment 1: the freeze window is appended; no earlier offset moves.
     assert_eq!(&c[251..255], &86_400u32.to_le_bytes());
+    // Amendment 2: the maker's fee limit, appended.
+    assert_eq!(&c[255..257], &5u16.to_le_bytes());
     assert_eq!(decode_eth_quote_compact(&c).unwrap(), (q.clone(), None));
     let signed = encode_eth_quote_compact_signed(&q, &[7u8; 65]);
     assert_eq!(decode_eth_quote_compact(&signed).unwrap(), (q, Some([7u8; 65])));
-    assert_eq!(signed.len(), 320);
-    assert_eq!(decode_eth_quote_compact(&c[..254]), Err(Error::BadLength));
+    assert_eq!(signed.len(), 322);
+    assert_eq!(decode_eth_quote_compact(&c[..256]), Err(Error::BadLength));
+    assert_eq!(decode_eth_quote_compact(&c[..255]), Err(Error::BadLength));
+    assert_eq!(decode_eth_quote_compact(&signed[..320]), Err(Error::BadLength));
     // The pre-amendment lengths are refused.
     assert_eq!(decode_eth_quote_compact(&c[..251]), Err(Error::BadLength));
     assert_eq!(decode_eth_quote_compact(&signed[..316]), Err(Error::BadLength));
@@ -441,7 +454,7 @@ pub(crate) mod tests {
     let d = sample_domain();
     let q = sample_quote();
     let base = quote_digest(&d, &q);
-    let muts: [&dyn Fn(&mut EthQuote); 22] = [
+    let muts: [&dyn Fn(&mut EthQuote); 23] = [
       &|q| q.maker[0] ^= 1,
       &|q| q.taker[0] ^= 1,
       &|q| q.token[0] ^= 1,
@@ -464,6 +477,7 @@ pub(crate) mod tests {
       &|q| q.key_root[0] ^= 1,
       &|q| q.quote_id += 1,
       &|q| q.freeze_window += 1,
+      &|q| q.max_fee_bps -= 1,
     ];
     for f in muts {
       let mut m = q.clone();

@@ -84,7 +84,7 @@ pub fn swap_amount(direction_a: bool, xmr: u64, price: u128, max_amount: u128) -
 
 /// `floor(amount × bps / 10^4)`: the deposit `D` and the protocol fee.
 ///
-/// For `bps <= 10^4` (every share the protocol uses: `MAX_DEPOSIT_BPS = 500`, `FEE_BPS = 5`) the
+/// For `bps <= 10^4` (every share the protocol uses: `MAX_DEPOSIT_BPS = 500`, a fee of at most `MAX_FEE_BPS = 5`) the
 /// result is at most `amount` and nothing can overflow. A `bps` above `10^4` is not a share; the
 /// result then saturates at `u128::MAX` instead of wrapping.
 pub fn bps_of(amount: u128, bps: u16) -> u128 {

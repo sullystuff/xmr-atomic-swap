@@ -31,6 +31,7 @@ mod arith;
 mod conservation;
 mod encodings;
 mod exits;
+mod fee;
 mod freeze;
 mod switches;
 mod windows;
@@ -61,7 +62,7 @@ pub fn any_time() -> i64 {
 /// times within [`TIME_BOUND`]; amounts within [`AMOUNT_BOUND`] and the chain's amount type;
 /// the deposit at most the amount in direction A (it is a share of it) and `amount + deposit`
 /// within the amount type in direction B (the counted value, checked at `take`); the fee share
-/// the chain's constant, as `lock`/`take` write it.
+/// at most the ceiling, as `lock`/`take` guarantee (`switches::an_open_pins_the_fee_in_force`).
 pub fn sane(s: &Swap, c: &ChainConsts) -> bool {
   let t_ok = |t: i64| t >= -TIME_BOUND && t <= TIME_BOUND;
   let a_ok = |a: u128| a < AMOUNT_BOUND && a <= c.max_amount;
@@ -83,7 +84,7 @@ pub fn sane(s: &Swap, c: &ChainConsts) -> bool {
     && a_ok(s.owed_taker)
     && a_ok(s.owed_maker)
     && a_ok(s.owed_treasury)
-    && s.fee_bps == c.fee_bps
+    && s.fee_bps <= c.max_fee_bps
     && if s.is_a() { s.deposit <= s.amount } else { s.amount + s.deposit <= c.max_amount }
 }
 

@@ -562,7 +562,7 @@ fn params_on(chain: &ChainConsts) -> SwapParams {
   }
 }
 fn open(direction: Direction, offer_mode: u8, approval: bool) -> Call {
-  Call::Open(OpenArgs { direction, offer_mode, approval, xmr: XMR, amount: AMOUNT, params: params(), payout: PayoutArg::Taker, watcher: false })
+  Call::Open(OpenArgs { max_fee_bps: 5, direction, offer_mode, approval, xmr: XMR, amount: AMOUNT, params: params(), payout: PayoutArg::Taker, watcher: false })
 }
 
 /// A1, B1 and the approval-mode table of section 3.8, Solana.
@@ -634,7 +634,7 @@ fn opening_a_swap_ethereum() {
   use State::*;
   let p = SwapParams { w_a: 120, w_n: 1_800, d_c: 10_800, w_c: 5_400, w_f: 604_800, depth: 10, dep_bps: 100, w_z: 0 };
   let go = |direction, offer_mode, approval| {
-    apply(SwapState::NONE, Call::Open(OpenArgs { direction, offer_mode, approval, xmr: XMR, amount: AMOUNT, params: p, payout: PayoutArg::Taker, watcher: false }), TakerWallet, T0, &Env::OK, &ETHEREUM)
+    apply(SwapState::NONE, Call::Open(OpenArgs { max_fee_bps: 5, direction, offer_mode, approval, xmr: XMR, amount: AMOUNT, params: p, payout: PayoutArg::Taker, watcher: false }), TakerWallet, T0, &Env::OK, &ETHEREUM)
   };
   for dir in [A, B] {
     for (m, approval) in [(mode::AUTO, false), (mode::WINDOW, false), (mode::WINDOW, true), (mode::ADVANCE, true), (mode::QUOTE, false)] {
@@ -872,7 +872,7 @@ fn zero_swaps_are_refused() {
     }
     for dir in [A, B] {
       let go = |xmr: u64, amount: u128| {
-        apply(SwapState::NONE, Call::Open(OpenArgs { direction: dir, offer_mode: mode::AUTO, approval: false, xmr, amount, params: p, payout: PayoutArg::Taker, watcher: false }), TakerWallet, T0, &Env::OK, consts)
+        apply(SwapState::NONE, Call::Open(OpenArgs { max_fee_bps: 5, direction: dir, offer_mode: mode::AUTO, approval: false, xmr, amount, params: p, payout: PayoutArg::Taker, watcher: false }), TakerWallet, T0, &Env::OK, consts)
       };
       assert_eq!(go(XMR, 0).unwrap_err(), ModelError::AmountOutOfRange);
       assert_eq!(go(0, AMOUNT).unwrap_err(), ModelError::AmountOutOfRange);
@@ -1033,7 +1033,7 @@ fn freeze_rows_z1_to_z6() {
 fn watcher_and_freeze_window_at_open() {
   let go = |c: &ChainConsts, direction, w_z: u32, watcher: bool, w_f: u32| {
     let p = SwapParams { w_a: 120, w_n: 1_800, d_c: 10_800, w_c: 5_400, w_f, depth: 10, dep_bps: 100, w_z };
-    apply(SwapState::NONE, Call::Open(OpenArgs { direction, offer_mode: mode::WINDOW, approval: false, xmr: XMR, amount: AMOUNT, params: p, payout: PayoutArg::Taker, watcher }), TakerWallet, T0, &Env::OK, c)
+    apply(SwapState::NONE, Call::Open(OpenArgs { max_fee_bps: 5, direction, offer_mode: mode::WINDOW, approval: false, xmr: XMR, amount: AMOUNT, params: p, payout: PayoutArg::Taker, watcher }), TakerWallet, T0, &Env::OK, c)
   };
   for chain in [&SOLANA, &ETHEREUM] {
     use swap_core::amounts::BoundError::*;
@@ -1074,7 +1074,7 @@ fn caps_and_open_value() {
   use ModelError::*;
   let caps = |on, max_swap, max_open, open_value| Env { caps: Caps { on, max_swap, max_open, open_value }, ..Env::OK };
   let go = |dir, env: &Env, c: &ChainConsts| {
-    let args = OpenArgs { direction: dir, offer_mode: mode::WINDOW, approval: false, xmr: XMR, amount: AMOUNT, params: params_on(c), payout: PayoutArg::Taker, watcher: false };
+    let args = OpenArgs { max_fee_bps: 5, direction: dir, offer_mode: mode::WINDOW, approval: false, xmr: XMR, amount: AMOUNT, params: params_on(c), payout: PayoutArg::Taker, watcher: false };
     apply(SwapState::NONE, Call::Open(args), TakerWallet, T0, env, c)
   };
   for chain in [&SOLANA, &ETHEREUM] {
@@ -1111,7 +1111,7 @@ fn caps_and_open_value() {
   }
   // Direction B on Solana: amount + deposit must fit u64 even with the caps off, or the claim
   // (amount − fee + Dp) and the counted value could not be represented.
-  let big = |amount: u128| Call::Open(OpenArgs { direction: B, offer_mode: mode::AUTO, approval: false, xmr: XMR, amount, params: SwapParams { dep_bps: 500, ..params() }, payout: PayoutArg::Taker, watcher: false });
+  let big = |amount: u128| Call::Open(OpenArgs { max_fee_bps: 5, direction: B, offer_mode: mode::AUTO, approval: false, xmr: XMR, amount, params: SwapParams { dep_bps: 500, ..params() }, payout: PayoutArg::Taker, watcher: false });
   let off = caps(false, 0, 0, 0);
   let max = u64::MAX as u128;
   assert_eq!(apply(SwapState::NONE, big(max), TakerWallet, T0, &off, &SOLANA), Err(MathOverflow));
@@ -1170,7 +1170,7 @@ fn payout_address() {
   use Role::Payout as PayoutKey;
   // take: the default is the taker's own address; another address is stored; an invalid one is refused.
   let take = |payout, c: &ChainConsts| {
-    apply(SwapState::NONE, Call::Open(OpenArgs { direction: B, offer_mode: mode::AUTO, approval: false, xmr: XMR, amount: AMOUNT, params: params_on(c), payout, watcher: false }), TakerWallet, T0, &Env::OK, c)
+    apply(SwapState::NONE, Call::Open(OpenArgs { max_fee_bps: 5, direction: B, offer_mode: mode::AUTO, approval: false, xmr: XMR, amount: AMOUNT, params: params_on(c), payout, watcher: false }), TakerWallet, T0, &Env::OK, c)
   };
   assert_eq!(take(PayoutArg::Taker, &SOLANA).unwrap().state.payout, PayoutTo::Taker);
   assert_eq!(take(PayoutArg::Other, &SOLANA).unwrap().state.payout, PayoutTo::Other);
@@ -1178,7 +1178,7 @@ fn payout_address() {
   assert_eq!(take(PayoutArg::Invalid, &ETHEREUM).unwrap_err().chain_name(swap_core::amounts::Chain::Ethereum), "BadValue");
   assert_eq!(take(PayoutArg::Invalid, &SOLANA).unwrap_err().chain_name(swap_core::amounts::Chain::Solana), "PayoutInvalid");
   // Direction A has no payout field: whatever is passed, the record holds none.
-  let lock = apply(SwapState::NONE, Call::Open(OpenArgs { direction: A, offer_mode: mode::AUTO, approval: false, xmr: XMR, amount: AMOUNT, params: params(), payout: PayoutArg::Invalid, watcher: false }), TakerWallet, T0, &Env::OK, &SOLANA);
+  let lock = apply(SwapState::NONE, Call::Open(OpenArgs { max_fee_bps: 5, direction: A, offer_mode: mode::AUTO, approval: false, xmr: XMR, amount: AMOUNT, params: params(), payout: PayoutArg::Invalid, watcher: false }), TakerWallet, T0, &Env::OK, &SOLANA);
   assert_eq!(lock.unwrap().state.payout, PayoutTo::None);
 
   for chain in [&SOLANA, &ETHEREUM] {

@@ -33,7 +33,7 @@ pub fn terms() -> VectorFile {
     direction: 0,
     mode: 0,
     dep_bps: 100,
-    fee_bps: SOLANA.fee_bps,
+    fee_bps: SOLANA.max_fee_bps,
     w_a: 60,
     w_n: 600,
     d_c: 6_060,
@@ -241,7 +241,7 @@ pub fn amounts() -> VectorFile {
 
 fn consts_json(c: &ChainConsts) -> Value {
   json!({
-    "FEE_BPS": c.fee_bps, "MAX_DEPOSIT_BPS": c.max_deposit_bps, "HOLD_SECS": c.hold_secs, "SPLIT_SECS": c.split_secs,
+    "MAX_FEE_BPS": c.max_fee_bps, "MAX_DEPOSIT_BPS": c.max_deposit_bps, "HOLD_SECS": c.hold_secs, "SPLIT_SECS": c.split_secs,
     "EXPIRY_SECS": c.expiry_secs, "BLOCK_ALLOWANCE_SECS": c.block_allowance_secs, "CUT_MARGIN_SECS": c.cut_margin_secs,
     "MARGIN_SECS": c.margin_secs, "FINALITY_SECS": c.finality_secs, "MIN_NOTICE_SECS": c.min_notice_secs,
     "MAX_NOTICE_SECS": c.max_notice_secs, "MIN_CLAIM_DELAY_SECS": c.min_claim_delay_secs,
@@ -672,7 +672,7 @@ fn open_args(chain: Chain, direction: Direction, offer_mode: u8, approval: bool,
   if let Some(b) = dep_bps {
     params.dep_bps = b;
   }
-  OpenArgs { direction, offer_mode, approval, xmr: CANONICAL_XMR, amount: canonical_amount(chain), params, payout: PayoutArg::Taker, watcher: false }
+  OpenArgs { direction, offer_mode, approval, xmr: CANONICAL_XMR, amount: canonical_amount(chain), params, payout: PayoutArg::Taker, watcher: false, max_fee_bps: amounts::MAX_FEE_BPS }
 }
 
 /// The open call and the steps that bring a fresh swap to `target`.
@@ -1082,6 +1082,38 @@ fn open_rows(chain: Chain) -> Vec<Value> {
   rows
 }
 
+/// Amendment 2: the fee at an open. Appended after every earlier row of both chains, so that no
+/// earlier row changes its index.
+fn fee_rows(chain: Chain) -> Vec<Value> {
+  let mut rows = Vec::new();
+  let mut push = |id: &str, case: &str, args: OpenArgs, caller: Role, env: Env| {
+    let mut run = Run::new(chain);
+    run.maker.open_pending = env.open_pending;
+    run.open_value = env.caps.open_value;
+    let (step_json, result) = run.exec(Call::Open(args), caller, T0, Option::None, &env, false);
+    rows.push(json!({
+      "id": id, "case": case, "chain": chain.name(), "direction": dir_name(args.direction), "mode": args.offer_mode,
+      "from_state": "NONE", "setup": [], "step": step_json, "ok": result.is_ok(),
+    }));
+  };
+  let taker = Role::TakerWallet;
+  for (dir, id) in [(Direction::A, "A1"), (Direction::B, "B1")] {
+    let auto = open_args(chain, dir, mode::AUTO, false, Option::None);
+    // The fee in force is pinned into the swap; the party that pays it (A: the maker, through
+    // its offer or quote; B: the taker, through take) states the most it accepts.
+    let fee = |fee_bps: u16| Env { fee_bps, ..Env::OK };
+    let accepting = |max_fee_bps: u16| OpenArgs { max_fee_bps, ..auto };
+    push(id, "fee: opened at a fee of zero", auto, taker, fee(0));
+    push(id, "fee: fee in force exactly max_fee_bps", accepting(2), taker, fee(2));
+    push(id, "fee: fee in force one above max_fee_bps", accepting(2), taker, fee(3));
+    push(id, "fee: max_fee_bps zero at a fee of zero", accepting(0), taker, fee(0));
+    push(id, "fee: max_fee_bps zero at a fee of one", accepting(0), taker, fee(1));
+    push(id, "fee: max_fee_bps zero at the ceiling", accepting(0), taker, fee(amounts::MAX_FEE_BPS));
+    push(id, "fee: max_fee_bps above the ceiling changes nothing", accepting(u16::MAX), taker, fee(amounts::MAX_FEE_BPS));
+  }
+  rows
+}
+
 fn rows(chain: Chain) -> Vec<Value> {
   let mut out = open_rows(chain);
   for spec in row_specs(chain) {
@@ -1144,12 +1176,14 @@ struct Seq {
   open: OpenArgs,
   steps: Vec<Step>,
   maker: Option<MakerRecord>,
+  /// The environment of the open (Amendment 2: the fee in force when the swap opens).
+  open_env: Env,
   /// SPEC 11.1, invariant 3: after the open every cap is zero with the switch on and the maker
   /// is paused (a replay also bumps both epochs).
   hostile: bool,
 }
 fn seq(name: impl Into<String>, about: &'static str, open: OpenArgs, steps: Vec<Step>) -> Seq {
-  Seq { name: name.into(), about, open, steps, maker: Option::None, hostile: false }
+  Seq { name: name.into(), about, open, steps, maker: Option::None, hostile: false, open_env: Env::OK }
 }
 
 fn run_seq(chain: Chain, s: &Seq) -> (Value, SwapState) {
@@ -1159,7 +1193,7 @@ fn run_seq(chain: Chain, s: &Seq) -> (Value, SwapState) {
   }
   let initial = maker_json(&run.maker);
   let mut steps = Vec::new();
-  let (open_json, opened) = run.exec(Call::Open(s.open), Role::TakerWallet, T0, Option::None, &Env::OK, true);
+  let (open_json, opened) = run.exec(Call::Open(s.open), Role::TakerWallet, T0, Option::None, &s.open_env, true);
   opened.unwrap_or_else(|e| panic!("sequence {}: open failed with {e:?}", s.name));
   steps.push(open_json);
   for st in &s.steps {
@@ -1864,6 +1898,60 @@ fn sequences(chain: Chain) -> Vec<Value> {
     assert!(s.t_freeze + (s.w_z as i64) < s.t_final - s.w_c as i64 - amounts::DAY_SECS);
   }
 
+  // 17. Amendment 2: the fee in force is pinned at the open and nothing afterwards changes it.
+  for dir in [A, B] {
+    let (claimer, locker) = roles(dir);
+    let open = open_args(chain, dir, mode::AUTO, false, Option::None);
+    let dn = dir_name(dir);
+    let at_fee = |fee_bps: u16| Env { fee_bps, ..Env::OK };
+    // (name, about, fee at the open, fee in force afterwards)
+    let cases: [(&str, &'static str, u16, u16); 4] = [
+      ("opened-at-zero-claims-with-no-fee", "a swap opened at a fee of 0 claims with no fee: one payout, nothing paid or parked for the treasury, which is not even able to receive at the claim", 0, 0),
+      ("raised-while-open", "the admin raises the fee from 0 to the ceiling after the open: the swap still settles at the 0 it opened with", 0, 5),
+      ("lowered-while-open", "the admin lowers the fee from the ceiling to 0 after the open: the swap still settles at the 5 bps it opened with", 5, 0),
+      ("opened-at-2-bps", "a swap opened at 2 bps pays floor(amount × 2 / 10,000) whatever the fee is later", 2, 4),
+    ];
+    for (name, about, at_open, later) in cases {
+      let mut steps = leave_pending(dir, &open);
+      steps.push(step(Call::PostNotice, claimer, Active, 90));
+      steps.push(step(Call::SetReady, locker, ReadyMin, 600));
+      // At a fee of zero the claim must not need the treasury at all.
+      let claim_env = Env { treasury_can_receive: at_open != 0, ..at_fee(later) };
+      steps.push(step(CLAIM, claimer, Ready, 60).env(claim_env));
+      let steps: Vec<Step> = steps.into_iter().map(|s| if matches!(s.call, Call::Claim { .. }) { s } else { s.env(at_fee(later)) }).collect();
+      let mut s = seq(format!("fee/{dn}/{name}"), about, open, steps);
+      s.open_env = at_fee(at_open);
+      let (v, end) = run_seq(chain, &s);
+      assert_eq!((end.state, end.fee_bps), (State::Done, at_open), "{}", s.name);
+      let claim = v["steps"].as_array().unwrap().last().unwrap();
+      let fee = amounts::fee_of(end.amount, at_open);
+      let to_claimer = end.amount - fee + if dir == B { end.deposit } else { 0 };
+      let claimer_name = if dir == A { "maker" } else { "taker" };
+      let mut want = vec![json!({ "to": claimer_name, "amount": d(to_claimer), "parked": false })];
+      if fee != 0 {
+        want.push(json!({ "to": "treasury", "amount": d(fee), "parked": false }));
+      }
+      assert_eq!(claim["expect"]["payouts"], json!(want), "{}", s.name);
+      assert_eq!(end.owed_treasury, 0, "{}", s.name);
+      assert!(names.borrow_mut().insert(s.name.clone()));
+      out.borrow_mut().push(v);
+    }
+    // Every exit of an open swap is untouched by a fee change: the walk of each exit type with
+    // the fee moved to the other end of its range right after the open gives the same steps.
+    for e in all_exits.iter().filter(|e| e.dir == dir) {
+      let steps: Vec<Step> = e.steps.iter().map(|s| Step { env: Env { fee_bps: 0, ..s.env }, ..*s }).collect();
+      let s = seq(format!("fee/{dn}/changed-after-open/{}", e.name), "Amendment 2: the swap opens at 5 bps, then the admin sets the fee to 0; every step of the exit gives the result it gives with the fee unchanged", e.open, steps);
+      let (v, _) = run_seq(chain, &s);
+      let reference = seq("reference", "", e.open, e.steps.clone());
+      let (r, _) = run_seq(chain, &reference);
+      for (a, b) in v["steps"].as_array().unwrap().iter().zip(r["steps"].as_array().unwrap()) {
+        assert_eq!(a["expect"], b["expect"], "{}: a fee change altered {}", s.name, a["call"]);
+      }
+      assert!(names.borrow_mut().insert(s.name.clone()));
+      out.borrow_mut().push(v);
+    }
+  }
+
   // 16. Solana: split_deposit never fails on its treasury slot (SPEC 11.1). An account that is
   //     not the one the current split_mode names parks the treasury's half.
   if !c.open_secret_calls {
@@ -2080,13 +2168,151 @@ fn multi_sequences(chain: Chain) -> Vec<Value> {
       "final": { "swaps": runs.iter().map(|r| if r.state.state == State::None { Value::Null } else { swap_json(&r.state) }).collect::<Vec<_>>(), "maker": maker_json(&maker), "open_value": d(open_value) },
     }));
   }
+  // Amendment 2: swaps of one asset opened at different fees keep their own.
+  for dir in [A, B] {
+    let (claimer, locker) = if dir == A { (Operator, Session) } else { (Session, Operator) };
+    let open = open_args(chain, dir, mode::AUTO, false, Option::None);
+    let fee = |fee_bps: u16| Env { fee_bps, ..Env::OK };
+    let mut runs: Vec<Run> = (0..3).map(|_| Run::new(chain)).collect();
+    let mut maker = MakerRecord::default();
+    let mut open_value = 0u128;
+    let mut now = T0;
+    let mut steps: Vec<Value> = Vec::new();
+    let initial = maker_json(&maker);
+    let mut act = |swap: usize, call: Call, caller: Role, when: Result<i64, (Anchor, i64)>, env: Env, want_err: Option<&str>| -> Option<Effects> {
+      let run = &mut runs[swap];
+      run.maker = maker.clone();
+      run.open_value = open_value;
+      run.now = now;
+      let (at, anchor) = match when {
+        Ok(at) => (at, Option::None),
+        Err((a, off)) => (a.resolve(&run.state, c) + off, Some((a, off))),
+      };
+      let (mut j, result) = run.exec(call, caller, at, anchor, &env, true);
+      match (want_err, &result) {
+        (Option::None, Ok(_)) => {}
+        (Some(err), Err(e)) => assert_eq!(e.chain_name(chain), err),
+        (w, r) => panic!("fee multi-sequence {} swap {swap} {}: wanted {w:?}, got {r:?}", dir_name(dir), call.name()),
+      }
+      maker = run.maker.clone();
+      open_value = run.open_value;
+      now = run.now;
+      j.as_object_mut().unwrap().insert("swap".into(), json!(swap));
+      steps.push(j);
+      result.ok()
+    };
+    let taker = TakerWallet;
+    // A fresh deployment: the fee is 0. Swap 0 opens.
+    act(0, Call::Open(open), taker, Ok(T0), fee(0), Option::None);
+    // The admin sets the fee to the ceiling. Swap 1 opens at 5 bps; an open whose paying party
+    // accepts at most 0 (swap 2) is refused, and accepted again once the fee is 3 and it accepts 3.
+    act(1, Call::Open(open), taker, Ok(T0 + 1), fee(5), Option::None);
+    act(2, Call::Open(OpenArgs { max_fee_bps: 0, ..open }), taker, Ok(T0 + 2), fee(5), Some("FeeAboveMax"));
+    act(2, Call::Open(OpenArgs { max_fee_bps: 3, ..open }), taker, Ok(T0 + 3), fee(3), Option::None);
+    // From here on the fee in force is 1: it touches none of the three.
+    for swap in 0..3 {
+      if dir == B {
+        act(swap, FUND, Operator, Err((Lock, 12)), fee(1), Option::None);
+      } else if c.explicit_approve {
+        act(swap, APPROVE, Operator, Err((Lock, 12)), fee(1), Option::None);
+      }
+    }
+    for swap in 0..3 {
+      act(swap, Call::PostNotice, claimer, Err((Active, 90 + swap as i64)), fee(1), Option::None);
+    }
+    for swap in 0..3 {
+      act(swap, Call::SetReady, locker, Err((ReadyMin, 600)), fee(1), Option::None);
+    }
+    let mut paid = Vec::new();
+    for swap in 0..3 {
+      let fx = act(swap, CLAIM, claimer, Err((Ready, 60 + swap as i64)), fee(1), Option::None).unwrap();
+      paid.push(fx.payouts.iter().filter(|p| p.to == Party::Treasury).map(|p| p.amount).sum::<u128>());
+    }
+    drop(act);
+    let amount = open.amount;
+    assert_eq!(paid, vec![0, amounts::fee_of(amount, 5), amounts::fee_of(amount, 3)]);
+    assert_eq!(runs.iter().map(|r| r.state.fee_bps).collect::<Vec<_>>(), vec![0, 5, 3]);
+    out.push(json!({
+      "name": format!("fee/{}/each-swap-keeps-the-fee-it-opened-with", dir_name(dir)),
+      "chain": chain.name(), "direction": dir_name(dir),
+      "about": "Amendment 2: three swaps of one asset open at fees of 0, 5 and 3 bps (an open whose paying party accepts at most 0 is refused at 5); the fee in force is then 1; each claim pays the treasury the fee its own swap opened with, and nothing at 0",
+      "swaps": 3, "initial_maker": initial, "steps": steps,
+      "final": { "swaps": runs.iter().map(|r| swap_json(&r.state)).collect::<Vec<_>>(), "maker": maker_json(&maker), "open_value": d(open_value) },
+    }));
+  }
   out
+}
+
+/// Amendment 2: `fee.json`. The admin call that sets the fee, and the fee itself at 0, at the
+/// ceiling and between.
+pub fn fee() -> VectorFile {
+  use escrow_logic::fee::{fee_accepted, set_fee, INITIAL_FEE_BPS};
+  let mut cases = Vec::new();
+  // set_fee: [admin signer, config writable] on Solana; onlyOwner on Ethereum.
+  for (name, caller, current, new) in [
+    ("set-fee-at-the-ceiling", "admin", 0u16, 5u16),
+    ("set-fee-one-above-the-ceiling", "admin", 0, 6),
+    ("set-fee-far-above-the-ceiling", "admin", 5, u16::MAX),
+    ("set-fee-to-zero", "admin", 5, 0),
+    ("set-fee-lowered", "admin", 5, 2),
+    ("set-fee-raised", "admin", 2, 4),
+    ("set-fee-unchanged", "admin", 3, 3),
+    ("set-fee-by-the-treasury-authority", "treasury_authority", 0, 1),
+    ("set-fee-by-an-operator", "operator", 0, 1),
+    ("set-fee-by-a-stranger", "anyone", 0, 5),
+    ("set-fee-by-a-stranger-above-the-ceiling", "anyone", 0, 6),
+  ] {
+    let input = json!({ "op": "set_fee", "caller": caller, "fee_bps": current, "new_fee_bps": new });
+    cases.push(match set_fee(caller == "admin", new) {
+      Ok(v) => ok_case(name, input, json!({ "fee_bps": v, "event": { "old": current, "new": v } })),
+      Err(e) => err_case(name, input, e.name()),
+    });
+  }
+  // The fee of a claim: floor(amount × fee_bps / 10^4). Zero is exact.
+  for (amount, fee_bps) in [(1_500_000_000u128, 0u16), (1_500_000_000, 1), (1_500_000_000, 5), (1_999, 5), (2_000, 5), (9_999, 1), (10_000, 1), (u64::MAX as u128, 0), (u64::MAX as u128, 5), (u128::MAX, 0), (u128::MAX, 5)] {
+    let fee = amounts::fee_of(amount, fee_bps);
+    if fee_bps == 0 {
+      assert_eq!(fee, 0);
+    }
+    let mut case = ok_case(
+      &format!("fee-of-{amount}-at-{fee_bps}-bps"),
+      json!({ "op": "fee", "amount": d(amount), "fee_bps": fee_bps }),
+      json!({ "fee": d(fee), "to_claimer": d(amount - fee), "treasury_payout": fee != 0 }),
+    );
+    case.as_object_mut().unwrap().insert("chains".into(), json!(if amount <= u64::MAX as u128 { vec!["solana", "ethereum"] } else { vec!["ethereum"] }));
+    cases.push(case);
+  }
+  // The opener's binding.
+  for (in_force, max) in [(0u16, 0u16), (0, 5), (5, 5), (3, 2), (1, 0), (5, 4), (5, u16::MAX)] {
+    let input = json!({ "op": "accept", "fee_bps": in_force, "max_fee_bps": max });
+    let name = format!("open-at-{in_force}-bps-accepting-{max}");
+    cases.push(if fee_accepted(in_force, max) { ok_case(&name, input, json!({ "swap_fee_bps": in_force })) } else { err_case(&name, input, "FeeAboveMax") });
+  }
+  suite(
+    "fee",
+    cases,
+    vec![
+      ("max_fee_bps", json!(amounts::MAX_FEE_BPS)),
+      ("initial_fee_bps", json!(INITIAL_FEE_BPS)),
+      (
+        "rules",
+        json!({
+          "set_fee": "admin only (Solana: Config.admin, ConfigFrozen after freeze_config; Ethereum: the owner). Check order: caller (Unauthorized), then the ceiling (FeeTooHigh). Raising and lowering are both allowed. Emits FeeChanged { old, new }",
+          "pinned": "lock and take copy the fee in force into the swap (Swap.fee_bps / feeBps); no later call reads the configuration",
+          "accept": "the claimer pays the fee: the maker in direction A, the taker in direction B. A: max_fee_bps of the maker's offer or quote; B: max_fee_bps of the taker's take. fee in force > max_fee_bps is FeeAboveMax",
+          "zero": "at a fee of 0 a claim has one payout: nothing is transferred to, accrued for or parked for the treasury, and its account is not needed",
+          "split": "the 60-day split of a withheld deposit pays the treasury its half as before: it is not a fee and is unchanged",
+        }),
+      ),
+    ],
+  )
 }
 
 pub fn transitions() -> VectorFile {
   let mut all_rows = Vec::new();
   let mut all_sequences = Vec::new();
   let mut all_multi = Vec::new();
+  let mut later_rows = Vec::new();
   let mut summary = Map::new();
   for chain in [Chain::Solana, Chain::Ethereum] {
     let r = rows(chain);
@@ -2111,12 +2337,16 @@ pub fn transitions() -> VectorFile {
       let reachable = !(id == counter::MISSED_FUNDS && !chain.consts().lapse_is_fault);
       assert_eq!(seen[id as usize], reachable, "{}: counter {} ({})", chain.name(), id, counter::NAMES[id as usize]);
     }
-    let rejected = r.iter().filter(|x| x["ok"] == false).count();
-    summary.insert(chain.name().into(), json!({ "rows": r.len(), "rows_rejected": rejected, "sequences": s.len(), "multi_sequences": m.len() }));
+    let fr = fee_rows(chain);
+    let rejected = r.iter().chain(&fr).filter(|x| x["ok"] == false).count();
+    summary.insert(chain.name().into(), json!({ "rows": r.len() + fr.len(), "rows_rejected": rejected, "sequences": s.len(), "multi_sequences": m.len() }));
     all_rows.extend(r);
+    later_rows.extend(fr);
     all_sequences.extend(s);
     all_multi.extend(m);
   }
+  // Rows added by a later amendment follow every earlier row: indices never move.
+  all_rows.extend(later_rows);
   // The standard `cases` array carries one entry per row so generic tooling sees the suite.
   let cases: Vec<Value> = all_rows
     .iter()
@@ -2157,11 +2387,12 @@ pub fn transitions() -> VectorFile {
             "w_z": "the freeze window of the offer or quote (0: no watcher accepted)",
             "payout": "take only. taker: the taker's own address. other: another valid address. invalid: Solana, the default key, the program id or a token account; Ethereum, the zero address. lock ignores it (always `taker` in these vectors)",
             "watcher": "lock (direction A) and fund (direction B): a watcher key is named",
+            "max_fee_bps": "lock and take: the highest fee the paying party accepts (absent means 5, the ceiling; written only when it differs). lock (A): max_fee_bps of the maker's offer or quote. take (B): the taker's argument. A higher fee in force is FeeAboveMax",
             "who": "withdraw_owed, push_owed: whose parked balance. `payout` is Solana withdraw_owed(0) on a direction-B swap that ended in a claim (signed by the payout address, or by anyone with the destination pinned to it), Ethereum withdrawOwed by the payout address. push_owed is Ethereum pushOwed(token, account) and exists in Ethereum sequences only",
           },
           "swap_fields": "`payout`: none (direction A, zeros on chain), taker (the taker's own address), other. `watcher`: a watcher is named. `flags` bit 5 (32): counted in the open value. On a direction-B swap that ended in a claim with `payout` = other, `owed_taker` is owed to the payout address (Ethereum: owed[token][payout])",
           "hostile_after_open": "true in the invariant3/ sequences: right after the open the replay sets every cap to zero with the switch on, sets both pause bits (Solana) or paused (Ethereum) and bumps both epochs; every later step must still match",
-          "env": "which payout destinations can receive (pay or park), the maker's open_pending before a lock or take, `maker_paused` (the pause that applies to this open), and `caps`: the switch, max_swap and max_open of the swap's asset and its open_value before the call (decimal strings). Rows start from open_value 0 except the lock/take rows whose env says otherwise (as with open_pending, the replay presets it). On Ethereum the treasury share only increments treasuryAccrued: it is listed as paid to `treasury`. On Solana `treasury_can_receive: false` at split_deposit is also how the `treasury` slot of the other split_mode is expressed: the treasury's half is parked.",
+          "env": "`fee_bps`: the protocol fee in force (Amendment 2). ABSENT MEANS 5, the fee every row and sequence that predates the amendment was generated at; it is written only when it differs. lock and take copy it into the swap and no other call reads it. Also: which payout destinations can receive (pay or park), the maker's open_pending before a lock or take, `maker_paused` (the pause that applies to this open), and `caps`: the switch, max_swap and max_open of the swap's asset and its open_value before the call (decimal strings). Rows start from open_value 0 except the lock/take rows whose env says otherwise (as with open_pending, the replay presets it). On Ethereum the treasury share only increments treasuryAccrued: it is listed as paid to `treasury`. On Solana `treasury_can_receive: false` at split_deposit is also how the `treasury` slot of the other split_mode is expressed: the treasury's half is parked.",
           "open_value_after": "the asset's open value after the call: plus the counted value (amount in A, amount + deposit in B) at lock/take, minus it at the one transition that enters HOLD or DONE, otherwise unchanged",
           "payouts": "`parked: false` was transferred; `parked: true` stayed in escrow and was added to owed_*. A payout of zero is absent.",
           "closed": "the row is marked closed in SPEC 3.4/3.5 and nothing was parked: Solana closes the swap account in the same instruction (the state then reads as 0); Ethereum keeps the swap in DONE.",

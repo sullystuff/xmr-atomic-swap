@@ -16,12 +16,12 @@ use super::{any_consts, any_time};
 
 /// Fee and deposit never exceed the amount they are taken from, and computing them never
 /// panics or overflows: for **every** `u128` amount and every share up to 8,191 bps. Every
-/// share the machine ever passes is far inside that: the fee is `FEE_BPS = 5` and a deposit
+/// share the machine ever passes is far inside that: the fee is at most the ceiling `MAX_FEE_BPS = 5` and a deposit
 /// share is refused above `MAX_DEPOSIT_BPS = 500` before it is used. This is the contract the
 /// stubbed harnesses rely on.
 #[kani::proof]
 fn fee_and_deposit_never_exceed_the_amount() {
-  assert!(SOLANA.fee_bps <= 8_191 && ETHEREUM.fee_bps <= 8_191 && SOLANA.max_deposit_bps <= 8_191 && ETHEREUM.max_deposit_bps <= 8_191);
+  assert!(SOLANA.max_fee_bps <= 8_191 && ETHEREUM.max_fee_bps <= 8_191 && SOLANA.max_deposit_bps <= 8_191 && ETHEREUM.max_deposit_bps <= 8_191);
   let amount: u128 = kani::any();
   let bps: u16 = kani::any();
   kani::assume(bps <= 8_191);

@@ -9,6 +9,10 @@ pub const MIN_APPROVAL_SECS: u32 = 30;
 pub const MIN_FREEZE_SECS: u32 = 3_600;
 pub const MAX_FREEZE_SECS: u32 = 259_200;
 
+/// The hard ceiling of the protocol fee, in basis points (0.05%). A constant of the code on both
+/// chains: no configuration can exceed it (Amendment 2).
+pub const MAX_FEE_BPS: u16 = 5;
+
 /// Which chain enforces the swap.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Chain {
@@ -33,7 +37,10 @@ impl Chain {
 /// Every protocol constant of SPEC 3.1, plus the behavioural switches that differ by chain.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ChainConsts {
-  pub fee_bps: u16,
+  /// The **ceiling** of the protocol fee (Amendment 2): no admin call can set a fee above it.
+  /// The fee in force is configuration ([`crate::machine::Env::fee_bps`]); a fresh deployment
+  /// starts at 0.
+  pub max_fee_bps: u16,
   pub max_deposit_bps: u16,
   pub hold_secs: i64,
   pub split_secs: i64,
@@ -81,7 +88,7 @@ pub struct ChainConsts {
 }
 
 pub const SOLANA: ChainConsts = ChainConsts {
-  fee_bps: 5,
+  max_fee_bps: MAX_FEE_BPS,
   max_deposit_bps: 500,
   hold_secs: 1_800,
   split_secs: 5_184_000,
@@ -109,7 +116,7 @@ pub const SOLANA: ChainConsts = ChainConsts {
 };
 
 pub const ETHEREUM: ChainConsts = ChainConsts {
-  fee_bps: 5,
+  max_fee_bps: MAX_FEE_BPS,
   max_deposit_bps: 500,
   hold_secs: 1_800,
   split_secs: 5_184_000,

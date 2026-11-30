@@ -149,8 +149,8 @@ fn largest_responses(op_seed: &[u8; 32]) -> Vec<(&'static str, String)> {
   });
   // Solana quote_response.
   let sol_quote = json!({ "t": "quote_response", "ok": true, "chain": "solana", "quote_id": d(u64::MAX), "expires_at": d(i64::MAX) });
-  // Ethereum quote_response: the compact form with its signature (320 bytes).
-  let eth_quote = json!({ "t": "quote_response", "ok": true, "chain": "ethereum", "quote": b64(&[0xff; 320]) });
+  // Ethereum quote_response: the compact form with its signature (322 bytes).
+  let eth_quote = json!({ "t": "quote_response", "ok": true, "chain": "ethereum", "quote": b64(&[0xff; 322]) });
   vec![
     ("largest-approval-response-solana", sol_approval.to_string()),
     ("largest-approval-response-ethereum", eth_approval.to_string()),
@@ -550,7 +550,7 @@ fn quote_message(q: &EthQuote) -> Value {
     "depositBps": q.deposit_bps, "approvalWindow": q.approval_window, "noticeWindow": q.notice_window,
     "claimDelay": q.claim_delay, "claimWindow": q.claim_window, "finalWindow": q.final_window,
     "validUntil": d(q.valid_until), "epoch": q.epoch, "keyRoot": h0x(q.key_root), "quoteId": d(q.quote_id),
-    "freezeWindow": q.freeze_window,
+    "freezeWindow": q.freeze_window, "maxFeeBps": q.max_fee_bps,
   })
 }
 fn approval_message(a: &EthApproval) -> Value {
@@ -615,6 +615,7 @@ pub fn eip712() -> VectorFile {
     key_root: fixed("eip712/key-root"),
     quote_id: 42,
     freeze_window: 0,
+    max_fee_bps: 5,
   };
   let quotes: Vec<(&str, EthQuote)> = vec![
     ("quote-public-eth-a", base.clone()),
@@ -638,6 +639,9 @@ pub fn eip712() -> VectorFile {
     // SPEC 11.6: quotes that accept a watcher, at the floor and the cap of the freeze window.
     ("quote-freeze-window-one-hour", EthQuote { freeze_window: 3_600, quote_id: 45, ..base.clone() }),
     ("quote-freeze-window-three-days-b", EthQuote { direction: 1, key_root: [0; 32], freeze_window: 259_200, quote_id: 46, ..base.clone() }),
+    // Amendment 2: a maker that accepts no protocol fee, and one that accepts up to 2 bps.
+    ("quote-max-fee-zero", EthQuote { max_fee_bps: 0, quote_id: 47, ..base.clone() }),
+    ("quote-max-fee-2-bps", EthQuote { max_fee_bps: 2, quote_id: 48, ..base.clone() }),
     // Field extremes: every integer at its maximum (prices at the u128 the compact form holds).
     (
       "quote-extremes",
@@ -664,6 +668,7 @@ pub fn eip712() -> VectorFile {
         key_root: [0xff; 32],
         quote_id: u64::MAX,
         freeze_window: u32::MAX,
+        max_fee_bps: u16::MAX,
       },
     ),
   ];
@@ -877,7 +882,7 @@ pub fn eip712() -> VectorFile {
       ("approval_type_hash", json!(h0x(approval_type_hash()))),
       ("any_token", json!(h0x(ANY_TOKEN))),
       ("any_direction", json!(ANY_DIRECTION)),
-      ("compact_len", json!(255)),
+      ("compact_len", json!(257)),
       ("signature_format", json!("r || s || v, 65 bytes, low-s, v in {27, 28}; RFC 6979 nonce")),
     ],
   )

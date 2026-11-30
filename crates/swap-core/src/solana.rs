@@ -109,7 +109,9 @@ pub struct OfferTermsHashInput {
   pub direction: u8,
   pub mode: u8,
   pub dep_bps: u16,
-  /// `FEE_BPS` (5).
+  /// Amendment 2: `Offer.max_fee_bps`, the highest protocol fee the maker accepts (it pays the
+  /// fee in direction A). Before the amendment this slot held the constant `FEE_BPS` = 5; an
+  /// offer that accepts up to the ceiling hashes as before.
   pub fee_bps: u16,
   pub w_a: u32,
   pub w_n: u32,
@@ -125,7 +127,7 @@ pub struct OfferTermsHashInput {
 /// `termsHash(fields)`:
 ///
 /// ```text
-/// SHA256( DS("terms") ‖ asset ‖ direction ‖ mode ‖ dep_bps (u16) ‖ FEE_BPS (u16)
+/// SHA256( DS("terms") ‖ asset ‖ direction ‖ mode ‖ dep_bps (u16) ‖ max_fee_bps (u16)
 ///         ‖ w_a ‖ w_n ‖ d_c ‖ w_c ‖ w_f (u32 each)
 ///         ‖ depth_above[0] (u64) ‖ depths[0] (u8) ‖ depth_above[1] ‖ depths[1] ‖ depth_above[2] ‖ depths[2]
 ///         ‖ w_z (u32) )

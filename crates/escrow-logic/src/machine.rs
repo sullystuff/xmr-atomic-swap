@@ -468,6 +468,10 @@ pub struct OpenArgs {
   /// Direction A: the taker names a watcher at `lock`. Ignored in direction B, where the maker
   /// names its watcher at `fund`.
   pub watcher: bool,
+  /// Amendment 2: the highest protocol fee the party that pays it accepts. Direction A: the
+  /// maker's, from its offer or quote. Direction B: the taker's, an argument of `take`. An open
+  /// at a higher fee in force is `FeeAboveMax`.
+  pub max_fee_bps: u16,
 }
 
 /// The `reason` byte of `reject` (SPEC 3.7).
@@ -591,9 +595,14 @@ pub struct Env {
   /// The maker's pause that applies to this open (Solana: the direction's pause bit; Ethereum:
   /// `paused`). It can refuse `lock` and `take` and nothing else.
   pub maker_paused: bool,
+  /// Amendment 2: the protocol fee in force (the chain's configuration), at most
+  /// `ChainConsts::max_fee_bps`. `lock` and `take` copy it into the swap; no other call reads it.
+  pub fee_bps: u16,
 }
 impl Env {
-  /// Every destination can receive; no pending swaps; caps on and out of reach; not paused.
+  /// Every destination can receive; no pending swaps; caps on and out of reach; not paused;
+  /// the fee at its ceiling of 5 bps (the fee every pre-Amendment-2 vector was generated at; a
+  /// fresh deployment starts at 0).
   pub const OK: Env = Env {
     taker_can_receive: true,
     maker_can_receive: true,
@@ -602,6 +611,7 @@ impl Env {
     open_pending: 0,
     caps: Caps::UNLIMITED,
     maker_paused: false,
+    fee_bps: crate::bounds::MAX_FEE_BPS,
   };
   fn can(&self, p: Party) -> bool {
     match p {
@@ -742,6 +752,10 @@ pub enum GateError {
   PayoutInvalid,
   /// A watcher is named against `W_z == 0`.
   WatcherNotAllowed,
+  /// Amendment 2: the fee in force is above the highest fee the paying party accepts.
+  FeeAboveMax,
+  /// Amendment 2: a fee above the ceiling (`set_fee`; never reachable at an open).
+  FeeTooHigh,
 }
 impl GateError {
   pub fn name(&self) -> &'static str {
@@ -765,6 +779,8 @@ impl GateError {
       GateError::OpenCapExceeded => "OpenCapExceeded",
       GateError::PayoutInvalid => "PayoutInvalid",
       GateError::WatcherNotAllowed => "WatcherNotAllowed",
+      GateError::FeeAboveMax => "FeeAboveMax",
+      GateError::FeeTooHigh => "FeeTooHigh",
     }
   }
   /// The error name on a chain.
@@ -1499,6 +1515,14 @@ pub fn open(s: &Swap, a: &OpenArgs, caller: Role, now: i64, env: &Env, c: &Chain
   if is_a && a.watcher && p.w_z == 0 {
     return Err(WatcherNotAllowed);
   }
+  // Amendment 2: the fee in force is pinned into the swap; the party that pays it (the claimer:
+  // the maker in A, the taker in B) has stated the most it accepts.
+  if env.fee_bps > c.max_fee_bps {
+    return Err(FeeTooHigh);
+  }
+  if env.fee_bps > a.max_fee_bps {
+    return Err(FeeAboveMax);
+  }
   let deposit = deposit_of(a.amount, p.dep_bps);
   // SPEC 11.1: after the bounds, before TooManyPending.
   let open_value_after = match open_check(&env.caps, is_a, a.amount, deposit, c.max_amount) {
@@ -1519,7 +1543,7 @@ pub fn open(s: &Swap, a: &OpenArgs, caller: Role, now: i64, env: &Env, c: &Chain
   n.flags = flag::COUNTED;
   n.amount = a.amount;
   n.deposit = deposit;
-  n.fee_bps = c.fee_bps;
+  n.fee_bps = env.fee_bps;
   n.w_n = p.w_n;
   n.d_c = p.d_c;
   n.w_c = p.w_c;

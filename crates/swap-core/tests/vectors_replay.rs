@@ -84,6 +84,8 @@ fn call_of(step: &Value) -> Call {
         other => panic!("payout {other}"),
       },
       watcher: b("watcher"),
+      // Amendment 2: absent means the ceiling.
+      max_fee_bps: if a["max_fee_bps"].is_null() { 5 } else { num(&a["max_fee_bps"]) },
     }),
     "approve" => Call::Approve { open_ok: b("open_ok") },
     "fund" => Call::Fund { open_ok: b("open_ok"), watcher: b("watcher") },
@@ -144,6 +146,8 @@ fn env_of(step: &Value) -> Env {
       open_value: num(&e["caps"]["open_value"]),
     },
     maker_paused: e["maker_paused"].as_bool().unwrap(),
+    // Amendment 2: absent means 5, the fee every earlier vector was generated at.
+    fee_bps: if e["fee_bps"].is_null() { 5 } else { num(&e["fee_bps"]) },
   }
 }
 
@@ -511,6 +515,58 @@ fn wrong_caller_rows() {
   assert_eq!(bad_secret("ethereum"), "BadSecret");
 }
 
+/// `fee.json` (Amendment 2): `set_fee`, the fee of a claim and the opener's binding.
+#[test]
+fn fee_json() {
+  use escrow_logic::fee::{fee_accepted, set_fee, INITIAL_FEE_BPS, MAX_FEE_BPS};
+  let f = load("fee.json");
+  assert_eq!(f["max_fee_bps"], MAX_FEE_BPS);
+  assert_eq!(f["initial_fee_bps"], INITIAL_FEE_BPS);
+  assert_eq!((MAX_FEE_BPS, INITIAL_FEE_BPS), (5, 0));
+  let mut seen = (0, 0, 0);
+  for c in f["cases"].as_array().unwrap() {
+    let i = &c["input"];
+    let name = c["name"].as_str().unwrap();
+    match i["op"].as_str().unwrap() {
+      "set_fee" => {
+        seen.0 += 1;
+        let new: u16 = num(&i["new_fee_bps"]);
+        match set_fee(i["caller"] == "admin", new) {
+          Ok(v) => {
+            assert_eq!(c["valid"], true, "{name}");
+            assert_eq!(c["output"]["fee_bps"], v, "{name}");
+            assert!(v <= 5, "{name}");
+          }
+          Err(e) => {
+            assert_eq!(c["valid"], false, "{name}");
+            assert_eq!(c["error"], e.name(), "{name}");
+          }
+        }
+      }
+      "fee" => {
+        seen.1 += 1;
+        let amount: u128 = num(&i["amount"]);
+        let bps: u16 = num(&i["fee_bps"]);
+        // Independent arithmetic: quotient and remainder, so the product cannot overflow.
+        let fee = amount / 10_000 * bps as u128 + amount % 10_000 * bps as u128 / 10_000;
+        assert_eq!(c["output"]["fee"], fee.to_string(), "{name}");
+        assert_eq!(c["output"]["to_claimer"], (amount - fee).to_string(), "{name}");
+        assert_eq!(c["output"]["treasury_payout"], fee != 0, "{name}");
+        assert_eq!(swap_core::amounts::fee_of(amount, bps), fee, "{name}");
+        if bps == 0 {
+          assert_eq!(fee, 0, "{name}");
+        }
+      }
+      "accept" => {
+        seen.2 += 1;
+        assert_eq!(c["valid"], fee_accepted(num(&i["fee_bps"]), num(&i["max_fee_bps"])), "{name}");
+      }
+      other => panic!("op {other}"),
+    }
+  }
+  assert_eq!(seen, (11, 11, 7));
+}
+
 /// `deadlines.json` carries the constants of SPEC 3.1 exactly.
 #[test]
 fn constants_in_deadlines_json() {
@@ -518,7 +574,7 @@ fn constants_in_deadlines_json() {
   let s = &d["constants"]["solana"];
   let e = &d["constants"]["ethereum"];
   for (name, sol, eth) in [
-    ("FEE_BPS", 5, 5),
+    ("MAX_FEE_BPS", 5, 5),
     ("MAX_DEPOSIT_BPS", 500, 500),
     ("HOLD_SECS", 1_800, 1_800),
     ("SPLIT_SECS", 5_184_000, 5_184_000),

@@ -104,7 +104,7 @@ fn random_open(rng: &mut ChaCha20Rng, c: &ChainConsts) -> (OpenArgs, Pending) {
   };
   let payout = if below(rng, 2) == 0 { PayoutArg::Taker } else { PayoutArg::Other };
   let watcher = p.w_z > 0 && below(rng, 4) != 0;
-  (OpenArgs { direction, offer_mode, approval, xmr: 1 + below(rng, 1_000_000_000_000_000), amount, params: p, payout, watcher }, pending)
+  (OpenArgs { max_fee_bps: 5, direction, offer_mode, approval, xmr: 1 + below(rng, 1_000_000_000_000_000), amount, params: p, payout, watcher }, pending)
 }
 
 /// Every instant at which something can change, and its neighbours.
@@ -303,6 +303,9 @@ fn counted(s: &SwapState) -> u128 {
 
 fn walk(seed: u64, c: &ChainConsts, cov: &mut Coverage) {
   let mut rng = ChaCha20Rng::seed_from_u64(seed);
+  // Amendment 2: the fees are drawn from a stream of their own, so the walk of every seed is the
+  // walk it was before the amendment.
+  let mut fee_rng = ChaCha20Rng::seed_from_u64(seed ^ 0xfee0_fee0_fee0_fee0);
   let (args, _) = random_open(&mut rng, c);
   let mut now = T0 + below(&mut rng, 1_000_000) as i64;
   // Other swaps of the same asset are open: the accounting must add to and subtract from that.
@@ -367,6 +370,8 @@ fn walk(seed: u64, c: &ChainConsts, cov: &mut Coverage) {
       open_pending: below(&mut rng, 100) as u16,
       caps,
       maker_paused: below(&mut rng, 2) == 0,
+      // Amendment 2: any fee in force, zero to the ceiling.
+      fee_bps: below(&mut fee_rng, 6) as u16,
     };
     let (call, caller) = if below(&mut rng, 5) != 0 {
       let mut options = Vec::new();
@@ -391,7 +396,8 @@ fn walk(seed: u64, c: &ChainConsts, cov: &mut Coverage) {
     };
 
     // Invariant 3: with the same destinations, the answer does not depend on any switch.
-    let calm = Env { open_pending: 0, caps: Caps { open_value, ..Caps::UNLIMITED }, maker_paused: false, ..env };
+    // Amendment 2: nor on the fee in force, which only an open reads.
+    let calm = Env { open_pending: 0, caps: Caps { open_value, ..Caps::UNLIMITED }, maker_paused: false, fee_bps: below(&mut fee_rng, 6) as u16, ..env };
     assert_eq!(apply(s, call, caller, at, &env, c), apply(s, call, caller, at, &calm, c), "seed {seed}: a switch changed {}", call.name());
     // A watcher can do what a stranger can, and freeze.
     if caller == Role::Watcher && call != Call::Freeze {
