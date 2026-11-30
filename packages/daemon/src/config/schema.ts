@@ -92,6 +92,12 @@ const offer = z.strictObject({
    * Sell-XMR: the taker, or a watcher it names, may pause the swap once. Buy-XMR: the maker's own watcher may.
    */
   freeze_window_hours: z.number().finite().nonnegative().default(0),
+  /**
+   * The highest protocol fee this offer accepts, basis points (Amendment 2). The maker pays the fee when it sells XMR, so the
+   * limit matters there. `"current"` (default): the fee in force when the offer is published, re-published when it changes.
+   * A number 0 to 5: the maker's own limit, never raised by the daemon; while the fee in force is higher the offer is withdrawn.
+   */
+  max_fee_bps: z.union([z.literal('current'), z.number().int().min(0).max(5)]).default('current'),
 });
 const marketPair = z.strictObject({ sell_xmr: offer.default(() => offer.parse({})), buy_xmr: offer.default(() => offer.parse({})) });
 const markets = z.strictObject({

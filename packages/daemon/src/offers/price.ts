@@ -50,7 +50,7 @@ export interface PricedOffer {
 }
 
 /** Price one offer from its reference: every tier, the volatility widening and the hard price band. */
-export function priceOffer(o: ResolvedOffer, ref: Reference, ctx: { inventoryXmr: number; targetXmr: number | null; band: { min: number; max: number } | null }): PricedOffer {
+export function priceOffer(o: ResolvedOffer, ref: Reference, ctx: { inventoryXmr: number; targetXmr: number | null; band: { min: number; max: number } | null; feeBps?: number }): PricedOffer {
   const none: PricedOffer = { blocked: null, wait: null, referenceUsd: ref.xmrUsd, deviationPct: o.deviationPct, tierAbove: [0n, 0n, 0n], tierPrice: [0n, 0n, 0n], tierUsd: [] };
   // The source's own reason travels with the generic one: the words for older readers, the code and figures for everyone else.
   if (ref.xmrUsd === null || ref.assetUsd === null) return { ...none, blocked: ref.wait ? `no reference price: ${ref.wait.source}: ${ref.wait.message}` : 'no reference price', wait: ref.wait ?? { code: 'other', source: o.source, message: 'no reference price' } };
@@ -67,13 +67,27 @@ export function priceOffer(o: ResolvedOffer, ref: Reference, ctx: { inventoryXmr
     const usd = offerPriceUsd(ref.xmrUsd, o.direction, { deviationPct: o.deviationPct, tierPct: tiers[i]!.extraPct, skewPct, widenPct });
     // The band is in USD per XMR; a reference in the asset itself (a SOL-quoted pool alone) has no USD figure, and the loader refuses a band there.
     if (ctx.band && ref.unit !== 'asset' && (usd < ctx.band.min || usd > ctx.band.max)) return { ...none, blocked: `guardrail: price_band (${usd.toFixed(2)} USD per XMR is outside ${ctx.band.min}..${ctx.band.max})`, wait: { code: 'price_band', source: ref.source ?? o.source, message: `${usd.toFixed(2)} USD per XMR is outside the hard price band ${ctx.band.min}..${ctx.band.max}` } };
-    const units = toAssetUnits(usd, ref.assetUsd, o.decimals, o.direction);
+    const units = grossUp(toAssetUnits(usd, ref.assetUsd, o.decimals, o.direction), o.direction, ctx.feeBps ?? 0);
     if (units <= 0n) return { ...none, blocked: 'the computed price is not positive', wait: { code: 'other', source: ref.source ?? o.source, message: 'the computed price is not positive' } };
     tierAbove[i] = tiers[i]!.aboveXmr;
     tierPrice[i] = units;
     tierUsd.push(usd);
   }
   return { blocked: null, wait: null, referenceUsd: ref.xmrUsd, deviationPct: o.deviationPct + skewPct + widenPct, tierAbove, tierPrice, tierUsd };
+}
+
+/**
+ * The protocol fee comes out of the claimer's payout: when the maker sells XMR it receives `amount − fee`. The published
+ * price is therefore grossed up so that what the maker NETS is the price of the formula:
+ *
+ *   published = ceil(price × 10^4 / (10^4 − fee_bps))
+ *
+ * At a fee of zero nothing changes (exactly). When the maker buys XMR the taker pays the fee and the price is untouched.
+ */
+export function grossUp(units: bigint, direction: 'sell_xmr' | 'buy_xmr', feeBps: number): bigint {
+  if (direction !== 'sell_xmr' || feeBps <= 0 || units <= 0n) return units;
+  const d = 10_000n - BigInt(feeBps);
+  return (units * 10_000n + d - 1n) / d;
 }
 
 /** XMR (piconero) that `units` of the paying asset buy at `price` (asset base units per XMR): the buy side's capacity from its paying cap. */

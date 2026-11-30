@@ -101,8 +101,8 @@ async function drive(until: () => Promise<boolean>, between: () => Promise<void>
 
 beforeAll(async () => {
   await init();
-  sol = await startSolana();
-  eth = await startEthereum();
+  sol = await startSolana({ feeBps: 0 });
+  eth = await startEthereum({ feeBps: 0 });
   // The daemon reads Ethereum at `finalized`; on a fresh anvil that tag is still before the deployment.
   await eth.finalize();
   makerXmrAddress = await openWallet('daemon-it-maker');
@@ -274,7 +274,7 @@ describe('Solana', () => {
     const maker = await sol.maker();
     const offer = (await sol.client.getOffer(sol.makerPda, 1, 1))!;
     const operatorUsdc = await sol.tokenBalance(sol.operator.publicKey);
-    const plan = planSolanaOpen({ program: sol.client.program, taker: sol.taker.publicKey, makerPda: sol.makerPda, maker, seed: takerSeed, xmr: 3n * XMR, source: { offer }, rentExemptMinimum: sol.rent0, slippageBps: 10 });
+    const plan = planSolanaOpen({ program: sol.client.program, taker: sol.taker.publicKey, makerPda: sol.makerPda, maker, seed: takerSeed, xmr: 3n * XMR, source: { offer }, rentExemptMinimum: sol.rent0, slippageBps: 10, fee: await sol.client.getFee() });
     await sol.send(plan.instructions, [sol.taker]);
     const session = seedSigner(plan.keys.sessionSecret);
     const wallets = { operator: maker.operator, payout: maker.payout };
@@ -407,7 +407,7 @@ describe('Ethereum', () => {
     const swapNonce = newSwapNonce();
     const keys = takerSwapKeys(takerSeed, 'ethereum', swapNonce);
     await uploadOwnProof(http, keys.spend);
-    const plan = planEthereumOpen({ contract: eth.client.contract, taker: taker(), quote, sig, maker: await makerEnc(), seed: takerSeed, swapNonce, xmr: 2n * XMR, sessionBudget: BUDGET, slippageBps: 10 });
+    const plan = planEthereumOpen({ contract: eth.client.contract, taker: taker(), quote, sig, maker: await makerEnc(), seed: takerSeed, swapNonce, xmr: 2n * XMR, sessionBudget: BUDGET, slippageBps: 10, fee: await eth.client.getFee('latest') });
     await eth.send(plan.call, eth.taker);
     const id = hex0x(plan.swapId);
     const session = privateKeyToAccount(hex0x(plan.keys.sessionSecret));

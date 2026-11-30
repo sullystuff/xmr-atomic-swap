@@ -56,7 +56,7 @@ let vaults: { base: string; quote: string };
 
 beforeAll(async () => {
   await init();
-  sol = await startSolana();
+  sol = await startSolana({ feeBps: 0 });
   // Own wallets; a chain long enough for decoy selection; a few unlocked outputs for the maker.
   takerXmr = await openWallet('daemon-pool-taker');
   const makerXmr = await openWallet('daemon-pool-maker');
@@ -154,8 +154,9 @@ describe('a maker priced by the wXMR pool alone', () => {
     for (let i = 0; i < 20 && (await sol.swap(plan.swapPda))!.state !== SWAP_STATE.DONE; i++) await d.executor.tick();
     s = (await sol.swap(plan.swapPda))!;
     expect(s).toMatchObject({ state: SWAP_STATE.DONE, outcome: COUNTER.completed });
-    // 153 USDC less the 0.05% protocol fee reached the maker's payout account.
-    expect((await sol.tokenBalance(sol.payout.publicKey)) - payoutBefore).toBe(153_000_000n - 76_500n);
+    // A fresh deployment charges no protocol fee (Amendment 2): the whole 153 USDC reached the maker's payout account.
+    expect(s.feeBps).toBe(0);
+    expect((await sol.tokenBalance(sol.payout.publicKey)) - payoutBefore).toBe(153_000_000n);
     expect(d.alerts.list(50).filter((a) => a.level === 'critical')).toEqual([]);
     expect(priceCalls).toEqual([]);
   });

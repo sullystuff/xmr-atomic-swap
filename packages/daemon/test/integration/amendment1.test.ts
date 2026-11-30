@@ -205,8 +205,8 @@ retry_seconds = 0.01
 
 beforeAll(async () => {
   await init();
-  sol = await startSolana();
-  eth = await startEthereum();
+  sol = await startSolana({ feeBps: 0 });
+  eth = await startEthereum({ feeBps: 0 });
   // The daemon reads Ethereum at `finalized`; on a fresh anvil that tag is still before the deployment.
   await eth.finalize();
   makerXmrAddress = await openWallet('daemon-a1-maker');
@@ -458,7 +458,7 @@ describe('the daemon under Amendment 1', () => {
     expect(offer).toMatchObject({ enabled: 1, wZ: WINDOW });
     const takerUsdc = await sol.tokenBalance(sol.taker.publicKey);
     const operatorUsdc = await sol.tokenBalance(sol.operator.publicKey);
-    const plan = planSolanaOpen({ program: sol.client.program, taker: sol.taker.publicKey, makerPda: sol.makerPda, maker, seed: freshSeed(), xmr: 3n * XMR, source: { offer }, rentExemptMinimum: sol.rent0, slippageBps: 10, caps: await sol.client.getCaps(1) });
+    const plan = planSolanaOpen({ program: sol.client.program, taker: sol.taker.publicKey, makerPda: sol.makerPda, maker, seed: freshSeed(), xmr: 3n * XMR, source: { offer }, rentExemptMinimum: sol.rent0, slippageBps: 10, caps: await sol.client.getCaps(1), fee: await sol.client.getFee() });
     await sol.send(plan.instructions, [sol.taker]);
     const session = seedSigner(plan.keys.sessionSecret);
     const pda = plan.swapPda;

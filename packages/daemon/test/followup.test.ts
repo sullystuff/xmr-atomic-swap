@@ -182,10 +182,10 @@ describe('signing bounds (SDK X3, X4)', () => {
     const { ETH_GAS_ESTIMATE, ethGasCeiling } = await import('@xmrswap/sdk');
     const { swapCosts, ETH_SWAP_GAS_MAX } = await import('../src/stats/costs.js');
     const c = swapCosts(loadConfig(BASE_TOML.replaceAll('__OWNER__', OWNER)).config!.raw).ethereum;
-    // Built from `ethGasLimit` of the calls of an ordinary swap; none of those was re-measured (claim 276,000; fund 323,000 as before).
+    // Built from `ethGasLimit` of the calls of an ordinary swap; `claim` moved by the SDK's Amendment 2 re-measurement (276,000 → 277,000); fund is 323,000 as before.
     expect(c.sell_xmr_gas).toBe((ethGasLimit('approve') + ethGasLimit('postNotice') + ethGasLimit('claim')).toString());
     expect(c.buy_xmr_gas).toBe((ethGasLimit('fund') + ethGasLimit('setReady')).toString());
-    expect([ethGasLimit('claim'), ethGasLimit('fund')]).toEqual([276_000n, 323_000n]);
+    expect([ethGasLimit('claim'), ethGasLimit('fund')]).toEqual([277_000n, 323_000n]);
     expect(ETH_SWAP_GAS_MAX).toBe(BigInt(c.sell_xmr_gas) > BigInt(c.buy_xmr_gas) ? BigInt(c.sell_xmr_gas) : BigInt(c.buy_xmr_gas));
     // Not inflated by the ceiling: every budgeting figure is the measured request x 1.2 x 1.15, well under what may be signed.
     for (const fn of Object.keys(ETH_GAS_ESTIMATE) as (keyof typeof ETH_GAS_ESTIMATE)[]) {

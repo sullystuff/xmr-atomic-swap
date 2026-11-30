@@ -259,7 +259,7 @@ describe('console contract', () => {
 
   it('rebalancing', async () => {
     const r = await call(client, 'rebalance');
-    expect(r).toMatchObject({ mode: 'approve', in_transit_usd: 0, max_in_transit_usd: null, refills: [] });
+    expect(r).toMatchObject({ mode: 'approve', in_transit_usd: 0, max_in_transit_usd: 2000, refills: [] });
     expect(r.levels.map((l: { asset: string }) => l.asset)).toEqual(['xmr', 'sol', 'eth', 'usdc_sol', 'usdc_eth']);
     expect(r.venues).toHaveLength(6);
     expect(r.venues[0]).toEqual({ id: 'wxmr_bridge', enabled: false, mode: 'approve', healthy: false, reason: 'not enabled', cooldown_until: null });
@@ -714,6 +714,41 @@ output_ladder = [{ size_xmr = 5, count = 4 }]
       expect(o.state === 'live').toBe(o.enabled);
       expect(o.enabled ? o.disabled_code : typeof o.disabled_code).toBe(o.enabled ? null : 'string');
       expect('price_wait' in o && 'cap' in o).toBe(true);
+    }
+  });
+});
+
+// ------------------------------------------------------------------------------------------------ Amendment 2 (DEVIATIONS "Console contract" A33, A34)
+
+describe('Amendment 2: the protocol fee in the API', () => {
+  it('status.fees per chain; fee_bps and the fee figures on every swap; max_fee_bps and the fee-above-limit state on offers', async () => {
+    const fw = await makeWorld(BASE_TOML.replace('[markets.sol.sell_xmr]\nenabled = true', '[markets.sol.sell_xmr]\nenabled = true\nmax_fee_bps = 2'));
+    const fd = await fw.boot();
+    await fd.start();
+    const fapi = await startApi(fd, { bind: '127.0.0.1:0' });
+    const fc = new DaemonClient({ baseUrl: fapi.url, token: fd.token });
+    try {
+      expect((await call(fc, 'status')).fees).toEqual([{ chain: 'solana', fee_bps: 0, max_fee_bps: 5, accepted_max_fee_bps: 2, seen_changed_at: null, previous_fee_bps: null }]);
+      const s = fw.sim.open({ direction: 0, xmr: 2n * XMR, price: fw.sim.offer(0, 0)!.prices[0]!, makerSpendPub: fw.sim.takePoolKey(0) });
+      await fd.executor.tick();
+      const sw = (await call(fc, 'swaps')).swaps.find((x: { ref: string }) => x.ref === s.pda);
+      expect(sw).toMatchObject({ fee_bps: 0, fee: { payer: 'maker', amount: '0', claim_pays: '3060000000' } });
+      expect((await call(fc, 'offers')).offers.find((o: { market: string; direction: string }) => o.market === 'sol' && o.direction === 'sell_xmr')).toMatchObject({ max_fee_bps: 2, max_fee_setting: 2, fee_bps: 0, fee_limit: null, state: 'live' });
+      // The admin raises the fee above this offer's limit.
+      fw.sim.setFee(4);
+      await fd.offers.tick();
+      const off = (await call(fc, 'offers')).offers.find((o: { market: string; direction: string }) => o.market === 'sol' && o.direction === 'sell_xmr');
+      expect(off).toMatchObject({ enabled: false, state: 'fee_above_limit', disabled_code: 'fee_above_limit', max_fee_bps: 2, fee_bps: 4, fee_limit: { fee_bps: 4, max_fee_bps: 2 }, disabled_reason: 'fee above your limit: the protocol fee is now 4 bps, this offer accepts up to 2 bps' });
+      const st = await call(fc, 'status');
+      expect(st.fees).toEqual([{ chain: 'solana', fee_bps: 4, max_fee_bps: 5, accepted_max_fee_bps: 2, seen_changed_at: Number(fw.sim.now), previous_fee_bps: 0 }]);
+      expect(st.alerts.map((a: { kind: string }) => a.kind)).toEqual(expect.arrayContaining(['fee_changed', 'fee_above_limit']));
+      // The open swap keeps the fee it opened with.
+      expect((await call(fc, 'swap', { params: { ref: s.pda } })).fee_bps).toBe(0);
+      const preview = await call(fc, 'configValidate', { body: { toml: fd.load.toml.replace('max_fee_bps = 2', 'max_fee_bps = 9') } });
+      expect(preview).toMatchObject({ ok: false, errors: [{ path: 'markets.sol.sell_xmr.max_fee_bps' }] });
+    } finally {
+      await fapi.close();
+      fd.store.close();
     }
   });
 });

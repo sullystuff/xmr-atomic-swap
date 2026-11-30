@@ -17,7 +17,7 @@
  */
 import { createHash } from 'node:crypto';
 import { type ChainName, type Market, SWAP_FLAG, SWAP_STATE, SWAP_STATE_NAMES, base58Decode, sweepMaxFee } from '@xmrswap/protocol';
-import { type CallMaterial, type Decision, type FlowCall, type LockReport, type MakerFacts, type SwapView, buildNotice, deadlinesOf, enabled, endedInClaim, endedInRefund, hasFlag, hex0x, jointSpendKey, lockReport, makerStep, openNotice, solanaMakerShare, swapJointAddress, verifyTakerShare } from '@xmrswap/sdk';
+import { type CallMaterial, type Decision, type FlowCall, type LockReport, type MakerFacts, type SwapView, buildNotice, deadlinesOf, enabled, endedInClaim, endedInRefund, hasFlag, hex0x, jointSpendKey, lockReport, makerStep, openNotice, solanaMakerShare, swapClaimPayout, swapJointAddress, verifyTakerShare } from '@xmrswap/sdk';
 import { dleqProve, noticeCommitment, twinCommitments } from '@xmrswap/core-wasm';
 import type { Alerts } from '../alerts/index.js';
 import type { Approvals } from '../approvals/index.js';
@@ -55,6 +55,8 @@ export interface ExecutorOptions {
   paused?: () => boolean;
   /** USD per XMR right now, or `null` (the withhold rule and the fill record use it). */
   xmrUsd: () => number | null;
+  /** USD per unit of a market's asset right now, or `null` (kept with the swap for its accounting). */
+  assetUsd?: (market: Market) => number | null;
   /** Sweep fee cap override in piconero (regtest fees are far above mainnet's). */
   sweepMaxFee?: () => bigint | undefined;
   /** Milliseconds a sent transaction may stay unresolved before the swap is parked for review (still re-checked every step). */
@@ -79,6 +81,19 @@ type StepBody =
   | { kind: 'error'; error: string };
 
 export const marketOf = (chain: ChainName, asset: string): Market => (chain === 'solana' ? (asset === '0' ? 'sol' : 'usdc_sol') : /^0x0{40}$/.test(asset) ? 'eth' : 'usdc_eth');
+
+const DECIMALS: Record<Market, number> = { sol: 9, usdc_sol: 6, eth: 18, usdc_eth: 6 };
+/**
+ * What the maker earned on a completed swap against the reference prices at its open, in USD, from the swap's OWN figures:
+ * selling XMR it received `amount − fee` at the fee the swap opened with (`swapClaimPayout`), never the fee in force now;
+ * buying XMR it paid `amount` (the taker pays the fee there). `null` when a reference price is missing.
+ */
+export function spreadUsd(view: Pick<SwapView, 'direction' | 'amount' | 'deposit' | 'feeBps' | 'xmr'>, market: Market, refXmrUsd: number | null, refAssetUsd: number | null): number | null {
+  if (!refXmrUsd || !refAssetUsd) return null;
+  const xmrUsd = (Number(view.xmr) / 1e12) * refXmrUsd;
+  const units = (n: bigint) => (Number(n) / 10 ** DECIMALS[market]) * refAssetUsd;
+  return view.direction === 0 ? units(view.amount - swapClaimPayout(view).fee) - xmrUsd : xmrUsd - units(view.amount);
+}
 
 /** What the maker verified about the taker's side of a swap, as one hash: the swap's commitments must still be these when it acts later (SPEC 3.11 maker rule 8). */
 export function commitmentHash(s: SwapView): string {
@@ -133,11 +148,12 @@ export class Executor {
 
   private adopt(chain: SwapChain, ref: string, view: SwapView): void {
     const refPriceUsd = this.o.xmrUsd();
+    const refAssetUsd = this.o.assetUsd?.(marketOf(chain.chain, view.asset)) ?? null;
     this.store.tx(() => {
       this.store.insertSwap({
         ref, chain: chain.chain, direction: view.direction, market: marketOf(chain.chain, view.asset), state: view.state, phase: 'seen', snapshot: snapshotOf(view), taker: view.taker,
         xmr: view.xmr.toString(), amount: view.amount.toString(), deposit: view.deposit.toString(), depth: view.depth, opened_at: Number(view.tLock), enc_version: view.makerEncVersion,
-        facts: refPriceUsd === null ? {} : { refPriceUsd },
+        facts: { ...(refPriceUsd === null ? {} : { refPriceUsd }), ...(refAssetUsd === null ? {} : { refAssetUsd }) },
       });
       // A share that came from an offer pool or a signed key pool is bound to the swap that took it; the first swap wins.
       const named = view.makerSpendPub.every((b) => b === 0) ? undefined : this.store.shareByPub(hex(view.makerSpendPub));
@@ -738,7 +754,7 @@ export class Executor {
         const offer = this.offerFor(row);
         const ref = row.facts.refPriceUsd ?? this.o.xmrUsd();
         // Spread earned against the reference at lock time: the offer's deviation applied to the swap's XMR.
-        const spread = offer && ref ? (Number(view.xmr) / 1e12) * ref * (offer.deviationPct / 100) : null;
+        const spread = spreadUsd(view, row.market as Market, ref, row.facts.refAssetUsd ?? null) ?? (offer && ref ? (Number(view.xmr) / 1e12) * ref * (offer.deviationPct / 100) : null);
         this.store.recordFill({ swap_ref: row.ref, market: row.market, direction: row.direction, xmr: view.xmr, amount: view.amount, spread_usd: spread });
       }
     });

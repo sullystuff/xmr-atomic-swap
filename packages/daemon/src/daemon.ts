@@ -10,13 +10,14 @@ import { existsSync, mkdirSync, readFileSync, renameSync, unwatchFile, watchFile
 import path from 'node:path';
 import { Connection } from '@solana/web3.js';
 import { coreVersion, init } from '@xmrswap/core-wasm';
-import { CLOCK_SKEW_WARN_SECS, type ChainName, type Contact, DEV_PROGRAM_ID, ETH_NATIVE, type Market, PROGRAM_HASH, SWAP_STATE, base58Decode } from '@xmrswap/protocol';
+import { CLOCK_SKEW_WARN_SECS, type ChainName, type Contact, DEV_PROGRAM_ID, ETH_NATIVE, type Market, MAX_FEE_BPS, PROGRAM_HASH, SWAP_STATE, base58Decode } from '@xmrswap/protocol';
 import type { ChainConnection, ConfigLogEntry, ProgramBuildStatus, StatusResponse, TxResult } from '@xmrswap/protocol/daemon-api';
 import { type HttpClient, fetchHttpClient } from '@xmrswap/rebalancer';
 import { ContractError, type EthDeployment, type EthTransport, EthereumClient, type HttpFetch, type MoneroNode, ProgramError, SdkError, SolanaClient, type SolanaTransport, type SwapView, ata, connectionTransport, endedInClaim, solanaInstruction, unhex, watchDeployment } from '@xmrswap/sdk';
 import { Alerts } from './alerts/index.js';
 import { Approvals } from './approvals/index.js';
 import { Caps } from './caps/index.js';
+import { Fees } from './fees/index.js';
 import { EthereumChain } from './chains/ethereum.js';
 import { SolanaChain } from './chains/solana.js';
 import { failover } from './chains/types.js';
@@ -138,6 +139,7 @@ export class Daemon {
   registration!: Registration;
   rebalance!: Rebalance;
   caps!: Caps;
+  fees!: Fees;
   watcher!: MakerWatcher;
   monero!: MoneroView;
   wallet!: InventoryWallet;
@@ -258,17 +260,22 @@ export class Daemon {
       },
     });
     this.caps = new Caps({ solana: () => this.sol, ethereum: () => this.eth, ethereumFrozen: () => this.upgrade.get('ethereum')?.status === 'immutable' });
+    this.fees = new Fees({
+      solana: () => this.sol, ethereum: () => this.eth, now: () => this.now(),
+      // A change of the admin's fee is said once, plainly; what each offer does about it follows from its own `max_fee_bps`.
+      onChange: (chain, before, after) => this.alerts.raise(after > before ? 'warning' : 'info', 'fee_changed', `the protocol fee on ${chain} changed from ${before} to ${after} bps. Swaps already open keep the fee they opened with; offers set to "current" are re-published at the new fee${after > before ? ', offers with a lower numeric max_fee_bps are withdrawn' : ''}.`, null, 0),
+    });
     this.watcher = new MakerWatcher({
       store: this.store, journal: this.journal, alerts: this.alerts, config: () => this.config,
       deployment: (chain) => (chain === 'solana' ? (this.sol ? watchDeployment({ programId: this.sol.client.programId }) : null) : this.eth ? watchDeployment({ chainId: this.eth.deployment.chainId, contract: this.eth.deployment.contract }) : null),
       ...(this.o.watcherFetch ? { fetch: this.o.watcherFetch } : {}) });
     this.executor = new Executor({
       store: this.store, journal: this.journal, alerts: this.alerts, chains: { ...(this.sol ? { solana: this.sol } : {}), ...(this.eth ? { ethereum: this.eth } : {}) }, inventory: this.inventory, monero: this.monero, broadcaster,
-      shares: this.shares, encKeys: this.encKeys, approvals: this.approvals, watcher: this.watcher, config: () => this.config, paused: () => this.risk.paused, xmrUsd: () => this.prices.usd('xmr'),
+      shares: this.shares, encKeys: this.encKeys, approvals: this.approvals, watcher: this.watcher, config: () => this.config, paused: () => this.risk.paused, xmrUsd: () => this.prices.usd('xmr'), assetUsd: (market) => this.prices.usd(market),
       sweepMaxFee: () => this.o.sweepMaxFee ?? (this.config.raw.monero.sweep_max_fee !== undefined ? BigInt(this.config.raw.monero.sweep_max_fee) : undefined),
     });
     this.offers = new OfferEngine({
-      store: this.store, journal: this.journal, alerts: this.alerts, keystore: this.keystore, shares: this.shares, prices: this.prices, risk: this.risk, caps: this.caps, config: () => this.config,
+      store: this.store, journal: this.journal, alerts: this.alerts, keystore: this.keystore, shares: this.shares, prices: this.prices, risk: this.risk, caps: this.caps, fees: this.fees, config: () => this.config,
       capacity: () => this.inventory.capacity(), inventoryXmr: () => picoToXmr(this.inventory.capacity().total), payingAvailable: (market) => this.payingAvailable(market), solana: () => this.sol, ethereum: () => this.eth,
     });
     this.rotation = new Rotation({ store: this.store, keys: this.encKeys, journal: this.journal, solana: () => this.sol, intervalHours: () => this.config.raw.rotation.interval_hours, graceHours: () => this.config.raw.rotation.grace_hours, dryRun: () => !this.live });
@@ -762,10 +769,28 @@ export class Daemon {
       // `chains` is an addition to the frozen shape: the owner's pause is per chain.
       paused: { owner: ownerPaused, operator: this.risk.paused, guardrails, ...({ chains: perChain } as object) },
       needs_review: this.store.needsReviewCount(), alerts: this.alerts.list(20),
-      caps: this.caps.view(this.disconnectedChains()), program_build: await this.programBuild(), watcher: this.watcher.status(this.now()),
+      caps: this.caps.view(this.disconnectedChains()), fees: await this.feesView(), program_build: await this.programBuild(), watcher: this.watcher.status(this.now()),
       // Additions (Amendment 1): which offers a cap stops, and how many swaps were ever paused.
       ...({ degraded: await this.degraded(chains), cap_reached: this.offers.latest().filter((c) => c.capReached).map((c) => ({ market: c.offer.market, direction: c.offer.direction, code: c.capReached, reason: c.reason })), freezes: this.store.freezes().length } as object),
     };
+  }
+
+  /** `status.fees`: the fee in force and its ceiling per connected chain, and the highest limit this daemon's sell-XMR offers accept there. */
+  async feesView(): Promise<StatusResponse['fees']> {
+    await this.fees.refresh().catch(() => undefined);
+    const out: StatusResponse['fees'] = [];
+    for (const chain of ['solana', 'ethereum'] as const) {
+      if (!this.fees.connected(chain)) continue;
+      const fee = this.fees.of(chain);
+      const limits = this.config.offers.filter((o) => o.chain === chain && o.configured && o.direction === 'sell_xmr').map((o) => (fee ? Fees.limit(o.maxFeeBps, fee) : o.maxFeeBps === 'current' ? 0 : o.maxFeeBps));
+      const change = this.fees.changeOf(chain);
+      out.push({
+        chain, fee_bps: fee?.feeBps ?? null, max_fee_bps: fee?.maxFeeBps ?? MAX_FEE_BPS, accepted_max_fee_bps: limits.length ? Math.max(...limits) : (fee?.feeBps ?? 0),
+        // Additions: when THIS daemon last saw the fee change and from what (not the chain's event time; `null` = not since the start), and why it is unreadable.
+        ...({ seen_changed_at: change?.at ?? null, previous_fee_bps: change?.from ?? null, ...(fee ? {} : { reason: this.fees.errorOf(chain) ?? 'not read yet' }) } as object),
+      });
+    }
+    return out;
   }
 
   /** Chains the file configures that are not connected, with why (their markets are listed in `caps[]` as unreadable). */

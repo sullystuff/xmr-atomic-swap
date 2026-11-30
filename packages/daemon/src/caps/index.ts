@@ -114,7 +114,7 @@ export class Caps {
     const pricing = (xmr: bigint): Pricing => {
       const price = priceAt(xmr);
       const amount = o.directionCode === 0 ? payAmount(xmr, price, o.chain) : receiveAmount(xmr, price, o.chain);
-      return { price, depth: 0, amount, deposit: depositOf(amount, o.depositBps), fee: 0n };
+      return { price, depth: 0, amount, deposit: depositOf(amount, o.depositBps), fee: 0n, feeBps: 0, feeKnown: false };
     };
     const why = (xmr: bigint): CapKind | null => {
       const p = pricing(xmr);

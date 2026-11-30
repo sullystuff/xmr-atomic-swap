@@ -25,6 +25,12 @@ const REBALANCE = `
 mode = "approve"
 max_cost_pct = 1.5
 max_in_transit_usd = 50000
+# The limits these tests were written under, stated (the package's defaults are 50, 1,000 and 10,000; they have their own tests).
+test_transfer_usd = 0
+
+[rebalance.routing]
+max_per_tx_usd = 1000000
+max_per_day_usd = 1000000
 
 [rebalance.levels.xmr]
 low = 30

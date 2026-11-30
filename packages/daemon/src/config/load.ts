@@ -53,6 +53,8 @@ export interface ResolvedOffer {
   withoutReady: 'claim' | 'abort' | null;
   /** `W_z` in seconds; 0 = no watcher accepted (SPEC 11.6). */
   freezeWindowSecs: number;
+  /** The fee limit setting: `"current"` follows the fee in force; a number is the maker's own limit (Amendment 2). */
+  maxFeeBps: 'current' | number;
 }
 
 export interface Config {
@@ -281,7 +283,7 @@ function resolveOffer(raw: RawConfig, market: MarketName, direction: DirectionNa
     market, direction, chain, directionCode, decimals: MARKET_DECIMALS[market], configured: o.enabled, enabled: o.enabled && disabledReason === null, disabledReason,
     source, fallbacks, crossCheck, deviationPct: o.deviation_pct, sizeTiers, skewMaxPct: o.inventory_skew_max_pct, minXmr, maxXmr, validSecs, depthTiers, noticeSecs, finalSecs, depositBps,
     dailyCapXmr: o.daily_cap_xmr !== undefined ? xmrToPico(o.daily_cap_xmr) : null, mode: o.approval_mode, approvalWindowSecs, claimDelaySecs, claimWindowSecs, minClaimDelaySecs: minDc,
-    withholdPolicy, freezeWindowSecs, withholdMovePct: o.withhold_move_pct, volatilityWiden: o.volatility_widen ? { perPctMove: o.volatility_widen.per_pct_move, maxPct: o.volatility_widen.max_pct } : null, withoutReady: o.without_ready ?? null,
+    withholdPolicy, freezeWindowSecs, maxFeeBps: o.max_fee_bps, withholdMovePct: o.withhold_move_pct, volatilityWiden: o.volatility_widen ? { perPctMove: o.volatility_widen.per_pct_move, maxPct: o.volatility_widen.max_pct } : null, withoutReady: o.without_ready ?? null,
   };
 }
 

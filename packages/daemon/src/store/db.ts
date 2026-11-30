@@ -97,6 +97,8 @@ export interface SwapFacts {
   manual?: { approve?: boolean; rejectReason?: 0 | 1 | 2; abort?: boolean; withhold?: boolean; release?: boolean; publishEvidence?: boolean };
   /** Reference price (USD per XMR) when the swap was first seen: the withhold rule compares against it. */
   refPriceUsd?: number;
+  /** USD per unit of the swap's asset when it was first seen (with `refPriceUsd`: the swap's own accounting). */
+  refAssetUsd?: number;
   releaseRequested?: boolean;
   withholdDecided?: boolean;
   lockFailed?: boolean;

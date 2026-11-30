@@ -17,6 +17,7 @@ import { type EthDeployment, ProgramError, bytesEqual, encodeSignedQuote, hex0x,
 import { encodeEthQuoteCompact } from '@xmrswap/core-wasm';
 import type { Alerts } from '../alerts/index.js';
 import { Caps } from '../caps/index.js';
+import { Fees } from '../fees/index.js';
 import type { EthereumChain } from '../chains/ethereum.js';
 import type { SolanaChain } from '../chains/solana.js';
 import { type Config, REFRESH_CU, type ResolvedOffer, effectiveTerms, minClaimDelay, modeCode } from '../config/load.js';
@@ -45,13 +46,17 @@ export interface ComputedOffer {
   capReached: 'SwapCapExceeded' | 'OpenCapExceeded' | null;
   /** Why the offer is not published, as a code (`reason` is the same in words); `null` when it is. */
   code: OfferOffCode | null;
+  /** The protocol fee in force on the offer's chain (basis points); `null` = not read. */
+  feeBps: number | null;
+  /** The fee limit this offer publishes (`max_fee_bps`); `null` = the fee could not be read. */
+  maxFeeBps: number | null;
 }
 /**
  * `switched_off` / `config`: the file. `operator_pause`: the pause switch. `price_waiting`: a source is filling its
  * averaging window and quoting starts by itself. `price_paused`: a price guardrail. `no_price`: no source has a price.
  * `no_inventory` / `no_paying_balance`: the maker's own capacity. `cap_reached` / `caps_unreadable`: the deployment's caps.
  */
-export type OfferOffCode = 'switched_off' | 'config' | 'operator_pause' | 'price_waiting' | 'price_paused' | 'no_price' | 'no_inventory' | 'no_paying_balance' | 'cap_reached' | 'caps_unreadable';
+export type OfferOffCode = 'switched_off' | 'config' | 'operator_pause' | 'price_waiting' | 'price_paused' | 'no_price' | 'no_inventory' | 'no_paying_balance' | 'cap_reached' | 'caps_unreadable' | 'fee_above_limit' | 'fee_unreadable';
 const GUARDRAIL_WAITS = ['stale', 'disagreement', 'volatility_pause', 'price_band'];
 
 export interface OfferEngineOptions {
@@ -64,6 +69,8 @@ export interface OfferEngineOptions {
   risk: Risk;
   /** The deployment's caps and open value, read from the chains (SPEC 11.1). */
   caps: Caps;
+  /** The protocol fee in force, read from the chains (Amendment 2). */
+  fees: Fees;
   config: () => Config;
   /** Unlocked-output capacity of the inventory. */
   capacity: () => { total: bigint; largest: bigint };
@@ -98,7 +105,7 @@ export class OfferEngine {
   private computed: ComputedOffer[] = [];
   private lastPublish = 0;
   private lastPriceRefresh = 0;
-  private lastPublished = new Map<string, { price: bigint; enabled: boolean }>();
+  private lastPublished = new Map<string, { price: bigint; enabled: boolean; feeBps: number | null }>();
   private onChain = new Map<string, { seq: bigint; updatedAt: number; validSecs: number; poolFree: number }>();
   private ethPublished = new Map<string, { quoteId: bigint; validUntil: number }>();
   /** Confirmation poll interval, milliseconds. */
@@ -119,15 +126,26 @@ export class OfferEngine {
     const targetXmr = cfg.raw.liquidity.targets.xmr ?? cfg.rebalance.levels.xmr?.target ?? null;
     const cap = this.o.capacity();
     await this.o.caps.refresh();
+    await this.o.fees.refresh();
     const out: ComputedOffer[] = [];
     for (const offer of cfg.offers) {
       const ref = this.o.prices.reference(offer);
-      const priced = priceOffer(offer, ref, { inventoryXmr: this.o.inventoryXmr(), targetXmr, band });
+      // The fee in force prices a sell-XMR offer (the maker pays it out of its proceeds) and bounds the limit the offer publishes.
+      const fee = this.o.fees.of(offer.chain);
+      const maxFeeBps = fee ? Fees.limit(offer.maxFeeBps, fee) : null;
+      const priced = priceOffer(offer, ref, { inventoryXmr: this.o.inventoryXmr(), targetXmr, band, feeBps: fee?.feeBps ?? 0 });
       let reason: string | null = offer.enabled ? null : (offer.disabledReason ?? 'switched off');
       let code: OfferOffCode | null = reason === null ? null : offer.configured ? 'config' : 'switched_off';
       if (!reason && this.o.risk.paused) {
         reason = `paused${this.o.risk.pauseReason ? `: ${this.o.risk.pauseReason}` : ''}`;
         code = 'operator_pause';
+      }
+      // The maker pays the fee when it sells XMR. Its own numeric limit is never raised by the daemon: above it the offer is withdrawn
+      // (a lock against the published offer is refused on chain with `FeeAboveMax` in the meantime).
+      if (!reason && fee && offer.direction === 'sell_xmr' && maxFeeBps !== null && fee.feeBps > maxFeeBps) {
+        reason = `fee above your limit: the protocol fee is now ${fee.feeBps} bps, this offer accepts up to ${maxFeeBps} bps`;
+        code = 'fee_above_limit';
+        this.o.alerts.raise('warning', 'fee_above_limit', `${offer.market} ${offer.direction} is withdrawn: ${reason}. Raise max_fee_bps (or set it to "current") to quote at the new fee.`, null, 3_600);
       }
       if (!reason && priced.blocked) {
         reason = priced.blocked;
@@ -179,8 +197,13 @@ export class OfferEngine {
           }
         }
       }
+      // Published only with the fee in hand: the limit an offer states, and a sell-XMR offer's price, depend on it.
+      if (!reason && !fee && this.o.fees.connected(offer.chain)) {
+        reason = `the protocol fee could not be read${this.o.fees.errorOf(offer.chain) ? ` (${this.o.fees.errorOf(offer.chain)})` : ''}: nothing is published until it can`;
+        code = 'fee_unreadable';
+      }
       if (capReached && offer.configured) this.o.alerts.raise('warning', 'cap_reached', `${offer.market} ${offer.direction} is not published: ${reason}`, null, 3_600);
-      out.push({ offer, ref, priced, enabled: reason === null, reason, capacityXmr: reason === null ? capacityXmr : 0n, depthTiers: this.o.risk.depthTiers(offer), limit, capReached, code });
+      out.push({ offer, ref, priced, enabled: reason === null, reason, capacityXmr: reason === null ? capacityXmr : 0n, depthTiers: this.o.risk.depthTiers(offer), limit, capReached, code, feeBps: fee?.feeBps ?? null, maxFeeBps });
     }
     return out;
   }
@@ -222,7 +245,8 @@ export class OfferEngine {
   private due(cfg: Config, t: number): string | null {
     const o = cfg.raw.offers;
     const since = t - this.lastPublish;
-    const flipped = this.computed.some((c) => c.offer.configured && this.lastPublished.has(key(c.offer)) && this.lastPublished.get(key(c.offer))!.enabled !== c.enabled);
+    // A flip, or a change of the protocol fee (the limit an offer publishes, and the price of a sell-XMR offer, follow it): publish at once.
+    const flipped = this.computed.some((c) => c.offer.configured && this.lastPublished.has(key(c.offer)) && (this.lastPublished.get(key(c.offer))!.enabled !== c.enabled || (c.enabled && this.lastPublished.get(key(c.offer))!.feeBps !== c.feeBps)));
     if (o.price_move_trigger_pct === undefined) return since >= o.update_interval_seconds || flipped ? 'interval' : null;
     if (flipped) return 'an offer switched on or off';
     const live = this.computed.filter((c) => c.offer.configured);
@@ -248,7 +272,7 @@ export class OfferEngine {
     });
     const priceAbove = [0n, 0n, 0n];
     o.sizeTiers.forEach((t, i) => (priceAbove[i + 1] = t.aboveXmr));
-    return { mode: modeCode(o.mode), minXmr: o.minXmr, maxXmr: o.maxXmr, validSecs: o.validSecs, priceAbove, depthAbove, depths, depBps: o.depositBps, wA: o.approvalWindowSecs, wN: o.noticeSecs, dC: o.claimDelaySecs, wC: o.claimWindowSecs, wF: o.finalSecs, wZ: o.freezeWindowSecs };
+    return { mode: modeCode(o.mode), minXmr: o.minXmr, maxXmr: o.maxXmr, validSecs: o.validSecs, priceAbove, depthAbove, depths, depBps: o.depositBps, wA: o.approvalWindowSecs, wN: o.noticeSecs, dC: o.claimDelaySecs, wC: o.claimWindowSecs, wF: o.finalSecs, wZ: o.freezeWindowSecs, maxFeeBps: c.maxFeeBps ?? 0 };
   }
 
   /** Publish to the Solana board: occasional transactions first (terms, key refills, quote slots), then the one refresh. */
@@ -264,7 +288,7 @@ export class OfferEngine {
       const dir = c.offer.directionCode;
       const want = this.terms(c);
       let chainOffer = await sol.client.getOffer(sol.makerPda, asset, dir);
-      const same = chainOffer !== null && chainOffer.mode === want.mode && chainOffer.minXmr === want.minXmr && chainOffer.maxXmr === want.maxXmr && chainOffer.validSecs === want.validSecs && chainOffer.depBps === want.depBps && chainOffer.wA === want.wA && chainOffer.wN === want.wN && chainOffer.dC === want.dC && chainOffer.wC === want.wC && chainOffer.wF === want.wF && chainOffer.wZ === want.wZ && want.priceAbove.every((v, i) => chainOffer!.priceAbove[i] === v) && want.depthAbove.every((v, i) => chainOffer!.depthAbove[i] === v) && bytesEqual(chainOffer.depths, want.depths);
+      const same = chainOffer !== null && chainOffer.mode === want.mode && chainOffer.minXmr === want.minXmr && chainOffer.maxXmr === want.maxXmr && chainOffer.validSecs === want.validSecs && chainOffer.depBps === want.depBps && chainOffer.wA === want.wA && chainOffer.wN === want.wN && chainOffer.dC === want.dC && chainOffer.wC === want.wC && chainOffer.wF === want.wF && chainOffer.wZ === want.wZ && (chainOffer.maxFeeBps === want.maxFeeBps || !c.enabled) && want.priceAbove.every((v, i) => chainOffer!.priceAbove[i] === v) && want.depthAbove.every((v, i) => chainOffer!.depthAbove[i] === v) && bytesEqual(chainOffer.depths, want.depths);
       if (!same) {
         if (!c.enabled && chainOffer === null) continue; // never published and not publishable: nothing to do
         await this.send(sol, 'set_offer', [program.setOffer(op, sol.makerPda, asset, dir, want)], { market: c.offer.market, direction: c.offer.direction });
@@ -293,7 +317,7 @@ export class OfferEngine {
     if (refreshes.length === 0 && ethRefreshes.length === 0) return;
     // One transaction refreshes all of the maker's markets, including the signed quotes for the Ethereum markets.
     await this.send(sol, 'refresh_offers', [program.refreshOffers(op, sol.makerPda, refreshes, ethRefreshes)], { offers: refreshes.length, eth_quotes: ethRefreshes.length });
-    for (const c of this.computed) if (c.offer.configured) this.lastPublished.set(key(c.offer), { price: c.priced.tierPrice[0], enabled: c.enabled });
+    for (const c of this.computed) if (c.offer.configured) this.lastPublished.set(key(c.offer), { price: c.priced.tierPrice[0], enabled: c.enabled, feeBps: c.feeBps });
     for (const c of this.computed.filter((x) => x.offer.chain === 'solana' && x.offer.configured)) {
       const on = await sol.client.getOffer(sol.makerPda, solAsset(c.offer.market), c.offer.directionCode);
       if (on) this.onChain.set(key(c.offer), { seq: on.seq, updatedAt: Number(on.updatedAt), validSecs: on.validSecs, poolFree: popcount(on.poolFilled & ~on.poolUsed) });
@@ -408,6 +432,7 @@ export class OfferEngine {
       keyRoot,
       quoteId: randomBytes(8).readBigUInt64LE(),
       freezeWindow: o.freezeWindowSecs,
+      maxFeeBps: c.maxFeeBps ?? 0,
     };
   }
 
@@ -496,7 +521,7 @@ export class OfferEngine {
         const expiresAt = now + 110n;
         const amount = direction === 'sell_xmr' ? payAmount(xmr, price, 'solana') : receiveAmount(xmr, price, 'solana');
         const dC = Math.max(c.offer.claimDelaySecs, minClaimDelay('solana', depth));
-        const terms = { quoteId, taker: req.taker, asset: solAsset(req.market), direction: c.offer.directionCode, depth, xmr, amount, depBps: c.offer.depositBps, wN: c.offer.noticeSecs, dC, wC: c.offer.claimWindowSecs, wF: Math.max(c.offer.finalSecs, c.offer.noticeSecs * 2 + dC + c.offer.freezeWindowSecs + c.offer.claimWindowSecs + 86_400), wZ: c.offer.freezeWindowSecs, makerSpendPub: share?.share ?? new Uint8Array(32), makerPok: share?.pok ?? new Uint8Array(64), expiresAt };
+        const terms = { quoteId, taker: req.taker, asset: solAsset(req.market), direction: c.offer.directionCode, depth, xmr, amount, depBps: c.offer.depositBps, wN: c.offer.noticeSecs, dC, wC: c.offer.claimWindowSecs, wF: Math.max(c.offer.finalSecs, c.offer.noticeSecs * 2 + dC + c.offer.freezeWindowSecs + c.offer.claimWindowSecs + 86_400), wZ: c.offer.freezeWindowSecs, maxFeeBps: c.maxFeeBps ?? 0, makerSpendPub: share?.share ?? new Uint8Array(32), makerPok: share?.pok ?? new Uint8Array(64), expiresAt };
         this.o.store.putQuote(`sol:${quoteId}`, 'solana', 'bound', { taker: req.taker, xmr, amount, market: req.market, direction }, Number(expiresAt));
         await this.send(sol, 'post_quote', [sol.client.program.postQuote(sol.operator, sol.makerPda, terms)], { market: req.market, xmr: req.xmr });
         return { t: 'quote_response', ok: true, chain: 'solana', quote_id: quoteId.toString(), expires_at: expiresAt.toString() };
@@ -529,6 +554,8 @@ export class OfferEngine {
         price_tiers: tiers, deviation_pct: c.priced.deviationPct, min_xmr: c.offer.minXmr.toString(), max_xmr: c.offer.maxXmr.toString(), capacity_xmr: c.capacityXmr.toString(), capacity_limit: c.limit, terms: effectiveTerms(c.offer), key_pool: pool,
         // Additions (Amendment 1): which cap stops the offer, if one does, and the freeze window beside the terms.
         ...({ cap_reached: c.capReached, freeze_window_secs: c.offer.freezeWindowSecs } as object),
+        // Amendment 2: the fee limit this offer publishes, the setting behind it, the fee in force, and both figures when the fee is above the limit.
+        ...({ max_fee_bps: c.maxFeeBps, max_fee_setting: c.offer.maxFeeBps, fee_bps: c.feeBps, fee_limit: c.code === 'fee_above_limit' ? { fee_bps: c.feeBps, max_fee_bps: c.maxFeeBps } : null } as object),
         // Why there is no price, as a code with its figures (`null` when there is one or the offer is off for another reason); the offer's state in one
         // word (`waiting` = it starts by itself); the reason it is not published as a code; and the cap's own figures when a cap stops it.
         ...({ price_wait: c.code === 'price_waiting' || c.code === 'price_paused' || c.code === 'no_price' ? c.priced.wait : null, state: offerState(c), disabled_code: c.code, cap: c.capReached ? this.capDetail(c) : null } as object),
@@ -556,7 +583,7 @@ export class OfferEngine {
 }
 
 /** `live`; `waiting` (a price is on its way and quoting starts by itself); `paused` (a guardrail or the operator); `no_price`; `no_capacity`; `cap_reached`; `caps_unreadable`; `off` (the file). */
-export function offerState(c: Pick<ComputedOffer, 'enabled' | 'code'>): 'live' | 'waiting' | 'paused' | 'no_price' | 'no_capacity' | 'cap_reached' | 'caps_unreadable' | 'off' {
+export function offerState(c: Pick<ComputedOffer, 'enabled' | 'code'>): 'live' | 'waiting' | 'paused' | 'no_price' | 'no_capacity' | 'cap_reached' | 'caps_unreadable' | 'fee_above_limit' | 'fee_unreadable' | 'off' {
   if (c.enabled || c.code === null) return 'live';
   switch (c.code) {
     case 'price_waiting':
@@ -573,6 +600,10 @@ export function offerState(c: Pick<ComputedOffer, 'enabled' | 'code'>): 'live' |
       return 'cap_reached';
     case 'caps_unreadable':
       return 'caps_unreadable';
+    case 'fee_above_limit':
+      return 'fee_above_limit';
+    case 'fee_unreadable':
+      return 'fee_unreadable';
     default:
       return 'off';
   }

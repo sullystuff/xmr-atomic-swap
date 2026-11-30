@@ -420,7 +420,8 @@ describe('registration manager', () => {
 describe('dashboard and fee-wallet runway', () => {
   it('fills, spread earned, rates from the on-chain counters, missed deadlines, and the runway at the current rate', async () => {
     const { w, d } = await live();
-    const s = w.sim.open({ direction: 0, xmr: 2n * XMR, makerSpendPub: w.sim.takePoolKey(0) });
+    // Locked at the price the offer publishes (1.53 SOL per XMR): the spread is computed from the swap's own figures.
+    const s = w.sim.open({ direction: 0, xmr: 2n * XMR, price: w.sim.offer(0, 0)!.prices[0]!, makerSpendPub: w.sim.takePoolKey(0) });
     await d.executor.tick();
     w.xmr.mine(2);
     w.sim.warp(120);
@@ -436,8 +437,8 @@ describe('dashboard and fee-wallet runway', () => {
     m.responseSecsSum = 36n;
     d.store.beat();
     const stats = statsView(d.store, [{ chain: 'solana', counters: m.counters, responseSecsSum: m.responseSecsSum }]);
-    expect(stats).toMatchObject({ fills: 1, volume: [{ market: 'sol', xmr: (2n * XMR).toString(), asset: '300000000' }], missed_deadlines: 1, rates: { approval: 0.75, mean_response_secs: 12, abort: 1, withhold: 0.25 } });
-    // 2 XMR × 150 USD × 2% deviation.
+    expect(stats).toMatchObject({ fills: 1, volume: [{ market: 'sol', xmr: (2n * XMR).toString(), asset: '3060000000' }], missed_deadlines: 1, rates: { approval: 0.75, mean_response_secs: 12, abort: 1, withhold: 0.25 } });
+    // 2 XMR × 150 USD × 2% deviation: 3.06 SOL received at 100 USD, no protocol fee, against 300 USD of XMR.
     expect(stats.spread_earned_usd).toBeCloseTo(6, 6);
     expect(stats.counters[0]!.values).toMatchObject({ locks: 1, completed: 1, missed_notices: 1 });
     const fees = feesView(d.store, { estimate: d.load.validation.update_cost, balances: [{ chain: 'solana', asset: 'sol', balance: '2880000000' }], usd: () => 100, runwayAlertDays: 7 });

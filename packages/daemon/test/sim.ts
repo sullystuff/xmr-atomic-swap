@@ -52,6 +52,8 @@ export interface OpenParams {
   watcher?: string;
   /** Direction B: the payout address (default: the taker's own). */
   payout?: string;
+  /** The payer's fee limit. Direction A: the offer's (default: the on-chain offer's `max_fee_bps`, or the ceiling when none is published). B: the taker's (default: the fee in force). */
+  maxFeeBps?: number;
 }
 const DEFAULT_KEY = '11111111111111111111111111111111';
 const ENV: Env = { takerCanReceive: true, makerCanReceive: true, treasuryCanReceive: true, openPending: 0 };
@@ -90,7 +92,7 @@ export class SimSolana {
     };
     this.putMaker(maker);
     // As the test harnesses deploy it: the caps switched off (a fresh deployment is `setCaps(true, [0n, 0n], [0n, 0n])`).
-    this.putConfig({ admin: seedSigner(fill(1)).publicKey, treasuryAuthority: seedSigner(fill(1)).publicKey, clusterTag: fill(7), usdcMint: this.usdcMint, splitMode: 0, bump: 255, treasuryBump: 255, capsOn: 0, maxSwap: [0n, 0n], maxOpen: [0n, 0n], openValue: [0n, 0n], reserved: new Uint8Array(68) });
+    this.putConfig({ admin: seedSigner(fill(1)).publicKey, treasuryAuthority: seedSigner(fill(1)).publicKey, clusterTag: fill(7), usdcMint: this.usdcMint, splitMode: 0, bump: 255, treasuryBump: 255, capsOn: 0, maxSwap: [0n, 0n], maxOpen: [0n, 0n], openValue: [0n, 0n], feeBps: 0, reserved: new Uint8Array(66) });
     this.fake.setAccount(operator, '11111111111111111111111111111111', new Uint8Array(0), 50_000_000_000n);
     this.fake.onSimulate = (wire) => {
       try {
@@ -134,6 +136,11 @@ export class SimSolana {
   caps(asset: number): AssetCaps {
     const c = this.config();
     return { on: c.capsOn !== 0, maxSwap: c.maxSwap[asset]!, maxOpen: c.maxOpen[asset]!, openValue: c.openValue[asset]! };
+  }
+  /** The admin's `set_fee` (Amendment 2): the fee in force for swaps opened from now on, at most the ceiling of 5 bps. */
+  setFee(bps: number): void {
+    if (bps > 5) throw new SimError('FeeTooHigh');
+    this.putConfig({ ...this.config(), feeBps: bps });
   }
   /** `freeze_config`: the admin key is gone; caps that are on stay as they are. */
   freezeConfig(): void {
@@ -188,7 +195,7 @@ export class SimSolana {
   }
   private model(s: Swap, call: Call, caller: Role, asset: number = s.asset ?? 0, env: Partial<Env> = {}): ReturnType<typeof apply> {
     try {
-      return apply('solana', this.toModel(s), call, caller, this.now, { ...ENV, caps: this.caps(asset), ...env });
+      return apply('solana', this.toModel(s), call, caller, this.now, { ...ENV, caps: this.caps(asset), feeBps: this.config().feeBps, ...env });
     } catch (e) {
       if (e instanceof ModelError) throw new SimError(e.chainName("solana"));
       throw e;
@@ -224,7 +231,7 @@ export class SimSolana {
     const payout = p.direction === 1 ? (p.payout ?? this.taker) : DEFAULT_KEY;
     const fx = this.model(
       NO_SWAP as unknown as Swap,
-      { name: p.direction === 0 ? 'lock' : 'take', args: { offerMode: p.mode ?? 0, approval: false, amount, xmr: p.xmr, wA: p.wA ?? 60, wN: p.wN ?? 600, dC: p.dC ?? 3600, wC: p.wC ?? 1800, wF: p.wF ?? 604_800, depth: p.depth ?? 2, depBps, wZ: p.wZ ?? 0, ...(p.direction === 0 ? { watcher: p.watcher !== undefined } : { payout: payout === this.taker ? ('taker' as const) : ('other' as const) }) } },
+      { name: p.direction === 0 ? 'lock' : 'take', args: { offerMode: p.mode ?? 0, approval: false, amount, xmr: p.xmr, wA: p.wA ?? 60, wN: p.wN ?? 600, dC: p.dC ?? 3600, wC: p.wC ?? 1800, wF: p.wF ?? 604_800, depth: p.depth ?? 2, depBps, wZ: p.wZ ?? 0, maxFeeBps: p.maxFeeBps ?? (p.direction === 0 ? (this.offer(p.asset ?? 0, 0)?.maxFeeBps ?? 5) : this.config().feeBps), ...(p.direction === 0 ? { watcher: p.watcher !== undefined } : { payout: payout === this.taker ? ('taker' as const) : ('other' as const) }) } },
       'taker',
       p.asset ?? 0,
     );
@@ -352,7 +359,7 @@ export class SimSolana {
         this.putOffer({
           maker: this.makerPda, asset: args.asset, direction: args.direction, enabled: prev?.enabled ?? 0, mode: t.mode, bump: 255, seq: (prev?.seq ?? 0n) + 1n, updatedAt: prev?.updatedAt ?? 0n, validSecs: t.validSecs, minXmr: t.minXmr, maxXmr: t.maxXmr, capacityXmr: prev?.capacityXmr ?? 0n,
           priceAbove: t.priceAbove, prices: prev?.prices ?? [0n, 0n, 0n], depthAbove: t.depthAbove, depths: t.depths, depBps: t.depBps, wA: t.wA, wN: t.wN, dC: t.dC, wC: t.wC, wF: t.wF, termsHash: new Uint8Array(32),
-          poolFilled: prev?.poolFilled ?? 0, poolUsed: prev?.poolUsed ?? 0, pool: prev?.pool ?? Array.from({ length: 16 }, () => new Uint8Array(32)), wZ: t.wZ, reserved: new Uint8Array(30),
+          poolFilled: prev?.poolFilled ?? 0, poolUsed: prev?.poolUsed ?? 0, pool: prev?.pool ?? Array.from({ length: 16 }, () => new Uint8Array(32)), wZ: t.wZ, maxFeeBps: t.maxFeeBps, reserved: new Uint8Array(28),
         });
         break;
       }

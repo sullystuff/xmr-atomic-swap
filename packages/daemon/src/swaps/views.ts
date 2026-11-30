@@ -1,7 +1,7 @@
 /** Swap rows as the console sees them (`GET /api/swaps`, `GET /api/swaps/:ref`, `GET /api/approvals`). */
 import { CHAIN_CONSTS, COUNTER_NAMES, COUNTER_NONE, type Market, SWAP_FLAG, SWAP_STATE, SWAP_STATE_NAMES } from '@xmrswap/protocol';
 import type { PendingApproval, SwapAction, SwapDeadlines, SwapDetail, SwapExtras, SwapSummary } from '@xmrswap/protocol/daemon-api';
-import { type LockReport, type SwapView, deadlinesOf, endedInClaim } from '@xmrswap/sdk';
+import { type LockReport, type SwapView, deadlinesOf, endedInClaim, swapClaimPayout } from '@xmrswap/sdk';
 import { inboxItem } from '../inbox/index.js';
 import type { Store, SwapRow } from '../store/db.js';
 import { fromJson } from '../util.js';
@@ -82,7 +82,7 @@ export function swapSummary(row: SwapRow, now: number, store?: Store): SwapSumma
   const frozen = v && v.tFreeze !== 0n ? { t_freeze: Number(v.tFreeze), t_ff: n(deadlinesOf(v.chain, v).tFf), frozen_by: store?.freeze(row.ref)?.frozen_by ?? null } : null;
   return {
     chain: row.chain, ref: row.ref, market: row.market as Market, direction: row.direction === 0 ? 'A' : 'B', state: SWAP_STATE_NAMES[row.state] ?? 'NONE', phase: row.phase, taker: row.taker,
-    xmr: row.xmr, amount: row.amount, deposit: row.deposit, depth: row.depth, opened_at: row.opened_at, next_deadline: v && !row.terminal ? nextDeadline(v, now) : null,
+    xmr: row.xmr, amount: row.amount, deposit: row.deposit, fee_bps: v?.feeBps ?? 0, depth: row.depth, opened_at: row.opened_at, next_deadline: v && !row.terminal ? nextDeadline(v, now) : null,
     outcome: v && v.outcome !== COUNTER_NONE ? (COUNTER_NAMES[v.outcome] ?? null) : null, needs_review: row.needs_review === 1, actions: actionsFor(row, v, now),
     // Additions to the frozen summary: the swap's effective mode, and the operator's latest instruction with what became of it.
     ...({ mode: v?.mode ?? 0, instruction: instructionView(row) } as object),
@@ -90,6 +90,9 @@ export function swapSummary(row: SwapRow, now: number, store?: Store): SwapSumma
     // Additions (Amendment 1): when the swap was paused, until when, and by whom as far as the chain tells; `null` = never paused.
     // `parked`: payouts waiting in the contract, with the action that applies; empty = nothing is parked (as of the last chain read).
     ...({ frozen, parked: parkedOf(v) } as object),
+    // Amendment 2: what a claim of THIS swap pays in protocol fee (from the fee it opened with, whatever the fee is now), who pays it, and what the
+    // claimer receives. At a fee of zero: `amount: "0"` and the full amount.
+    ...({ fee: v ? { payer: v.direction === 0 ? 'maker' : 'taker', amount: swapClaimPayout(v).fee.toString(), claim_pays: swapClaimPayout(v).paid.toString() } : null } as object),
     // `stuck`: transactions of this swap that are neither confirmed nor dead (what `needs_review` is about), each with its call and id.
     ...({ stuck: store ? store.intents({ swapRef: row.ref, status: ['needs_review'] }).map((i) => ({ intent_id: String(i.id), call: typeof i.payload['call'] === 'string' ? i.payload['call'] : i.kind, tx: i.tx, since: i.created_at, reason: i.error })) : [] } as object),
   };
