@@ -132,6 +132,8 @@ export interface AppDeps {
   /** What the wallet-key message needs from the chain: the cluster's genesis hash and the wallet's swaps. */
   walletKeyChain?: (wallet: string) => Promise<{ genesisHash: string; swaps: KnownSwap[] }>;
   fetchRelease?: () => Promise<ServedRelease | null>;
+  /** The host this page is served from (tests). Default: `location.hostname`. */
+  host?: string;
   /** The reference a swap will have, from its taker and nonce (tests: jsdom cannot derive a Solana address). */
   swapRefFor?: (chain: ChainName, taker: string, swapNonce: Uint8Array) => Uint8Array;
   programBuild?: () => Promise<ProgramBuild>;
@@ -435,6 +437,11 @@ export class App {
       }
     }
     return { opened, errors };
+  }
+
+  /** The host name this page is served from, as the address bar shows it. */
+  get host(): string {
+    return this.deps.host ?? (typeof location !== 'undefined' ? location.hostname : '');
   }
 
   private reservation: { key: string; nonce: Uint8Array; ref: Uint8Array } | null = null;

@@ -459,8 +459,7 @@ export async function startStack(makers: MakerOpts[] = [{ price: (150n * SOL) / 
     mode: 'onchain',
     pollMs: 700,
     sweepMaxFee: xmr.REGTEST_MAX_FEE.toString(),
-    // The release's site name for the wallet-derived key: set by the bundle's config, here by the test.
-    walletKeySite: 'xmrswap.test',
+    // No `walletKeySite`: the page's default is the project's site name, as the bundle serves it.
     hostedWatcherUrl: w.watcher.url,
   });
   w.url = ui.url;

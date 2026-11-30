@@ -3,7 +3,7 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { type AssetCaps, SWAP_STATE, WALLET_KEY_WARNINGS } from '@xmrswap/protocol';
+import { type AssetCaps, SWAP_STATE, WALLET_KEY_SITE, WALLET_KEY_WARNINGS } from '@xmrswap/protocol';
 import { CapReached, type SwapView, deadlinesOf, hex, init, readRecoveryFileWithPayouts, recoveryPayout, seedSigner, signWatchAck } from '@xmrswap/sdk';
 import { swapRefOf } from '../src/lib/ports.js';
 import { BACKUP_BLOCKER } from '../src/lib/gates.js';
@@ -15,7 +15,7 @@ import { proceedsOf, proceedsSummary } from '../src/lib/outcome.js';
 import { offerWarnings, solanaRow } from '../src/lib/market.js';
 import { REFUSALS, refusalText } from '../src/lib/refusal.js';
 import { parseServedRelease } from '../src/lib/release.js';
-import { UNAVAILABLE_TEXT, siteProblem, unlockErrorText, walletKeyUnavailable, walletKeyWarnings } from '../src/lib/walletkey.js';
+import { UNAVAILABLE_TEXT, elsewhereWarning, loopbackNote, siteProblem, unlockErrorText, walletKeyPlace, walletKeyUnavailable, walletKeyWarnings } from '../src/lib/walletkey.js';
 import { WATCHER_CAN, WATCHER_SEES, comeBackBefore, freezeGain, freezeGainText, watchedSafeText } from '../src/lib/watcher.js';
 import { payoutText } from '../src/pages/NewSwapPage.js';
 import { ModelChain, SOL, TAKER, XMR, offer, profile, row } from './fakes.js';
@@ -924,16 +924,17 @@ describe('11.6 a paused swap (FROZEN)', () => {
 // =====================================================================================  WALLET-DERIVED KEY
 
 describe('11.3 wallet-derived key', () => {
-  const SITE = 'swap.example.org';
+  // The site of the signed message is the project's, the same on every copy: nothing in these tests sets it.
+  const SITE = WALLET_KEY_SITE;
   const signer = seedSigner(new Uint8Array(32).fill(5));
   const GENESIS = 'GenesisHash11111111111111111111111111111111';
 
-  function walletRig(o: { site?: string; sign?: (m: Uint8Array) => Promise<Uint8Array>; chain?: ModelChain; noSignMessage?: boolean } = {}) {
+  function walletRig(o: { site?: string; host?: string; sign?: (m: Uint8Array) => Promise<Uint8Array>; chain?: ModelChain; noSignMessage?: boolean } = {}) {
     let signatures = 0;
     const rig = makeRig({
       ...(o.chain ? { chain: o.chain } : {}),
-      settings: { walletKeySite: o.site ?? SITE },
-      extra: { walletKeyChain: async () => ({ genesisHash: GENESIS, swaps: [...rig.chain.swaps.values()].map((v) => ({ swapNonce: v.swapNonce, takerSpendPub: v.takerSpendPub })) }) },
+      ...(o.site !== undefined ? { settings: { walletKeySite: o.site } } : {}),
+      extra: { ...(o.host ? { host: o.host } : {}), walletKeyChain: async () => ({ genesisHash: GENESIS, swaps: [...rig.chain.swaps.values()].map((v) => ({ swapNonce: v.swapNonce, takerSpendPub: v.takerSpendPub })) }) },
     });
     const connect = async () =>
       act(async () => {
@@ -1059,12 +1060,12 @@ describe('11.3 wallet-derived key', () => {
   it('is shown as unavailable, with the reason, while the release has not fixed the site name', async () => {
     const { rig, connect, count } = walletRig({ site: '' });
     const box = await openChoice(rig, connect);
-    expect(document.getElementById('wallet-key-unavailable')!.textContent).toMatch(/Not available yet.*has not yet fixed the site name that goes into the signed message.*Use a recovery file\./);
+    expect(document.getElementById('wallet-key-unavailable')!.textContent).toMatch(/^Not available on this copy.*whoever runs it has switched the wallet-key mode off \(its configuration names no site for the signed message\)\. Use a recovery file\./);
     expect(within(box).queryByRole('button', { name: 'Sign with my wallet to unlock' })).toBeNull();
     expect(within(box).queryByRole('checkbox')).toBeNull();
-    await expect(rig.app.unlockWalletKey()).rejects.toThrow(/Not available in this release/);
+    await expect(rig.app.unlockWalletKey()).rejects.toThrow(/Not available on this copy/);
     expect(count()).toBe(0);
-    // The placeholder of the protocol package is never used as a site name.
+    // Switched off by this copy's configuration: the project's name is not silently put back.
     expect(rig.app.settings.get().walletKeySite).toBe('');
   });
 
@@ -1078,10 +1079,72 @@ describe('11.3 wallet-derived key', () => {
     expect(walletKeyUnavailable(SITE, { signMessage: () => undefined })).toBeNull();
   });
 
-  it('says so before asking when the page is neither the named site nor loopback', () => {
+  it('the site is immortalswap.io by default, on every copy, and the mode is on with no setting', () => {
+    expect(WALLET_KEY_SITE).toBe('immortalswap.io');
+    const { rig } = walletRig();
+    expect(rig.app.settings.get().walletKeySite).toBe('immortalswap.io');
+    expect(walletKeyUnavailable(rig.app.settings.get().walletKeySite, { signMessage: () => undefined })).toBeNull();
+    expect(walletKeyWarnings(SITE)[2]).toBe('Only sign this message on immortalswap.io.');
+    expect(WALLET_KEY_WARNINGS[2]).toBe('Only sign this message on immortalswap.io.');
+  });
+
+  it('where the page is: the named site, this computer, or somewhere else', () => {
+    for (const host of ['immortalswap.io', 'IMMORTALSWAP.IO', 'immortalswap.io:443']) expect(walletKeyPlace(host, SITE)).toBe('site');
+    for (const host of ['localhost', '127.0.0.1', '127.0.0.1:8780', 'localhost:8780', '[::1]']) expect(walletKeyPlace(host, SITE)).toBe('loopback');
+    // Nothing under or around the name counts as the site: no subdomain, no look-alike, no network address.
+    for (const host of ['www.immortalswap.io', 'app.immortalswap.io', 'immortalswap.io.evil.example', 'immortalswap.co', 'immortaIswap.io', '192.168.1.20', 'swap.example.org']) expect(walletKeyPlace(host, SITE)).toBe('elsewhere');
     expect(siteProblem('localhost', SITE)).toBeNull();
     expect(siteProblem(SITE, SITE)).toBeNull();
-    expect(siteProblem('evil.example', SITE)).toMatch(new RegExp(SITE.replace(/\./g, '\\.')));
+    expect(siteProblem('swap.example.org', SITE)).toBe('This page is served from swap.example.org, not from immortalswap.io. The message you are about to sign names immortalswap.io; only continue if you run this copy yourself.');
+    expect(elsewhereWarning('localhost', SITE)).toBeNull();
+    expect(elsewhereWarning('swap.example.org', SITE)).toEqual({
+      title: 'You are not on immortalswap.io',
+      text: 'This page is served from swap.example.org, not from immortalswap.io. The message you are about to sign names immortalswap.io; only continue if you run this copy yourself. A signature made here unlocks the same keys as on immortalswap.io: whoever runs this page could use it to take XMR you have not collected and act on your open swaps. Only continue if you trust this copy.',
+    });
+  });
+
+  it('on this computer (localhost): available with no warning, and the fixed name is explained', async () => {
+    const { rig, connect, count } = walletRig();
+    const box = await openChoice(rig, connect);
+    expect(document.getElementById('wallet-key-site')).toBeNull();
+    expect(document.getElementById('wallet-key-unavailable')).toBeNull();
+    expect(document.getElementById('wallet-key-loopback')!.textContent).toBe(loopbackNote(SITE));
+    expect(loopbackNote(SITE)).toBe('This copy runs on your own computer. The message your wallet shows still names immortalswap.io: that name is the same on every copy, so the same wallet gives the same keys everywhere.');
+    expect(disabled(within(box).getByRole('checkbox'))).toBe(false);
+    expect(count()).toBe(0);
+  });
+
+  it('on immortalswap.io itself: available with no warning and no note', async () => {
+    const { rig, connect } = walletRig({ host: 'immortalswap.io' });
+    const box = await openChoice(rig, connect);
+    expect(document.getElementById('wallet-key-site')).toBeNull();
+    expect(document.getElementById('wallet-key-loopback')).toBeNull();
+    expect(box.textContent).toContain('I will only sign this message on immortalswap.io.');
+    expect(disabled(within(box).getByRole('checkbox'))).toBe(false);
+  });
+
+  it('on any other host: available, with a clear warning before anything is signed; the signed message names immortalswap.io', async () => {
+    const user = userEvent.setup();
+    const signedTexts: string[] = [];
+    const { rig, connect, count } = walletRig({ host: 'swap.example.org', sign: async (m) => (signedTexts.push(new TextDecoder().decode(m)), Uint8Array.from(await signer.sign(m))) });
+    const box = await openChoice(rig, connect);
+    const warning = document.getElementById('wallet-key-site')!;
+    expect(warning.textContent).toMatch(/^You are not on immortalswap\.io/);
+    expect(warning.textContent).toContain('This page is served from swap.example.org, not from immortalswap.io.');
+    expect(warning.textContent).toContain('A signature made here unlocks the same keys as on immortalswap.io');
+    expect(warning.textContent).toMatch(/Only continue if you trust this copy\.$/);
+    expect(box.textContent).toContain('I know this page is not immortalswap.io, and I trust this copy.');
+    // Still off until the box is ticked; nothing was signed to show the warning.
+    const button = within(box).getByRole('button', { name: 'Sign with my wallet to unlock' });
+    expect(disabled(button)).toBe(true);
+    expect(count()).toBe(0);
+    await user.click(within(box).getByRole('checkbox'));
+    await user.click(button);
+    await waitFor(() => expect(rig.app.vault.getState().mode).toBe('wallet'));
+    // The same message as on the official site, so the same keys.
+    expect(signedTexts.length).toBeGreaterThan(0);
+    for (const t of signedTexts) expect(t.split('\n')[0]).toBe('Sign this only on immortalswap.io to unlock your XMR swap keys.');
+    expect(new Set(signedTexts).size).toBe(1);
   });
 });
 

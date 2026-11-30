@@ -3,7 +3,7 @@
  * confirmed it is saved, every lock button on the site stays disabled.
  */
 import { useRef, useState } from 'react';
-import { UNAVAILABLE_TEXT, siteProblem, unlockErrorText, walletKeyUnavailable, walletKeyWarnings } from '../lib/walletkey.js';
+import { UNAVAILABLE_TEXT, elsewhereWarning, loopbackNote, unlockErrorText, walletKeyPlace, walletKeyUnavailable, walletKeyWarnings } from '../lib/walletkey.js';
 import { downloadText } from '../lib/vault.js';
 import { useApp, useObs, useVault } from './hooks.js';
 import { Field, Icon, Notice } from './kit.js';
@@ -117,7 +117,8 @@ export function WalletKeyChoice({ onDone }: { onDone?: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const site = settings.walletKeySite.trim();
   const why = walletKeyUnavailable(site, wallets.solana);
-  const elsewhere = site && typeof location !== 'undefined' ? siteProblem(location.hostname, site) : null;
+  const place = site ? walletKeyPlace(app.host, site) : 'site';
+  const elsewhere = site ? elsewhereWarning(app.host, site) : null;
   return (
     <div className="panel grid gap-4 p-4" data-testid="wallet-key">
       <div className="grid gap-1">
@@ -128,7 +129,7 @@ export function WalletKeyChoice({ onDone }: { onDone?: () => void }) {
         </p>
       </div>
       {why === 'no-site' ? (
-        <Notice kind="info" title="Not available yet" id="wallet-key-unavailable">
+        <Notice kind="info" title="Not available on this copy" id="wallet-key-unavailable">
           {UNAVAILABLE_TEXT['no-site']}
         </Notice>
       ) : (
@@ -141,16 +142,21 @@ export function WalletKeyChoice({ onDone }: { onDone?: () => void }) {
             </ul>
           </Notice>
           {elsewhere ? (
-            <Notice kind="warn" title={`This page is not ${site}`} id="wallet-key-site">
-              {elsewhere}
+            <Notice kind="warn" title={elsewhere.title} id="wallet-key-site" role="alert">
+              {elsewhere.text}
             </Notice>
+          ) : null}
+          {place === 'loopback' ? (
+            <p className="muted text-sm prose-w" id="wallet-key-loopback">
+              {loopbackNote(site)}
+            </p>
           ) : null}
           {why ? <p className="text-sm font-semibold" id="wallet-key-unavailable">{UNAVAILABLE_TEXT[why]}</p> : null}
           <label className="check">
             <input type="checkbox" checked={ticked} disabled={why !== null} onChange={(e) => setTicked(e.target.checked)} />
             <span>
               <strong>I understand: whoever gets this signature gets my uncollected XMR and my open swaps, and without this wallet they are gone.</strong>
-              <span className="block muted text-sm">I will only sign this message on {site}.</span>
+              <span className="block muted text-sm">{place === 'elsewhere' ? `I know this page is not ${site}, and I trust this copy.` : place === 'loopback' ? `I will only sign this message on ${site} or on a copy I run myself.` : `I will only sign this message on ${site}.`}</span>
             </span>
           </label>
           {error ? (

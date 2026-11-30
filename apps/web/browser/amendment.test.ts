@@ -343,8 +343,11 @@ describe('the wallet-derived key (11.3)', () => {
     expect(warnings).toEqual([
       'Anyone who obtains this signature, for example a phishing site that asks you to sign the same message, can take XMR you have not yet collected and act on your open swaps.',
       'If you lose this wallet you lose access to those swaps unless you also export a recovery file.',
-      'Only sign this message on xmrswap.test.',
+      'Only sign this message on immortalswap.io.',
     ]);
+    // A copy on this computer (127.0.0.1): available with no extra warning, and the fixed name is explained.
+    expect(await page.locator('#wallet-key-site').count()).toBe(0);
+    expect(await page.locator('#wallet-key-loopback').innerText()).toMatch(/This copy runs on your own computer\. The message your wallet shows still names immortalswap\.io/);
     await shots(page, 'wallet-key-choice');
     expect(wallet.messages).toBe(0);
     await choice.getByRole('checkbox').check();
@@ -352,6 +355,8 @@ describe('the wallet-derived key (11.3)', () => {
     await page.locator('[data-testid="backup"][data-state="saved"]').waitFor();
     // A wallet that is new here signs twice, and the two signatures must be identical.
     expect(wallet.messages).toBe(2);
+    // The signed message names the project's site, whatever host served the page.
+    for (const t of wallet.texts) expect(t.split('\n')[0]).toBe('Sign this only on immortalswap.io to unlock your XMR swap keys.');
     await expect.poll(() => page.getByTestId('lock-button').isDisabled()).toBe(false);
     await confirmAndLock(page, /^Lock /);
     await page.getByTestId('swap-page').waitFor();
@@ -458,6 +463,39 @@ describe('the protocol cap (11.1) and the release record (11.5)', () => {
     await release.scrollIntoViewIfNeeded();
     await shots(page, 'release-panel');
     expect(errors).toEqual([]);
+    await context.close();
+  });
+});
+
+describe('the wallet-derived key on a host that is not immortalswap.io (11.3)', () => {
+  it('is offered with a clear warning before any signature, and names the host the page is on', async () => {
+    const context = await browser.newContext({ acceptDownloads: true });
+    const wallet = await injectWallet(context, seedSigner(new Uint8Array(32).fill(98)));
+    // A made-up host name, answered from the local test server: nothing leaves this machine.
+    await context.route('http://swap.example.test/**', async (route) => {
+      const u = new URL(route.request().url());
+      const r = await fetch(`${w.url}${u.pathname}${u.search}`);
+      const type = r.headers.get('content-type');
+      await route.fulfill({ status: r.status, ...(type ? { contentType: type } : {}), body: Buffer.from(await r.arrayBuffer()) });
+    });
+    const page = await context.newPage();
+    await page.goto('http://swap.example.test/#/activity');
+    await connectWallet(page);
+    await page.getByText('Another way: use my wallet key (advanced, off by default)').click();
+    const choice = page.getByTestId('wallet-key');
+    const warning = page.locator('#wallet-key-site');
+    await warning.waitFor();
+    expect(await warning.innerText()).toMatch(/You are not on immortalswap\.io[\s\S]*This page is served from swap\.example\.test, not from immortalswap\.io\. The message you are about to sign names immortalswap\.io; only continue if you run this copy yourself\. A signature made here unlocks the same keys as on immortalswap\.io[\s\S]*Only continue if you trust this copy\./);
+    expect(await page.locator('#wallet-key-loopback').count()).toBe(0);
+    expect((await choice.getByTestId('wallet-key-warnings').getByRole('listitem').allInnerTexts())[2]).toBe('Only sign this message on immortalswap.io.');
+    // Available: the box can be ticked. Nothing was signed to get here, and nothing is until the box is ticked.
+    expect(await choice.getByRole('button', { name: 'Sign with my wallet to unlock' }).isDisabled()).toBe(true);
+    expect(await choice.getByRole('checkbox').isDisabled()).toBe(false);
+    expect(wallet.messages).toBe(0);
+    await shots(page, 'wallet-key-other-host');
+    await choice.getByRole('checkbox').check();
+    expect(await choice.getByRole('button', { name: 'Sign with my wallet to unlock' }).isDisabled()).toBe(false);
+    expect(wallet.messages).toBe(0);
     await context.close();
   });
 });

@@ -31,11 +31,13 @@ export interface TestWallet {
   rejectNext: boolean;
   /** How many messages (not transactions) it was asked to sign: the wallet-derived key. */
   messages: number;
+  /** The text of each message it was asked to sign. */
+  texts: string[];
 }
 
 /** Register a Wallet Standard wallet in every page of the context, signing with `key` in Node. */
 export async function injectWallet(context: BrowserContext, key: SolanaSigner): Promise<TestWallet> {
-  const state: TestWallet = { signed: 0, rejectNext: false, messages: 0 };
+  const state: TestWallet = { signed: 0, rejectNext: false, messages: 0, texts: [] };
   await context.exposeFunction('__testWalletSign', async (messageB64: string): Promise<string> => {
     if (state.rejectNext) {
       state.rejectNext = false;
@@ -47,6 +49,7 @@ export async function injectWallet(context: BrowserContext, key: SolanaSigner): 
   });
   await context.exposeFunction('__testWalletSignMessage', async (messageB64: string): Promise<string> => {
     state.messages++;
+    state.texts.push(Buffer.from(messageB64, 'base64').toString('utf8'));
     return Buffer.from(await key.sign(Uint8Array.from(Buffer.from(messageB64, 'base64')))).toString('base64');
   });
   await context.addInitScript(

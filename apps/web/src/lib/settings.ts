@@ -4,7 +4,7 @@
  * the deployment's `config.json` (served next to the page; the self-hosting bundle writes it).
  * The program id and the contract address are pinned by the release and shown for checking.
  */
-import { CONTRACT_ADDRESS, CONTRACT_CHAIN_ID, type MoneroNetwork, PROGRAM_ID } from '@xmrswap/protocol';
+import { CONTRACT_ADDRESS, CONTRACT_CHAIN_ID, type MoneroNetwork, PROGRAM_ID, WALLET_KEY_SITE } from '@xmrswap/protocol';
 
 export type ConnectionMode = 'hosted' | 'self-hosted' | 'tor-direct' | 'onchain';
 export type ThemeChoice = 'system' | 'light' | 'dark';
@@ -35,8 +35,10 @@ export interface Settings {
   /** Override of the sweep fee cap in piconero (regtest fees are far above mainnet's). Empty = the protocol cap. */
   sweepMaxFee: string;
   /**
-   * `SITE` of the wallet-key message (SPEC 11.3): one fixed name per release, set by the release's
-   * config. Empty = the owner has not chosen it yet, and the wallet-key mode is not offered.
+   * `SITE` of the wallet-key message (SPEC 11.3): the project's site name, the same on the official
+   * site and on every self-hosted copy so that a wallet derives the same keys everywhere. The
+   * default is the protocol's `WALLET_KEY_SITE`; a copy's config may set it to "" to switch the
+   * wallet-key mode off.
    */
   walletKeySite: string;
   /** The watcher this site runs, when the bundle configures one. Empty = none. */
@@ -66,7 +68,7 @@ export const DEFAULT_SETTINGS: Settings = {
   theme: 'system',
   pollMs: 4000,
   sweepMaxFee: '',
-  walletKeySite: '',
+  walletKeySite: WALLET_KEY_SITE,
   hostedWatcherUrl: '',
   watcherUrl: '',
   watcherKey: '',
