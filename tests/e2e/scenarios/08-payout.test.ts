@@ -11,7 +11,6 @@ import { ethAccount } from '../src/chains.js';
 import { type TakerTab, openTab, text } from '../src/ui.js';
 import { XMR, fill, waitFor } from '../src/util.js';
 import { type World, startWorld, stopShared } from '../src/world.js';
-import { knownFailure } from './known.js';
 import { advanceTo, balances, consolePage, counterDelta, counters, deadlines, expectClean, openOffer, payAddressOnPage, readSwap, registerRecoverySecrets, scenario, swapState, track, uiTakeSell, untilState } from './helpers.js';
 
 let w: World;
@@ -81,7 +80,8 @@ describe('Y-1 in the browser (Solana): the proceeds go to an address that has no
     expect(await page.getByTestId('payout-in-file').innerText()).toMatch(/Your recovery file records the same address\./);
     await finishSaleInPage(tab, ref, 'payout sol');
     await settled(ref);
-    await text(page, 'Complete').waitFor({ timeout: 90_000 });
+    await text(page, 'Complete: paid to the payout address').waitFor({ timeout: 90_000 });
+    expect(await page.locator('#sold-outcome').innerText()).toMatch(/SOL, less the 0\.05% protocol fee, and your deposit were paid to the payout address[\s\S]*not to the wallet that took the offer\. On a completed sale the deposit goes with the proceeds\./);
     // Exactly the proceeds, in an account that did not exist; the wallet that took the offer only paid.
     expect(await w.sol.balance(fresh)).toBe(view.amount - fee(view.amount) + view.deposit);
     const taker1 = (await balances(w, 'sol')).taker;
@@ -222,6 +222,37 @@ describe('Y-2 on Solana: a payout that cannot receive, and who can deliver what 
     await w.mine(11);
     expectClean(w);
   }));
+
+  it('the taker\'s page (formerly BUG-5): proceeds parked for the payout address are shown as parked and not in the wallet; "Deliver to the payout address" delivers them there with one wallet signature; the outcome then says they were paid to the payout address, deposit included', scenario(() => w, async () => {
+    const tab = track(await openTab({ solKey: w.sol.taker }));
+    const { page } = tab;
+    const { payout, account } = await frozenPayout(185);
+    const { ref, recoveryFile } = await uiTakeSell(tab, w, { market: 'usdc_sol', xmr: '0.25', beforeLock: async (p) => void (await p.getByLabel('Pay the USDC to another address (optional)').fill(payout)) });
+    registerRecoverySecrets(w, recoveryFile, 'payout');
+    const view = (await waitFor('the swap', () => readSwap(w, ref)))!;
+    const proceeds = view.amount - fee(view.amount) + view.deposit;
+    await finishSaleInPage(tab, ref, 'payout parked');
+    await waitFor('the claim with the proceeds parked', async () => (await readSwap(w, ref))?.owedTaker === proceeds, { timeoutMs: 90_000, context: async () => page.locator('main').innerText() });
+    await text(page, 'The proceeds are parked for the payout address').waitFor({ timeout: 60_000 });
+    expect(await page.locator('#deliver').innerText()).toMatch(/Nothing is lost: the amount is held by\s+the program for that address and for no other, and anyone can deliver it there\. Your wallet pays the small fee and the rent of the new account; it cannot redirect the money\./);
+    // Where the money is, said plainly: not delivered, not in the wallet.
+    const parked = await page.locator('#sold-outcome').innerText();
+    expect(parked).toMatch(/Sold, but the proceeds are not delivered yet/);
+    expect(parked).toMatch(/USDC is parked for the payout address[\s\S]*it is held by the escrow for that address and no other\. It is not in that address yet, and it is not in your wallet\./);
+    await w.sol.svm.setTokenAccountFrozen(account, false);
+    const prompts = tab.sol.signed;
+    await page.getByRole('button', { name: 'Deliver to the payout address' }).click();
+    await waitFor('the delivery on-chain', async () => (await w.sol.usdcBalance(payout)) === 1n + proceeds, { timeoutMs: 60_000, context: async () => page.locator('main').innerText() });
+    expect(tab.sol.signed).toBe(prompts + 1);
+    // Delivered: the outcome names the payout address and says where the deposit went (with the proceeds, on a completed sale).
+    await text(page, 'Complete: paid to the payout address').waitFor({ timeout: 60_000 });
+    const outcome = await page.locator('#sold-outcome').innerText();
+    expect(outcome).toMatch(/36\.75 USDC, less the 0\.05% protocol fee, and your deposit were paid to the payout address[\s\S]*not to the wallet that took the offer\. On a completed sale the deposit goes with the proceeds\./);
+    expect(outcome).not.toMatch(/in your wallet/);
+    expect(await page.locator('#deliver').count()).toBe(0);
+    await w.mine(11);
+    expectClean(w, [tab]);
+  }));
 });
 
 describe('Y-1 and Y-2 on Ethereum (SDK taker, real daemon)', () => {
@@ -293,37 +324,4 @@ describe('Y-1 and Y-2 on Ethereum (SDK taker, real daemon)', () => {
     await w.mine(11);
     expectClean(w);
   }));
-});
-
-// ------------------------------------------------------------------ known failures (tests/e2e/BUGS.md)
-// Kept apart from the scenarios above and reported separately by scripts/run.mjs: each states the correct behaviour at
-// full strength and is expected to fail until its owner fixes the bug.
-describe('KNOWN FAILURES (bugs in other packages, BUGS.md)', () => {
-  const frozenPayout = async (n: number): Promise<{ payout: string; account: string }> => {
-    const payout = seedSigner(fill(n)).publicKey;
-    await w.sol.fund(payout, 0n, 1n);
-    const account = ata(payout, w.sol.usdc).toBase58();
-    await w.sol.svm.setTokenAccountFrozen(account, true);
-    return { payout, account };
-  };
-  knownFailure('BUG-5', 'apps/web: on a Solana sale whose proceeds are parked for the payout address, the page\'s "Deliver to the payout address" must deliver them there with the wallet\'s signature; instead the transaction it builds asks for the taking wallet as destination and the program refuses it (Unauthorized)', async () => {
-    const tab = track(await openTab({ solKey: w.sol.taker }));
-    const { page } = tab;
-    const { payout, account } = await frozenPayout(185);
-    const { ref, recoveryFile } = await uiTakeSell(tab, w, { market: 'usdc_sol', xmr: '0.25', beforeLock: async (p) => void (await p.getByLabel('Pay the USDC to another address (optional)').fill(payout)) });
-    registerRecoverySecrets(w, recoveryFile, 'payout');
-    const view = (await waitFor('the swap', () => readSwap(w, ref)))!;
-    const proceeds = view.amount - fee(view.amount) + view.deposit;
-    await finishSaleInPage(tab, ref, 'payout parked');
-    await waitFor('the claim with the proceeds parked', async () => (await readSwap(w, ref))?.owedTaker === proceeds, { timeoutMs: 90_000, context: async () => page.locator('main').innerText() });
-    await text(page, 'The proceeds are parked for the payout address').waitFor({ timeout: 60_000 });
-    expect(await page.locator('#deliver').innerText()).toMatch(/Nothing is lost: the amount is held by\s+the program for that address and for no other, and anyone can deliver it there\. Your wallet pays the small fee and the rent of the new account; it cannot redirect the money\./);
-    await w.sol.svm.setTokenAccountFrozen(account, false);
-    const prompts = tab.sol.signed;
-    await page.getByRole('button', { name: 'Deliver to the payout address' }).click();
-    await waitFor('the delivery on-chain', async () => (await w.sol.usdcBalance(payout)) === 1n + proceeds, { timeoutMs: 45_000, context: async () => page.locator('main').innerText() });
-    expect(tab.sol.signed).toBe(prompts + 1);
-    await w.mine(11);
-    expectClean(w, [tab]);
-  });
 });

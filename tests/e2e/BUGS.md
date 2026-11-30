@@ -4,17 +4,31 @@ Each confirmed bug has: the package, the symptom, the reproduction command and a
 
 ## Confirmed, open
 
-### BUG-5 · `apps/web` (`src/lib/ports.ts`, `SolanaPort.exec`) · "Deliver to the payout address" never delivers on Solana
+None.
+
+## Fixed
+
+### BUG-6 (FIXED) · `packages/daemon` (`src/offers/price.ts`, `blocked: 'no reference price'`) with `apps/console` (`src/pages/market.tsx`, `noPriceText`, `OfferStatus`) · the console never says that a pool's averaging window is still filling
+
+**Symptom.** A daemon whose markets are priced by a wXMR pool (`source = "wxmr_pool"`, `average_seconds = 150`) quotes nothing for the first 150 s after a start, as designed. During that time the console's Offers page shows each such offer as **Off**, "No price", "No price right now: no reference price." The wording the console has for this case ("No price yet: the pool’s averaging window is still filling (N of M s). Quoting starts when it is full.", badge "Waiting for a price") never appears, so a maker who has just started the daemon sees offers that look switched off or broken, with no hint that they will go live by themselves.
+
+**Reproduce** (at the time). `pnpm --filter @xmrswap/e2e test -- scenarios/12-pool-pricing.test.ts` (the test marked `[known failure BUG-6]`, the first of the file; under two minutes).
+
+**Diagnosis.** The pool source throws `SourceError('the averaging window is not filled yet (N of M s)')` (`packages/daemon/src/pricing/sources.ts`), and the console matches exactly that text in the offer's `disabled_reason` (`noPriceText`; `OfferStatus` tests `/averaging window|no price/`). But the offer view never carries it: with no reference the offer engine sets `blocked: 'no reference price'` (`offers/price.ts`), which is what `GET /api/offers` returns as `disabled_reason` for all three offers here. The source's own reason is dropped on the way, and "no reference price" matches neither of the console's patterns. One of the two has to move: the daemon passes the failing source's reason through (for example `no reference price: wxmr_pool: the averaging window is not filled yet (40 of 150 s)`), or exposes it per offer in a field the console reads. The console's unit tests pass because its mock daemon produces the text the real one does not.
+
+**Fixed** by `1c46730` (daemon: an offer says why it has no price as a code, `price_wait`, and its `disabled_reason` names the source and the window: `no reference price: wxmr_pool: the averaging window is not filled yet (18 of 120 s)`) and `3a9d90c` (console: reads those codes, no free-text matching; the mock daemon made to answer as the real one). Now part of the ordinary scenario in `12-pool-pricing`: the daemon's reason names the source and the window, and the console shows "Waiting for a price" and "the pool’s averaging window is still filling (N of M s); quoting starts by itself in …" on all three offers.
+
+
+### BUG-5 (FIXED) · `apps/web` (`src/lib/ports.ts`, `SolanaPort.exec`) · "Deliver to the payout address" never delivers on Solana
 
 **Symptom.** Selling XMR on Solana to a payout address that could not receive at the claim (here: its USDC account was frozen, later thawed), the swap page shows "The proceeds are parked for the payout address" with the button **Deliver to the payout address**. Clicking it asks the wallet for a signature, and the transaction fails: "The last transaction did not go through: Unauthorized. The tab retries in a few seconds." Nothing is delivered, however often it retries. Below it the page also reads "Complete: 36.75 USDC, less the 0.05% protocol fee, and your deposit are in your wallet", which is not true of this swap (they are parked for another address).
 
-**Reproduce.** `pnpm --filter @xmrswap/e2e test -- scenarios/08-payout.test.ts` (the test marked `[known failure BUG-5]`, about a minute after the file's world is up).
+**Reproduce** (at the time). `pnpm --filter @xmrswap/e2e test -- scenarios/08-payout.test.ts` (the test marked `[known failure BUG-5]`, about a minute after the file's world is up).
 
 **Diagnosis.** The wallet-signed path builds every call with a destination: `solanaInstruction(…, w.address, d.call, { ...m, destination: m.destination ?? w.address })` (`ports.ts`, last line of `SolanaPort.exec`). For the SDK's `deliver_owed` decision (`withdraw_owed`, `who: 'payout'`) a destination means "send the parked proceeds there", which the program allows only when the payout address itself signs (SPEC 11.2); the taking wallet asking for itself as destination is `Unauthorized`, as it should be. Without a destination the same wallet delivers fine: the scenario "the taking wallet itself may deliver them too" in the same file sends the SDK's call with no destination from that wallet and the payout address is paid. Suggested fix for the owner: do not default `destination` for `withdraw_owed` with `who: 'payout'` (or for `push_owed`); and word the "Complete" line for a swap whose payout is another address.
 
-**Test.** `scenarios/08-payout.test.ts`, group "KNOWN FAILURES", reported under "known failures" by `scripts/run.mjs`; it fails the run when the bug stops reproducing. Delivery by a stranger, by the taking wallet through the SDK, and by the maker's operator from the console are ordinary passing scenarios in the same file.
+**Fixed** by `0761461` (web: neither port names or defaults a destination; the outcome says "in your wallet", "paid to the payout address" or "parked for it"; `Unauthorized` and similar refusals stop with the reason instead of retrying). Now the ordinary scenario "the taker's page (formerly BUG-5)" in `08-payout`: parked wording, delivery from the page with one wallet signature, and the corrected completion wording including where the deposit went.
 
-## Fixed
 
 ### BUG-2 (FIXED) · `apps/console` (`src/lib/config/schema.ts`, `validate.ts`) · "Validate and save" refuses a configuration the daemon accepts
 
