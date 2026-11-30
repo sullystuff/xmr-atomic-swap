@@ -4,8 +4,7 @@ import { writeFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { init } from '@xmrswap/core-wasm';
 import { ETH_NATIVE, SWAP_STATE } from '@xmrswap/protocol';
-import { ETH_GAS_CAP, ETH_GAS_CAP_DEFAULT, ethGasLimit, SOLANA_MAX_PRIORITY_FEE as SDK_MAX_PRIORITY_FEE, ata, seedSigner } from '@xmrswap/sdk';
-import { gasCapFor } from '../src/chains/ethereum.js';
+import { ethGasLimit, SOLANA_MAX_PRIORITY_FEE as SDK_MAX_PRIORITY_FEE, ata, seedSigner } from '@xmrswap/sdk';
 import { SOLANA_MAX_PRIORITY_FEE, loadConfig } from '../src/config/load.js';
 import { Daemon } from '../src/daemon.js';
 import { parkedOf, swapSummary } from '../src/swaps/views.js';
@@ -135,19 +134,65 @@ describe('signing bounds (SDK X3, X4)', () => {
     d.store.close();
   });
 
-  it('every Ethereum maker call is capped at the limit the SDK gives for it', async () => {
+  it('every Ethereum call the operator can make is signed in its worst state, with the estimate x 1.2 on the wire and never the ceiling (BUG-7)', async () => {
+    const { FakeEthereum } = await import('@xmrswap/sdk/testing');
+    const { EthereumClient, ETH_GAS_ESTIMATE, ethGasCeiling } = await import('@xmrswap/sdk');
+    const { IXmrSwapAbi } = await import('@xmrswap/protocol');
+    const { encodeFunctionData, parseTransaction, decodeFunctionData } = await import('viem');
+    const { privateKeyToAccount } = await import('viem/accounts');
+    const { EthereumChain } = await import('../src/chains/ethereum.js');
     const contract = `0x${'c0'.repeat(20)}` as const;
-    const { XmrSwapContract } = await import('@xmrswap/sdk');
-    const c = new XmrSwapContract(contract);
-    const id = new Uint8Array(32).fill(1);
-    // The SDK's limit for each call, used directly; nothing is set by hand in the daemon.
-    expect(gasCapFor(c.setReady(id), contract)).toBe(ethGasLimit('setReady'));
-    expect(gasCapFor(c.freeze(id), contract)).toBe(ethGasLimit('freeze'));
-    expect(gasCapFor(c.pushOwed(ETH_NATIVE as `0x${string}`, contract), contract)).toBe(ethGasLimit('pushOwed'));
-    expect(gasCapFor(c.bumpEpochs(true, true), contract)).toBe(ETH_GAS_CAP['bumpEpochs']);
-    expect([ethGasLimit('claim'), ethGasLimit('fund'), ethGasLimit('refund')]).toEqual([276_000n, 323_000n, 236_000n]);
-    // A call to another contract (the USDC allowance) keeps the SDK's default.
-    expect(gasCapFor({ to: `0x${'aa'.repeat(20)}`, data: '0x095ea7b3', value: 0n }, contract)).toBe(ETH_GAS_CAP_DEFAULT);
+    const eth = new FakeEthereum(contract);
+    const operator = privateKeyToAccount(`0x${'0c'.repeat(32)}`);
+    eth.balances.set(operator.address.toLowerCase(), 10n ** 18n);
+    const client = new EthereumClient({ transport: eth, contract, chainId: Number(eth.chainId) });
+    const chain = new EthereumChain({ client, operator, maker: `0x${'0b'.repeat(20)}`, cursor: { get: () => 0n, set: () => {} } });
+    // Every function the operator signs, with the worst request the SDK measured; for two of them the larger figure the
+    // end-to-end suite met on USDC with a recipient that cannot receive.
+    const worst: Record<string, bigint> = { reject: 118_509n, releaseDeposit: 105_302n };
+    const calls = ['approve', 'reject', 'fund', 'postNotice', 'setReady', 'freeze', 'abort', 'claim', 'refund', 'withhold', 'publishEvidence', 'releaseDeposit', 'splitDeposit', 'pushOwed', 'bumpEpochs', 'revokeApproval'] as const;
+    const abi = IXmrSwapAbi as unknown as { type: string; name?: string; inputs: { type: string; components?: { type: string }[] }[] }[];
+    const zero = (t: string, components?: { type: string }[]): unknown => (components ? components.map((c) => zero(c.type)) : t === 'address' ? `0x${'00'.repeat(20)}` : t === 'bool' ? false : t === 'bytes' ? '0x' : t.startsWith('bytes') ? `0x${'00'.repeat(Number(t.slice(5)))}` : /^uint(8|16|32)$/.test(t) ? 0 : 0n);
+    for (const fn of calls) {
+      const def = abi.find((e) => e.type === 'function' && e.name === fn)!;
+      expect(def, fn).toBeDefined();
+      eth.views[fn] = () => undefined;
+      // The larger of the SDK's worst measured request and the end-to-end figure (the SDK re-measured both since).
+      const estimate = (worst[fn] ?? 0n) > ETH_GAS_ESTIMATE[fn] ? worst[fn]! : ETH_GAS_ESTIMATE[fn];
+      eth.gasEstimate = estimate;
+      const data = encodeFunctionData({ abi: IXmrSwapAbi as never, functionName: fn, args: def.inputs.map((i) => zero(i.type, i.components)) } as never);
+      const before = eth.sentRaw.length;
+      await chain.sendCall({ to: contract, data, value: 0n }, () => {});
+      expect(eth.sentRaw.length, `${fn} was not signed`).toBe(before + 1);
+      const tx = parseTransaction(eth.sentRaw[before]!);
+      expect(decodeFunctionData({ abi: IXmrSwapAbi as never, data: tx.data! }).functionName).toBe(fn);
+      // On the wire: the estimate x 1.2. The node checks the balance against THIS limit, not against the ceiling.
+      expect(tx.gas, fn).toBe((estimate * 12n) / 10n);
+      expect(tx.gas! < ethGasCeiling(fn), fn).toBe(true);
+    }
+    const n = eth.sentRaw.length - 1;
+    // An endpoint that inflates its estimate past the ceiling is still refused, before anything is signed.
+    eth.gasEstimate = ethGasCeiling('reject');
+    const reject = encodeFunctionData({ abi: IXmrSwapAbi as never, functionName: 'reject', args: abi.find((e) => e.name === 'reject')!.inputs.map((i) => zero(i.type, i.components)) } as never);
+    await expect(chain.sendCall({ to: contract, data: reject, value: 0n }, () => {})).rejects.toThrow(/GasLimitTooHigh/);
+    expect(eth.sentRaw.length).toBe(n + 1);
+  });
+
+  it('cost and runway figures are the realistic limits, not the ceilings, and moved only by what the SDK re-measured', async () => {
+    const { ETH_GAS_ESTIMATE, ethGasCeiling } = await import('@xmrswap/sdk');
+    const { swapCosts, ETH_SWAP_GAS_MAX } = await import('../src/stats/costs.js');
+    const c = swapCosts(loadConfig(BASE_TOML.replaceAll('__OWNER__', OWNER)).config!.raw).ethereum;
+    // Built from `ethGasLimit` of the calls of an ordinary swap; none of those was re-measured (claim 276,000; fund 323,000 as before).
+    expect(c.sell_xmr_gas).toBe((ethGasLimit('approve') + ethGasLimit('postNotice') + ethGasLimit('claim')).toString());
+    expect(c.buy_xmr_gas).toBe((ethGasLimit('fund') + ethGasLimit('setReady')).toString());
+    expect([ethGasLimit('claim'), ethGasLimit('fund')]).toEqual([276_000n, 323_000n]);
+    expect(ETH_SWAP_GAS_MAX).toBe(BigInt(c.sell_xmr_gas) > BigInt(c.buy_xmr_gas) ? BigInt(c.sell_xmr_gas) : BigInt(c.buy_xmr_gas));
+    // Not inflated by the ceiling: every budgeting figure is the measured request x 1.2 x 1.15, well under what may be signed.
+    for (const fn of Object.keys(ETH_GAS_ESTIMATE) as (keyof typeof ETH_GAS_ESTIMATE)[]) {
+      expect(ethGasLimit(fn) < ethGasCeiling(fn), fn).toBe(true);
+      expect(ethGasLimit(fn) <= (ETH_GAS_ESTIMATE[fn] * 138n) / 100n + 1_000n, fn).toBe(true);
+    }
+    expect(BigInt(c.sell_xmr_gas) < ethGasCeiling('approve') + ethGasCeiling('postNotice') + ethGasCeiling('claim')).toBe(true);
   });
 
   it('a stuck Solana transaction is judged by block height (the SDK\'s blockhashExpired), not by a timer', async () => {

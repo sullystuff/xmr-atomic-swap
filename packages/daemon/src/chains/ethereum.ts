@@ -4,14 +4,11 @@
  * confirmed only once its block is at or below that tag.
  */
 import { type Address, type Hex, ETH_NATIVE } from '@xmrswap/protocol';
-import { type CallMaterial, ContractError, type EthCall, type EthMaker, type EthSigner, type EthereumClient, type FlowCall, SdkError, type SwapView, ethGasCap, ethereumCall, hex0x } from '@xmrswap/sdk';
+import { type CallMaterial, ContractError, type EthCall, type EthMaker, type EthSigner, type EthereumClient, type FlowCall, SdkError, type SwapView, ethereumCall, hex0x } from '@xmrswap/sdk';
 import { encodeFunctionData, keccak256, parseAbi } from 'viem';
 import { type OnSigned, Refused, type SwapChain, type TxStatus } from './types.js';
 
 const ERC20 = parseAbi(['function approve(address spender, uint256 amount) returns (bool)', 'function allowance(address owner, address spender) view returns (uint256)', 'function balanceOf(address) view returns (uint256)', 'function transfer(address to, uint256 amount) returns (bool)']);
-
-/** The most gas the operator signs for, per call: the SDK's limit for that call (`ethGasLimit`: the measured estimate × send's 1.2 × 1.15), used directly. */
-export const gasCapFor = (call: EthCall, contract: Address): bigint => ethGasCap(call, contract);
 
 export interface EthereumChainOptions {
   client: EthereumClient;
@@ -107,7 +104,9 @@ export class EthereumChain implements SwapChain {
       },
     };
     try {
-      return await this.client.send(call, hooked, { ...opts, gasLimitCap: gasCapFor(call, this.client.contract.address) });
+      // No cap of the daemon's own: the SDK's ceiling (`ethGasCeiling`) is the one bound on what may be signed. What goes on the wire is
+      // the node's estimate × 1.2, never the ceiling, so the node's balance check (limit × max fee) follows the real cost of the call.
+      return await this.client.send(call, hooked, opts);
     } catch (e) {
       if (e instanceof ContractError) throw new Refused(e.code, e.message);
       throw e;
