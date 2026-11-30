@@ -330,7 +330,7 @@ describe('EIP-712 (SPEC 2.10) against viem', () => {
       { name: 'depositBps', type: 'uint16' }, { name: 'approvalWindow', type: 'uint32' }, { name: 'noticeWindow', type: 'uint32' },
       { name: 'claimDelay', type: 'uint32' }, { name: 'claimWindow', type: 'uint32' }, { name: 'finalWindow', type: 'uint32' },
       { name: 'validUntil', type: 'uint64' }, { name: 'epoch', type: 'uint32' }, { name: 'keyRoot', type: 'bytes32' }, { name: 'quoteId', type: 'uint64' },
-      { name: 'freezeWindow', type: 'uint32' },
+      { name: 'freezeWindow', type: 'uint32' }, { name: 'maxFeeBps', type: 'uint16' },
     ],
     Approval: [
       { name: 'maker', type: 'address' }, { name: 'taker', type: 'address' }, { name: 'token', type: 'address' },
@@ -345,7 +345,7 @@ describe('EIP-712 (SPEC 2.10) against viem', () => {
     tierPrice: [61n * 10n ** 15n, 605n * 10n ** 14n, 60n * 10n ** 15n],
     depthXmr: [0n, 10n ** 12n, 50n * 10n ** 12n], depth: [2, 10, 25],
     depositBps: 100, approvalWindow: 120, noticeWindow: 1800, claimDelay: 10800, claimWindow: 5400, finalWindow: 604800,
-    validUntil: 1_800_000_150n, epoch: 3, keyRoot: fill(0xab), quoteId: 42n, freezeWindow: 86_400,
+    validUntil: 1_800_000_150n, epoch: 3, keyRoot: fill(0xab), quoteId: 42n, freezeWindow: 86_400, maxFeeBps: 5,
   };
   const domain: core.Eip712Domain = { chainId: 31337n, verifyingContract: fill(0xcc, 20) };
   const viemDomain = { name: 'XmrAtomicSwap', version: '1', chainId: 31337n, verifyingContract: hex0x(domain.verifyingContract) } as const;
@@ -364,6 +364,25 @@ describe('EIP-712 (SPEC 2.10) against viem', () => {
     // The freeze window is signed: a quote that accepts a watcher is not the same quote without.
     expect(hex0x(core.quoteDigest(domain, { ...quote, freezeWindow: 0 }))).not.toBe(viemDigest);
     expect(hex0x(core.quoteDigest(domain, { ...quote, freezeWindow: 0 }))).toBe(hashTypedData({ domain: viemDomain, types, primaryType: 'Quote', message: { ...viemQuote, freezeWindow: 0 } }));
+    // Amendment 2: the maker's fee limit is signed.
+    expect(hex0x(core.quoteDigest(domain, { ...quote, maxFeeBps: 0 }))).not.toBe(viemDigest);
+    expect(hex0x(core.quoteDigest(domain, { ...quote, maxFeeBps: 0 }))).toBe(hashTypedData({ domain: viemDomain, types, primaryType: 'Quote', message: { ...viemQuote, maxFeeBps: 0 } }));
+  });
+
+  it('Amendment 2: the fee ceiling, set_fee and the opener binding', () => {
+    expect(core.maxFeeBps()).toBe(5);
+    expect(core.initialFeeBps()).toBe(0);
+    for (let fee = 0; fee <= 5; fee++) expect(core.setFee(true, fee)).toBe(fee);
+    expect(() => core.setFee(true, 6)).toThrow(/FeeTooHigh/);
+    expect(() => core.setFee(true, 65_535)).toThrow(/FeeTooHigh/);
+    expect(() => core.setFee(false, 0)).toThrow(/Unauthorized/);
+    expect(() => core.setFee(false, 6)).toThrow(/Unauthorized/);
+    expect(core.feeAccepted(5, 5)).toBe(true);
+    expect(core.feeAccepted(1, 0)).toBe(false);
+    // Zero is exact at every amount.
+    for (const amount of [0n, 1n, 1_999n, 10n ** 18n, 2n ** 64n - 1n, 2n ** 128n - 1n]) expect(core.feeOf(amount, 0)).toBe(0n);
+    expect(core.feeOf(2_000n, 5)).toBe(1n);
+    expect(core.feeOf(1_999n, 5)).toBe(0n);
   });
 
   it('approvalDigest equals viem hashTypedData, and a viem signature recovers the signer', async () => {
@@ -377,18 +396,23 @@ describe('EIP-712 (SPEC 2.10) against viem', () => {
 
   it('compact form round-trips', () => {
     const compact = core.encodeEthQuoteCompact(quote);
-    // Amendment 1: 255 bytes; the freeze window is the last four, little-endian.
-    expect(compact.length).toBe(255);
+    // Amendment 1: the freeze window at 251..255. Amendment 2: the fee limit at 255..257; 257 bytes.
+    expect(compact.length).toBe(257);
+    expect(new DataView(compact.buffer, compact.byteOffset).getUint16(255, true)).toBe(5);
     expect(new DataView(compact.buffer, compact.byteOffset).getUint32(251, true)).toBe(86_400);
     expect(new DataView(compact.buffer, compact.byteOffset).getBigUint64(243, true)).toBe(42n);
     const signed = core.encodeEthQuoteCompact(quote, fill(7, 65));
-    expect(signed.length).toBe(320);
+    expect(signed.length).toBe(322);
     expect(() => core.decodeEthQuoteCompact(compact.subarray(0, 251))).toThrow(/BadLength/);
+    // The pre-amendment lengths are refused.
+    expect(() => core.decodeEthQuoteCompact(compact.subarray(0, 255))).toThrow(/BadLength/);
+    expect(() => core.decodeEthQuoteCompact(signed.subarray(0, 320))).toThrow(/BadLength/);
     const back = core.decodeEthQuoteCompact(signed);
     expect(back.quote.tierPrice).toEqual(quote.tierPrice);
     expect(back.quote.validUntil).toBe(quote.validUntil);
     expect(back.quote.depth).toEqual([2, 10, 25]);
     expect(back.quote.freezeWindow).toBe(86_400);
+    expect(back.quote.maxFeeBps).toBe(5);
     expect(bytesToHex(back.sig!)).toBe(bytesToHex(fill(7, 65)));
     expect(hex0x(core.quoteDigest(domain, back.quote))).toBe(hex0x(core.quoteDigest(domain, quote)));
     expect(core.decodeEthQuoteCompact(compact).sig).toBeUndefined();

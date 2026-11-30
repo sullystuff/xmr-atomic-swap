@@ -339,7 +339,7 @@ describe('eip712.json', () => {
     minXmr: BigInt(m.minXmr), maxXmr: BigInt(m.maxXmr), tierXmr: triple(m.tierXmr.map(BigInt)), tierPrice: triple(m.tierPrice.map(BigInt)),
     depthXmr: triple(m.depthXmr.map(BigInt)), depth: triple(m.depth), depositBps: m.depositBps, approvalWindow: m.approvalWindow,
     noticeWindow: m.noticeWindow, claimDelay: m.claimDelay, claimWindow: m.claimWindow, finalWindow: m.finalWindow,
-    validUntil: BigInt(m.validUntil), epoch: m.epoch, keyRoot: hx(m.keyRoot), quoteId: BigInt(m.quoteId), freezeWindow: m.freezeWindow,
+    validUntil: BigInt(m.validUntil), epoch: m.epoch, keyRoot: hx(m.keyRoot), quoteId: BigInt(m.quoteId), freezeWindow: m.freezeWindow, maxFeeBps: m.maxFeeBps,
   });
   const approvalOf = (m: any): core.EthApproval => ({
     maker: hx(m.maker), taker: hx(m.taker), token: hx(m.token), direction: m.direction, maxXmr: BigInt(m.maxXmr),
@@ -372,8 +372,8 @@ describe('eip712.json', () => {
         approvals++;
       }
     }
-    expect(s.compact_len).toBe(255);
-    expect(s.quote_type.endsWith(',uint64 quoteId,uint32 freezeWindow)')).toBe(true);
+    expect(s.compact_len).toBe(257);
+    expect(s.quote_type.endsWith(',uint64 quoteId,uint32 freezeWindow,uint16 maxFeeBps)')).toBe(true);
     expect(quotes).toBeGreaterThanOrEqual(10);
     expect(approvals).toBeGreaterThanOrEqual(5);
   });
@@ -652,6 +652,41 @@ describe('deadlines.json', () => {
   });
 });
 
+describe('fee.json (Amendment 2)', () => {
+  const s = suite('fee');
+  it('set_fee, the fee of a claim and the opener binding', () => {
+    expect(s.max_fee_bps).toBe(core.maxFeeBps());
+    expect(s.initial_fee_bps).toBe(core.initialFeeBps());
+    expect(s.max_fee_bps).toBe(5);
+    expect(s.initial_fee_bps).toBe(0);
+    const seen = { set_fee: 0, fee: 0, accept: 0, refused: 0 };
+    for (const c of s.cases) {
+      const i = c.input;
+      seen[i.op as 'set_fee' | 'fee' | 'accept']++;
+      if (i.op === 'set_fee') {
+        if (c.valid) {
+          expect(core.setFee(i.caller === 'admin', i.new_fee_bps), c.name).toBe(c.output.fee_bps);
+          expect(c.output.event, c.name).toEqual({ old: i.fee_bps, new: i.new_fee_bps });
+          expect(i.new_fee_bps <= 5, c.name).toBe(true);
+        } else {
+          seen.refused++;
+          expect(codeOf(() => core.setFee(i.caller === 'admin', i.new_fee_bps)), c.name).toBe(c.error);
+        }
+      } else if (i.op === 'fee') {
+        const fee = core.feeOf(BigInt(i.amount), i.fee_bps);
+        expect(fee.toString(), c.name).toBe(c.output.fee);
+        expect((BigInt(i.amount) - fee).toString(), c.name).toBe(c.output.to_claimer);
+        expect(fee !== 0n, c.name).toBe(c.output.treasury_payout);
+        if (i.fee_bps === 0) expect(fee, c.name).toBe(0n);
+      } else {
+        expect(core.feeAccepted(i.fee_bps, i.max_fee_bps), c.name).toBe(c.valid);
+        if (!c.valid) expect(c.error).toBe('FeeAboveMax');
+      }
+    }
+    expect(seen).toEqual({ set_fee: 11, fee: 11, accept: 7, refused: 6 });
+  });
+});
+
 describe('transitions.json through the wasm model', () => {
   const t = suite('transitions');
   /** Run a vector step; the result in the shape of its `expect`. */
@@ -711,7 +746,8 @@ describe('transitions.json through the wasm model', () => {
   });
 
   it('multi-swap sequences: the open value is the sum of the counted values of the open swaps', () => {
-    expect(t.multi_sequences.length).toBe(4);
+    // Two per chain for the caps (Amendment 1), two per chain for the pinned fee (Amendment 2).
+    expect(t.multi_sequences.length).toBe(8);
     const open = new Set(['PENDING', 'ACTIVE', 'NOTICED', 'READY', 'FROZEN', 'ABORTED_FREE', 'ABORTED_HOLD']);
     for (const seq of t.multi_sequences) {
       const swaps: (core.ModelSwap | null)[] = Array.from({ length: seq.swaps }, () => null);
@@ -734,6 +770,53 @@ describe('transitions.json through the wasm model', () => {
       }
       expect(swaps, seq.name).toEqual(seq.final.swaps);
       expect(openValue.toString()).toBe(seq.final.open_value);
+    }
+  });
+
+  it('Amendment 2: the fee is pinned at the open and no later fee changes a swap', () => {
+    const feeRows = t.rows.filter((r: any) => r.case.startsWith('fee: '));
+    expect(feeRows.length).toBe(28);
+    expect(feeRows.filter((r: any) => r.step.expect.error === 'FeeAboveMax').length).toBe(12);
+    for (const r of feeRows.filter((x: any) => x.ok)) expect(r.step.expect.swap.fee_bps, r.case).toBe(r.step.env.fee_bps ?? 5);
+    // Every row and sequence that predates the amendment carries no fee key at all: 5 bps.
+    const old = t.rows.filter((r: any) => !r.case.startsWith('fee: '));
+    expect(old.length).toBe(1_198);
+    for (const r of old) {
+      expect('fee_bps' in r.step.env, r.case).toBe(false);
+      expect(r.step.args?.max_fee_bps, r.case).toBeUndefined();
+    }
+    const seqs = t.sequences.filter((s: any) => s.name.startsWith('fee/'));
+    expect(seqs.length).toBe(98);
+    for (const chain of ['solana', 'ethereum']) {
+      for (const dir of ['A', 'B']) {
+        const find = (name: string) => seqs.find((s: any) => s.chain === chain && s.name === `fee/${dir}/${name}`);
+        const claimOf = (s: any) => s.steps[s.steps.length - 1];
+        // Opened at zero: one payout, nothing for the treasury, which could not even receive.
+        const zero = find('opened-at-zero-claims-with-no-fee');
+        expect(claimOf(zero).call).toBe('claim');
+        expect(claimOf(zero).env.treasury_can_receive).toBe(false);
+        expect(claimOf(zero).expect.payouts.length).toBe(1);
+        expect(claimOf(zero).expect.payouts.some((p: any) => p.to === 'treasury')).toBe(false);
+        expect(zero.final.swap.owed_treasury).toBe('0');
+        // Raised to the ceiling after the open: still nothing.
+        const raised = find('raised-while-open');
+        expect(claimOf(raised).env.fee_bps).toBeUndefined(); // 5 in force at the claim
+        expect(raised.final.swap.fee_bps).toBe(0);
+        expect(claimOf(raised).expect.payouts.some((p: any) => p.to === 'treasury')).toBe(false);
+        // Lowered to zero after the open: the swap still pays the 5 bps it opened with.
+        const lowered = find('lowered-while-open');
+        expect(claimOf(lowered).env.fee_bps).toBe(0);
+        expect(lowered.final.swap.fee_bps).toBe(5);
+        const fee = claimOf(lowered).expect.payouts.find((p: any) => p.to === 'treasury');
+        expect(BigInt(fee.amount)).toBe(core.feeOf(BigInt(lowered.final.swap.amount), 5));
+        expect(BigInt(fee.amount) > 0n).toBe(true);
+      }
+    }
+    const multi = t.multi_sequences.filter((s: any) => s.name.startsWith('fee/'));
+    expect(multi.length).toBe(4);
+    for (const m of multi) {
+      expect(m.final.swaps.map((s: any) => s.fee_bps)).toEqual([0, 5, 3]);
+      expect(m.steps.filter((s: any) => s.expect.error === 'FeeAboveMax').length).toBe(1);
     }
   });
 

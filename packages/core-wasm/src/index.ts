@@ -197,7 +197,12 @@ export interface TermsHashFields {
   direction: number;
   mode: number;
   depBps: number;
-  /** Defaults to `FEE_BPS` (5). */
+  /**
+   * Amendment 2: `Offer.max_fee_bps`, the highest protocol fee the maker accepts. It takes the
+   * place of the constant `FEE_BPS` in the preimage. Defaults to the ceiling (5).
+   */
+  maxFeeBps?: number;
+  /** The pre-amendment name of `maxFeeBps`; used when `maxFeeBps` is absent. */
   feeBps?: number;
   wA: number;
   wN: number;
@@ -283,8 +288,14 @@ export interface EthQuote {
   epoch: number;
   keyRoot: Bytes;
   quoteId: bigint;
-  /** `W_z` (Amendment 1, SPEC 11.6): 0 = no watcher accepted; else 3,600 to 259,200. The last field of the struct and of the 255-byte compact form. */
+  /** `W_z` (Amendment 1, SPEC 11.6): 0 = no watcher accepted; else 3,600 to 259,200. Bytes 251..255 of the compact form. */
   freezeWindow: number;
+  /**
+   * Amendment 2: the highest protocol fee the maker accepts; `lock` (direction A, where the maker
+   * pays the fee) is `FeeAboveMax` when the fee in force is higher. The last field of the struct
+   * and of the 257-byte compact form.
+   */
+  maxFeeBps: number;
 }
 
 /** The EIP-712 `Approval` (SPEC 2.10). */
@@ -463,6 +474,11 @@ export interface ModelOpenArgs {
   payout?: 'taker' | 'other' | 'invalid';
   /** `lock`: the taker names a watcher. Refused against `w_z` = 0 (`WatcherNotAllowed`). */
   watcher?: boolean;
+  /**
+   * Amendment 2: the highest fee the paying party accepts (`lock`: the maker's offer or quote;
+   * `take`: the taker's argument). A higher `env.fee_bps` is `FeeAboveMax`. Absent: the ceiling.
+   */
+  max_fee_bps?: number;
 }
 
 /** A call into the state machine: its name and arguments. */
@@ -509,6 +525,12 @@ export interface ModelEnv {
   /** The maker's pause that applies to this open. It refuses `lock` and `take` and nothing else. */
   maker_paused?: boolean;
   caps?: ModelCaps;
+  /**
+   * Amendment 2: the protocol fee in force (the chain's configuration, 0 to 5). `lock` and
+   * `take` copy it into the swap; no other call reads it. **Absent means 5** (the fee every
+   * pre-amendment vector was generated at): pass the value read from the chain.
+   */
+  fee_bps?: number;
 }
 
 export interface ModelPayout {
@@ -590,6 +612,10 @@ interface Raw {
   depositOf(amount: bigint, bps: number): bigint;
   feeOf(amount: bigint, bps: number): bigint;
   splitOf(deposit: bigint): { toTaker: bigint; toTreasury: bigint };
+  maxFeeBps(): number;
+  initialFeeBps(): number;
+  setFee(isAdmin: boolean, newFeeBps: number): number;
+  feeAccepted(feeBps: number, maxFeeBps: number): boolean;
   deadlines(params: DeadlineParams): Deadlines;
   passphraseSeal(passphrase: Bytes, plaintext: Bytes): Bytes;
   passphraseOpen(passphrase: Bytes, sealed: Bytes): Bytes;
@@ -779,9 +805,17 @@ export const receiveAmount = (xmr: bigint, price: bigint, chain?: ChainName): bi
   call((r) => r.receiveAmount(xmr, price, chain));
 /** `floor(amount × bps / 10^4)`. */
 export const depositOf = (amount: bigint, bps: number): bigint => call((r) => r.depositOf(amount, bps));
-/** `floor(amount × bps / 10^4)`, taken only on a claim. */
+/** `floor(amount × bps / 10^4)`, taken only on a claim; `bps` is the swap's own `fee_bps` (Amendment 2). Zero at 0 bps. */
 export const feeOf = (amount: bigint, bps: number): bigint => call((r) => r.feeOf(amount, bps));
-/** The 60-day split: `ceil(D/2)` to the taker, `floor(D/2)` to the treasury. */
+/** Amendment 2: the ceiling of the protocol fee in basis points (5). No admin call can exceed it. */
+export const maxFeeBps = (): number => call((r) => r.maxFeeBps());
+/** Amendment 2: the fee of a fresh deployment (0). */
+export const initialFeeBps = (): number => call((r) => r.initialFeeBps());
+/** Amendment 2: the model of `set_fee` / `setFeeBps`: the new fee, or throws `Unauthorized`, then `FeeTooHigh`. */
+export const setFee = (isAdmin: boolean, newFeeBps: number): number => call((r) => r.setFee(isAdmin, newFeeBps));
+/** Amendment 2: false when an open at `feeBps` in force would be `FeeAboveMax` for a payer accepting `maxFeeBps`. */
+export const feeAccepted = (feeBps: number, maxFeeBps: number): boolean => call((r) => r.feeAccepted(feeBps, maxFeeBps));
+/** The 60-day split: `ceil(D/2)` to the taker, `floor(D/2)` to the treasury. This is not the protocol fee and does not depend on it. */
 export const splitOf = (deposit: bigint): { toTaker: bigint; toTreasury: bigint } => call((r) => r.splitOf(deposit));
 /** Bound check and every deadline of SPEC 3.2 that the given event times determine. */
 export const deadlines = (params: DeadlineParams): Deadlines => call((r) => r.deadlines(params));
