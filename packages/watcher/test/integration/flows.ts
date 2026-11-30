@@ -18,6 +18,7 @@ import { planEthereumOpen, planSolanaOpen } from '../../../sdk/src/flows/open.js
 import type { SwapView } from '../../../sdk/src/machine/view.js';
 import { fetchPool, fetchProof, leafArgument, pickLeaf, uploadOwnProof } from '../../../sdk/src/messages/blobs.js';
 import type { MoneroNode } from '../../../sdk/src/monero/rpc.js';
+import { feeLimit } from '../../../sdk/src/registry/fee.js';
 import { priceEthQuote, priceOffer } from '../../../sdk/src/registry/pricing.js';
 import { signEthQuote } from '../../../sdk/src/signing/eip712.js';
 import { seedSigner } from '../../../sdk/src/solana/client.js';
@@ -98,10 +99,12 @@ export async function solOpen(w: SolWorld, direction: 0 | 1, xmrAmount: bigint, 
   const maker = await w.maker();
   const offer = await liveOffer(w, 0, direction);
   const caps = await w.client.getCaps(0);
-  const plan = planSolanaOpen({ program: w.client.program, taker: w.taker.publicKey, makerPda: w.makerPda, maker, seed: TAKER_SEED, xmr: xmrAmount, source: { offer }, rentExemptMinimum: w.rent0, caps, ...(watcher ? { watcher } : {}) });
+  // The protocol fee in force, read from chain: the plan's fee limit and the expected payout follow it.
+  const fee = await w.client.getFee();
+  const plan = planSolanaOpen({ program: w.client.program, taker: w.taker.publicKey, makerPda: w.makerPda, maker, seed: TAKER_SEED, xmr: xmrAmount, source: { offer }, rentExemptMinimum: w.rent0, caps, fee, ...(watcher ? { watcher } : {}) });
   await w.send(plan.instructions, [w.taker]);
   const s = (await w.swap(plan.swapPda))!;
-  return { plan, s, session: seedSigner(plan.keys.sessionSecret), pricing: priceOffer(offer, xmrAmount), share: direction === 0 ? w.shares.get(hex(s.makerSpendPub))! : null };
+  return { plan, s, session: seedSigner(plan.keys.sessionSecret), pricing: priceOffer(offer, xmrAmount, undefined, fee.feeBps), share: direction === 0 ? w.shares.get(hex(s.makerSpendPub))! : null };
 }
 
 /** Direction B: the maker funds a pending take with a fresh share, naming its watcher. */
@@ -135,7 +138,7 @@ export async function ethQuote(w: EthWorld, direction: 0 | 1): Promise<{ q: EthQ
   const q: EthQuote = {
     maker: unhex(lower(w.owner)), taker: zero20, token: unhex(ETH_NATIVE), approvalMode: 0, minXmr: X / 100n, maxXmr: 1000n * X, tierXmr: [0n, 0n, 0n], tierPrice: [60_000_000_000_000_000n, 0n, 0n], depthXmr: [0n, 0n, 0n], depth: [2, 0, 0],
     depositBps: 100, approvalWindow: 600, noticeWindow: 1800, claimDelay: 7200, claimWindow: 5400, finalWindow: 604_800, validUntil: (await w.now()) + 170n, epoch: m.quoteEpoch,
-    keyRoot: direction === 0 ? w.newPool(2) : new Uint8Array(32), quoteId: ++quoteCounter, freezeWindow: FREEZE_WINDOW.ethereum, direction,
+    keyRoot: direction === 0 ? w.newPool(2) : new Uint8Array(32), quoteId: ++quoteCounter, freezeWindow: FREEZE_WINDOW.ethereum, maxFeeBps: feeLimit(await w.client.getFee('latest')), direction,
   };
   return { q, sig: await signEthQuote(w.operatorKey, w.deployment, q) };
 }
@@ -150,14 +153,15 @@ export async function ethLock(w: EthWorld, xmrAmount: bigint, watcher: Address) 
   await fetchProof(w.http, { spendPub: leaf.spendPub, keyAddr: leaf.key, keyAddr2: leaf.key2 }, [keys.spendPub]);
   await uploadOwnProof(w.http, keys.spend);
   const caps = await w.client.capsOf(ETH_NATIVE, 'latest');
-  const plan = planEthereumOpen({ contract: w.client.contract, taker: lower(w.taker), quote: q, sig, maker: { encKeyVersion: 1, encKey: w.makerEnc.encPub }, seed: ETH_TAKER_SEED, swapNonce, xmr: xmrAmount, leaf: leafArgument(pool, leaf), sessionBudget: ETH_BUDGET, caps, watcher });
+  const fee = await w.client.getFee('latest');
+  const plan = planEthereumOpen({ contract: w.client.contract, taker: lower(w.taker), quote: q, sig, maker: { encKeyVersion: 1, encKey: w.makerEnc.encPub }, seed: ETH_TAKER_SEED, swapNonce, xmr: xmrAmount, leaf: leafArgument(pool, leaf), sessionBudget: ETH_BUDGET, caps, fee, watcher });
   await w.send(plan.call, w.taker);
   const pending = (await w.swap(plan.swapId))!;
   const d = makerStep({ swap: pending, now: await w.now(), takerProofOk: true, approval: { approve: true } });
   if (d.do !== 'call' || d.call.name !== 'approve') throw new Error('the maker flow did not ask to approve');
   await w.exec(pending, d, {});
   const s = (await w.swap(plan.swapId))!;
-  return { plan, s, session: privateKeyToAccount(hex0x(plan.keys.sessionSecret)), pricing: priceEthQuote(q, xmrAmount), share: w.shares.get(hex(s.makerSpendPub))! };
+  return { plan, s, session: privateKeyToAccount(hex0x(plan.keys.sessionSecret)), pricing: priceEthQuote(q, xmrAmount, undefined, fee.feeBps), share: w.shares.get(hex(s.makerSpendPub))! };
 }
 
 export async function ethNotice(w: EthWorld, s: SwapView, share: DerivedKeys, txid: Uint8Array): Promise<SwapView> {

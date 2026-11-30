@@ -49,7 +49,8 @@ describe('Solana: the real program in svm-rpc', () => {
     const info = await client.info();
     expect(info.solana).toBe(svc.keys.solana);
     const o = await solOpen(w, 0, X, info.solana);
-    expect(o.s).toMatchObject({ state: SWAP_STATE.ACTIVE, watcherAddress: info.solana });
+    expect(o.s).toMatchObject({ state: SWAP_STATE.ACTIVE, watcherAddress: info.solana, feeBps: (await w.client.getFee()).feeBps });
+    expect(o.s.feeBps).toBe(5);
     // Only the swap's locker can register it: the maker (the counterparty) and a stranger are rejected, and nothing is stored.
     for (const secret of [w.makerEnc.encSecret, new Uint8Array(32).fill(0x33)]) await expect(client.register(await solRegistration(w, o.s, secret, info.solana))).rejects.toMatchObject({ status: 403 });
     expect(svc.store.getWatch('solana', hex(o.s.swapRef))).toBe(null);
@@ -117,6 +118,43 @@ describe('Solana: the real program in svm-rpc', () => {
     await svc.pass(3);
     expect((await w.swap(new PublicKey(s.swapRef).toBase58()))!.state).toBe(SWAP_STATE.NOTICED);
     expect(await w.balance(svc.keys.solana)).toBe(balance);
+  });
+});
+
+describe('Solana: a fresh deployment, protocol fee 0 (Amendment 2)', () => {
+  let w: SolWorld;
+  let svc: Awaited<ReturnType<typeof startService>>;
+  beforeAll(async () => {
+    // `feeBps: 0`: the harness does not call `set_fee`. The worlds above run at 5.
+    w = await startSolana({ feeBps: 0 });
+    await w.publishOffer({ asset: 0, direction: 0, mode: 0, price: PRICE, terms: { wZ: FREEZE_WINDOW.solana } });
+    svc = await startService({ sol: w, nodes: nodes(), verifyLock: verify });
+  });
+  afterAll(async () => {
+    await svc?.stop();
+    await w?.stop();
+  });
+
+  it('a false notice is frozen at T_cut exactly as at fee 5, for the same single small fee to the watcher', async () => {
+    expect((await w.client.getFee()).feeBps).toBe(0);
+    const client = new WatcherClient(svc.url);
+    const o = await solOpen(w, 0, X, svc.keys.solana);
+    expect(o.s.feeBps).toBe(0);
+    await client.register(await solRegistration(w, o.s, o.plan.keys.encSecret, svc.keys.solana));
+    const balance = await w.balance(svc.keys.solana);
+    let s = await solNotice(w, o.s, o.share!, FALSE_TXID);
+    const dl = deadlinesOf('solana', s);
+    await w.warpTo(dl.tCut! - 1n);
+    await svc.pass(2);
+    expect((await w.swap(o.plan.swapPda))!.state).toBe(SWAP_STATE.NOTICED);
+    await w.warpTo(dl.tCut!);
+    await svc.pass();
+    s = (await w.swap(o.plan.swapPda))!;
+    expect(s).toMatchObject({ state: SWAP_STATE.FROZEN, tFreeze: dl.tCut, feeBps: 0 });
+    await svc.pass(3);
+    expect(await client.status(o.s.swapRef)).toMatchObject({ status: 'frozen', reason: 'frozen by this watcher: lock-not-confirmed' });
+    const paid = balance - (await w.balance(svc.keys.solana));
+    expect(paid > 0n && paid <= 5_020n).toBe(true);
   });
 });
 

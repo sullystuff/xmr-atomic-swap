@@ -66,6 +66,8 @@ export interface SwapSpec {
   notice?: NoticeKind;
   state?: number;
   direction?: 0 | 1;
+  /** The protocol fee pinned in the swap at open (Amendment 2). Default 5. */
+  feeBps?: number;
 }
 
 /** A swap on the fake chain, with what its locker holds. */
@@ -216,7 +218,7 @@ export async function makeWorld(chain: ChainName): Promise<World> {
       swaps.set(pda, {
         taker: base58Encode(new Uint8Array(32).fill(0x31)), maker, state: spec.state ?? SWAP_STATE.ACTIVE, direction: spec.direction ?? 0, asset: 0, mode: 0, outcome: 255, depositState: 0, depth: 10, flags: 0, bump: 254, vaultBump: 0,
         swapNonce: z(16), sessionKey: base58Encode(new Uint8Array(32).fill(0x32)), takerEncKey: unhex(ENC.taker_pub), makerEncVersion: 1, makerEncKey: unhex(ENC.maker_pub), amount: 1_500_000_000n, deposit: 15_000_000n, xmr: XMR_AMOUNT,
-        price: 150_000_000n, depBps: 100, feeBps: 5, wN: 600, dC: times.dC, wC: 1800, takerSpendPub: unhex(HALVES.taker.spend_pub), makerSpendPub: unhex(HALVES.maker.spend_pub), lockerView: unhex(HALVES.taker.view),
+        price: 150_000_000n, depBps: 100, feeBps: spec.feeBps ?? 5, wN: 600, dC: times.dC, wC: 1800, takerSpendPub: unhex(HALVES.taker.spend_pub), makerSpendPub: unhex(HALVES.maker.spend_pub), lockerView: unhex(HALVES.taker.view),
         noticeCommitment: z(32), noticeCt: z(104), evidenceTxid: z(32), evidenceView: z(32), revealed: z(32), tLock: T0, tPendingDeadline: 0n, tActive: T0, tNoteDeadline: times.tNoteDeadline, tNotice: 0n, tCut: 0n, tClaimOpen: 0n, tReady: 0n,
         tClaimDeadline: 0n, tFinal: times.tFinal, tRefund: 0n, tSettled: 0n, owedTaker: 0n, owedMaker: 0n, owedTreasury: 0n, payout: SYSTEM, watcher, wZ: spec.wZ ?? 86_400, tFreeze: 0n, reserved: z(30),
       });
@@ -259,7 +261,7 @@ export async function makeWorld(chain: ChainName): Promise<World> {
       makerKey: '0x63fd156b26116a5a48ed7a292c96ce424c5f658b', makerKey2: '0x89c9348ff65ef528eac0648f8ed07c332f14cdaa', makerSpendPub: hex0x(unhex(HALVES.maker.spend_pub)), lockerView: hex0x(unhex(HALVES.taker.view)),
       takerEncKey: hex0x(unhex(ENC.taker_pub)), makerEncKey: hex0x(unhex(ENC.maker_pub)), noticeCommitment: zero32, noticeCiphertext: '0x', evidenceTxid: zero32, evidenceView: zero32, keyLeaf: zero32, openHash: zero32, revealed: 0n,
       tLock: T0, tPendingDeadline: 0n, tActive: T0, tNoteDeadline: times.tNoteDeadline, tNotice: 0n, tCut: 0n, tClaimOpen: 0n, tReady: 0n, tClaimDeadline: 0n, tFinal: times.tFinal, tRefund: 0n, tSettled: 0n,
-      payout: zeroAddr, watcher: zeroAddr, freezeSecs: 0, tFreeze: 0n,
+      payout: zeroAddr, watcher: zeroAddr, freezeSecs: 0, tFreeze: 0n, feeBps: 5,
     });
     const transport: EthTransport = {
       async request(a) {
@@ -301,7 +303,7 @@ export async function makeWorld(chain: ChainName): Promise<World> {
     setBalance = (v) => void fake.balances.set(keys.ethereum, v);
     create = (ref, spec) => {
       const watcher = spec.watcher === undefined ? keys.ethereum : (spec.watcher ?? zeroAddr);
-      structs.set(hex0x(ref), { ...template(), state: spec.state ?? SWAP_STATE.ACTIVE, direction: spec.direction ?? 0, watcher, freezeSecs: spec.wZ ?? 86_400 });
+      structs.set(hex0x(ref), { ...template(), state: spec.state ?? SWAP_STATE.ACTIVE, direction: spec.direction ?? 0, watcher, freezeSecs: spec.wZ ?? 86_400, feeBps: spec.feeBps ?? 5 });
     };
     write = (ref, patch) => {
       const p = { ...patch } as Record<string, unknown>;

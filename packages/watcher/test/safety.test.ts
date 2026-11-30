@@ -78,6 +78,12 @@ describe('it can only ever call freeze', () => {
   });
 });
 
+describe('the protocol fee (Amendment 2)', () => {
+  it('nothing in the service reads or depends on it', () => {
+    for (const f of SRC) expect(/feeBps|fee_bps|maxFeeBps|max_fee_bps|getFee|feeLimit|setFee|set_fee|ProtocolFee|feeOfClaim|priceOffer|priceEthQuote/.exec(code(f))?.[0], f).toBeUndefined();
+  });
+});
+
 describe('it never holds or derives a spend share', () => {
   it('no source file names a spend secret, the joint spend key, a sweep, or a key derivation that yields one', () => {
     const banned = /\b(jointSpendKey|sweepJoint|sweep|spendKey|spendPriv|spend_priv|addScalars|takerSwapKeys|makerShareKeys|resumeSwapKeys|deriveKeys|walletSeed|unlockWalletSeed|secretOpens|revealed|encSecret|noticeKeyFor|openNotice|x25519)\b/;

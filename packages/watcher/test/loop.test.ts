@@ -278,6 +278,40 @@ describe.each(CHAINS)('the loop on %s', (chain) => {
   });
 });
 
+describe.each(CHAINS)('the protocol fee does not concern the watcher (Amendment 2) on %s', (chain) => {
+  // The fee is pinned in each swap at open and is the claimer's business at settlement. A freeze moves nothing.
+  const run = async (feeBps: number) => {
+    const w = await world(chain);
+    const store = w.store();
+    const svc = w.service({ store });
+    const bad = await watch(w, svc, { feeBps });
+    const good = await watch(w, svc, { feeBps, notice: 'good' });
+    expect((await bad.view()).feeBps).toBe(feeBps);
+    await w.postNotice(bad.ref, 'no-such-tx');
+    w.setTime(w.times.tCut - 1n);
+    await passes(svc, 2, w);
+    const before = w.broadcasts.length;
+    w.setTime(w.times.tCut);
+    await passes(svc, 3, w);
+    const attempt = store.attempts(chain, hex(bad.ref))[0]!;
+    const out = { before, calls: w.broadcasts.map((b) => b.calls), frozen: await w.chainState(bad.ref), tFreeze: (await bad.view()).tFreeze, bad: row(w, svc, bad.ref), good: { status: row(w, svc, good.ref).status, waiting_for: row(w, svc, good.ref).waiting_for, state: await w.chainState(good.ref) }, maxFee: attempt.max_fee, bytes: attempt.wire.length };
+    store.close();
+    return out;
+  };
+  it('fee 0: a false notice is frozen at T_cut and a good lock is left alone', async () => {
+    const r = await run(0);
+    expect(r).toMatchObject({ before: 0, frozen: SWAP_STATE.FROZEN, bad: { status: 'frozen', reason: 'frozen by this watcher: lock-not-confirmed' }, good: { status: 'watching', waiting_for: 'recheck', state: SWAP_STATE.NOTICED } });
+    expect(r.calls.map((c) => c.filter((x) => x !== 'compute-budget'))).toEqual([['freeze']]);
+  });
+  it('fee 5: exactly the same decisions, the same transaction shape and the same cost as at fee 0', async () => {
+    const [zero, five] = [await run(0), await run(5)];
+    // Each run has its own swap reference and so its own transaction id; everything else must be equal.
+    const strip = (r: typeof zero) => ({ ...r, bad: { ...r.bad, swap_ref: null, freeze_transactions: r.bad.freeze_transactions.map((t) => t.status) } });
+    expect(strip(five)).toEqual(strip(zero));
+    expect(five.bad.status).toBe('frozen');
+  });
+});
+
 describe('Ethereum fees', () => {
   it('a network fee above the operator\'s maximum is never signed; the watch records why it missed', async () => {
     const w = await world('ethereum');
