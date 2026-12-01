@@ -33,6 +33,8 @@ export class EthereumChain implements SwapChain {
   private readonly signer: EthSigner;
   private readonly o: EthereumChainOptions;
   private known = new Set<string>();
+  /** Block and log index of the first event of each swap this scan has seen (its `Locked`). */
+  private opened = new Map<string, [number, number]>();
 
   constructor(o: EthereumChainOptions) {
     this.o = o;
@@ -57,6 +59,20 @@ export class EthereumChain implements SwapChain {
   refOf(s: SwapView): string {
     return hex0x(s.swapRef);
   }
+  /** Block number and log index of the swap's opening event. Logs are numbered across the block, so this is the order inside it too. */
+  async openOrder(s: SwapView): Promise<[number, number] | null> {
+    const ref = this.refOf(s).toLowerCase();
+    const seen = this.opened.get(ref);
+    if (seen) return seen;
+    // Not from this process's scan (adopted after a restart): ask for the swap's own events.
+    try {
+      const events = await this.client.getEvents({ fromBlock: 0n, toBlock: this.tag }, { swapId: s.swapRef });
+      const first = events.sort((a, b) => Number(a.blockNumber - b.blockNumber) || a.logIndex - b.logIndex)[0];
+      return first ? [Number(first.blockNumber), first.logIndex] : null;
+    } catch {
+      return null;
+    }
+  }
   async maker(): Promise<EthMaker> {
     const m = await this.client.getMaker(this.makerAddress, this.tag);
     if (!m) throw new SdkError('NotRegistered', `no maker record for ${this.makerAddress}`);
@@ -72,7 +88,11 @@ export class EthereumChain implements SwapChain {
       const to = from + 1_999n < head ? from + 1_999n : head;
       for (const e of await this.client.getEvents({ fromBlock: from, toBlock: to }, { maker: this.makerAddress })) {
         const id = e.args['swapId'];
-        if (typeof id === 'string') ids.add(id.toLowerCase());
+        if (typeof id !== 'string') continue;
+        ids.add(id.toLowerCase());
+        const at: [number, number] = [Number(e.blockNumber), e.logIndex];
+        const had = this.opened.get(id.toLowerCase());
+        if (!had || at[0] < had[0] || (at[0] === had[0] && at[1] < had[1])) this.opened.set(id.toLowerCase(), at);
       }
       from = to + 1n;
     }

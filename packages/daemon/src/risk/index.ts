@@ -6,6 +6,7 @@
 import { SWAP_STATE } from '@xmrswap/protocol';
 import type { Config, ResolvedOffer } from '../config/load.js';
 import type { Store, SwapRow } from '../store/db.js';
+import { opensBefore } from '../swaps/order.js';
 
 /** States in which the maker has value committed (its XMR in A, its escrow in B). */
 const IN_FLIGHT: number[] = [SWAP_STATE.ACTIVE, SWAP_STATE.NOTICED, SWAP_STATE.READY, SWAP_STATE.FROZEN, SWAP_STATE.ABORTED_FREE, SWAP_STATE.ABORTED_HOLD];
@@ -39,8 +40,13 @@ export class Risk {
   private open(): SwapRow[] {
     return this.store.swaps({ open: true }).filter((s) => IN_FLIGHT.includes(s.state) || (s.state === SWAP_STATE.PENDING && Risk.approved(s)));
   }
+  /**
+   * A pending swap that holds a share of the limits: one this maker said yes to (its approval or funding may be in flight),
+   * or one the rules would approve but leave to the maker (`held`), whose claim stands until the maker decides or it lapses.
+   */
   static approved(s: SwapRow): boolean {
-    return s.facts.manual?.approve === true || (s.facts.manual?.approve === undefined && s.facts.approval?.approve === true);
+    if (s.facts.manual?.approve !== undefined) return s.facts.manual.approve === true;
+    return s.facts.approval?.approve === true || (s.facts.approval === undefined && s.facts.held === true);
   }
   inFlightXmr(exclude?: string): bigint {
     return this.open().filter((s) => s.ref !== exclude).reduce((a, s) => a + BigInt(s.xmr), 0n);
@@ -51,9 +57,11 @@ export class Risk {
   /** XMR of swaps this offer started in the last 24 hours (rejected and never-started ones do not count). */
   dailyXmr(market: string, direction: 0 | 1, exclude?: string): bigint {
     const since = this.store.now() - 86_400;
+    // A swap is measured against the swaps opened BEFORE it on chain: a later lock never uses up the cap of an earlier one.
+    const self = exclude === undefined ? undefined : this.store.swap(exclude);
     return this.store
       .swaps()
-      .filter((s) => s.market === market && s.direction === direction && s.opened_at >= since && s.ref !== exclude)
+      .filter((s) => s.market === market && s.direction === direction && s.opened_at >= since && s.ref !== exclude && (!self || opensBefore(s, self)))
       .filter((s) => s.facts.approval?.approve !== false)
       .reduce((a, s) => a + BigInt(s.xmr), 0n);
   }

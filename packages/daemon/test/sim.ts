@@ -52,6 +52,8 @@ export interface OpenParams {
   watcher?: string;
   /** Direction B: the payout address (default: the taker's own). */
   payout?: string;
+  /** The slot the opening transaction lands in (default: the next one). Two opens may share a second (`tLock`) and still be ordered by slot. */
+  slot?: number;
   /** The payer's fee limit. Direction A: the offer's (default: the on-chain offer's `max_fee_bps`, or the ceiling when none is published). B: the taker's (default: the fee in force). */
   maxFeeBps?: number;
 }
@@ -82,6 +84,7 @@ export class SimSolana {
   /** Make the next `n` sends vanish after broadcast (the transaction never lands). */
   dropSends = 0;
   private nonceCounter = 0;
+  private openSlot = 10_000;
 
   constructor(operator: string, encKey: Uint8Array, log: string[] = []) {
     this.log = log;
@@ -244,6 +247,9 @@ export class SimSolana {
       payout, watcher: p.direction === 0 ? (p.watcher ?? DEFAULT_KEY) : DEFAULT_KEY,
     } as Swap;
     this.commit(pda, base, { ...fx, swap: base as unknown as ModelSwap, closed: false }, {}, p.direction === 0 ? 'lock' : 'take', {});
+    // The opening transaction, as the cluster's history of the swap account shows it: its slot is what orders contenders.
+    this.openSlot = p.slot ?? this.openSlot + 1;
+    this.fake.addTransaction({ signature: base58Encode(Uint8Array.from(randomBytes(64))), slot: p.slot ?? this.openSlot, blockTime: Number(this.now), err: null, logs: [], instructions: [] }, [pda]);
     return { pda, keys, nonce };
   }
 

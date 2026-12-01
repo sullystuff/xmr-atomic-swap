@@ -52,6 +52,16 @@ export class SolanaChain implements SwapChain {
   refOf(s: SwapView): string {
     return new PublicKey(s.swapRef).toBase58();
   }
+  /** The slot of the transaction that created the swap account (the oldest one that names it). The position inside the slot is not read. */
+  async openOrder(s: SwapView): Promise<[number, number] | null> {
+    try {
+      const sigs = await this.client.transport.getSignaturesForAddress(this.refOf(s), { limit: 1000 });
+      const first = sigs[sigs.length - 1];
+      return first ? [first.slot, 0] : null;
+    } catch {
+      return null;
+    }
+  }
 
   /** The maker's registry record (cached for a few seconds; `fresh` re-reads). */
   async maker(fresh = false): Promise<Maker> {

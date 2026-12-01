@@ -454,8 +454,12 @@ export class Daemon {
   }
   /** What can still be committed to buy-XMR swaps of a market: the balance, and the cap less what is already escrowed. */
   async payingAvailable(market: Market, exclude?: string): Promise<bigint | null> {
-    const balance = await this.payingBalance(market);
-    if (balance === null) return null;
+    const onChain = await this.payingBalance(market);
+    if (onChain === null) return null;
+    // Takes this maker has said yes to (or holds for its own decision) and has not funded yet still need their amount out of
+    // the same balance: two pending takes must not both be promised the last of it. Funded ones have left the balance already.
+    const promised = this.store.swaps({ open: true }).filter((s) => s.market === market && s.direction === 1 && s.ref !== exclude && s.state === SWAP_STATE.PENDING && Risk.approved(s)).reduce((a, s) => a + BigInt(s.amount), 0n);
+    const balance = onChain > promised ? onChain - promised : 0n;
     const cap = this.payingCap(market);
     if (cap === null) return balance;
     const left = cap - this.escrowed(market, exclude);

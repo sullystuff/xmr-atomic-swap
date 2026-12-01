@@ -98,6 +98,10 @@ export interface SwapFacts {
   /** A manual decision from the console overrides the rules. */
   manual?: { approve?: boolean; rejectReason?: 0 | 1 | 2; abort?: boolean; withhold?: boolean; release?: boolean; publishEvidence?: boolean };
   /** Reference price (USD per XMR) when the swap was first seen: the withhold rule compares against it. */
+  /** Where the swap's opening transaction sits on its chain (Ethereum: block, log index; Solana: slot, 0): what decides contention (`swaps/order.ts`). */
+  openOrder?: [number, number];
+  /** The rules would approve this pending swap but leave the decision to the maker: its claim on the limits and on its key leaf is held meanwhile. */
+  held?: boolean;
   refPriceUsd?: number;
   /** USD per unit of the swap's asset when it was first seen (with `refPriceUsd`: the swap's own accounting). */
   refAssetUsd?: number;

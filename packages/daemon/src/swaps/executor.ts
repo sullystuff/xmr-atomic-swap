@@ -33,9 +33,11 @@ import type { EncKeys } from '../rotation/index.js';
 import type { FrozenBy, Instruction, InstructionAction, IntentRow, Store, SwapFacts, SwapRow } from '../store/db.js';
 import { classOf } from '../store/classify.js';
 import { CrashError, type Journal } from '../store/journal.js';
-import { type Bytes, Emitter, KeyedMutex, errMsg, hex, toJson, unhex } from '../util.js';
+import { Risk } from '../risk/index.js';
+import { type Bytes, Emitter, KeyedMutex, errMsg, fromJson, hex, toJson, unhex } from '../util.js';
 import type { MakerWatcher } from '../watcher/index.js';
 import { solanaCallFee } from '../stats/costs.js';
+import { chainOrder, inChainOrder, opensBefore } from './order.js';
 import type { Shares } from './shares.js';
 
 export interface ExecutorOptions {
@@ -140,21 +142,22 @@ export class Executor {
       for (const view of await chain.discover()) {
         const ref = chain.refOf(view);
         if (this.store.swap(ref)) continue;
-        this.adopt(chain, ref, view);
+        // Where it sits on chain is recorded with it: contention between swaps is decided by that, never by the order they are found in.
+        this.adopt(chain, ref, view, await chain.openOrder(view).catch(() => null));
         adopted.push(ref);
       }
     }
     return adopted;
   }
 
-  private adopt(chain: SwapChain, ref: string, view: SwapView): void {
+  private adopt(chain: SwapChain, ref: string, view: SwapView, openOrder: [number, number] | null): void {
     const refPriceUsd = this.o.xmrUsd();
     const refAssetUsd = this.o.assetUsd?.(marketOf(chain.chain, view.asset)) ?? null;
     this.store.tx(() => {
       this.store.insertSwap({
         ref, chain: chain.chain, direction: view.direction, market: marketOf(chain.chain, view.asset), state: view.state, phase: 'seen', snapshot: snapshotOf(view), taker: view.taker,
         xmr: view.xmr.toString(), amount: view.amount.toString(), deposit: view.deposit.toString(), depth: view.depth, opened_at: Number(view.tLock), enc_version: view.makerEncVersion,
-        facts: { ...(refPriceUsd === null ? {} : { refPriceUsd }), ...(refAssetUsd === null ? {} : { refAssetUsd }) },
+        facts: { ...(refPriceUsd === null ? {} : { refPriceUsd }), ...(refAssetUsd === null ? {} : { refAssetUsd }), ...(openOrder ? { openOrder } : {}) },
       });
       // A share that came from an offer pool or a signed key pool is bound to the swap that took it; the first swap wins.
       const named = view.makerSpendPub.every((b) => b === 0) ? undefined : this.store.shareByPub(hex(view.makerSpendPub));
@@ -178,7 +181,7 @@ export class Executor {
   lastPass: { at: number; ms: number } | null = null;
   private async tickBody(): Promise<Map<string, StepOutcome>> {
     await this.scan().catch((e) => this.o.alerts.raise('warning', 'scan_failed', errMsg(e)));
-    const open = this.store.swaps({ open: true }).sort((a, b) => urgent(b) - urgent(a));
+    const open = this.store.swaps({ open: true }).sort((a, b) => urgent(b) - urgent(a) || chainOrder(a, b));
     const out = new Map<string, StepOutcome>();
     for (const row of open) out.set(row.ref, await this.step(row.ref));
     return out;
@@ -395,31 +398,16 @@ export class Executor {
   private async learn(row: SwapRow, chain: SwapChain, view: SwapView, now: bigint, fact: string, f: MakerFacts): Promise<StepOutcome | null> {
     switch (fact) {
       case 'dleq-proof': {
-        // Ethereum: the taker PUT its proof before locking. Missing or wrong means unusable input (reject with reason 1).
-        const blob = this.store.blob(hex(view.takerSpendPub));
-        let ok = false;
-        if (blob) {
-          try {
-            verifyTakerShare(blob, view, this.o.shares.ownCommitments());
-            ok = this.o.approvals.inputProblem(view) === null;
-          } catch {
-            ok = false;
-          }
-        }
-        if (ok) this.store.pinBlob(hex(view.takerSpendPub), row.ref);
-        this.store.patchFacts(row.ref, { takerProofOk: ok, ...(ok ? { verified: commitmentHash(view) } : {}) });
-        f.takerProofOk = ok;
+        f.takerProofOk = this.checkProof(row, view);
         return null;
       }
       case 'approval-decision': {
-        // Exposure limits, paying caps and unlocked outputs are shared by every pending swap: the check and the record
-        // of its verdict are one section, so two swaps decided at once cannot both take the last of a limit.
-        const d = await this.mutex.run('#approval-decision', async () => {
-          const got = await this.o.approvals.decide(view, row, this.offerFor(row));
-          // The verdict is bound to the lock it examined: remember what was verified.
-          if (got.verdict) this.store.patchFacts(row.ref, { approval: got.verdict, ...(got.verdict.approve ? { verified: commitmentHash(view) } : {}) });
-          return got;
-        });
+        // Everything visible at finality is adopted first: an earlier lock must be known before a later one is judged.
+        await this.scan().catch(() => undefined);
+        // Exposure limits, paying caps, unlocked outputs and key leaves are shared by every pending swap: the checks and the
+        // records of their verdicts are one section, and inside it the pending swaps are judged in ON-CHAIN order up to this
+        // one, so the swap opened first wins whatever order the daemon walks or discovers them in.
+        const d = await this.mutex.run('#approval-decision', () => this.decideInOrder(row.ref, view));
         if (!d.verdict) return { kind: 'waiting', on: 'approval-decision', until: deadlinesOf(view.chain, view).tPend };
         f.approval = d.verdict;
         return null;
@@ -447,6 +435,55 @@ export class Executor {
       default:
         return { kind: 'error', error: `unknown fact ${fact}` };
     }
+  }
+
+  /** Ethereum: the taker PUT its proof before locking. Missing or wrong means unusable input (reject with reason 1). Recorded with the swap. */
+  private checkProof(row: SwapRow, view: SwapView): boolean {
+    const blob = this.store.blob(hex(view.takerSpendPub));
+    let ok = false;
+    if (blob) {
+      try {
+        verifyTakerShare(blob, view, this.o.shares.ownCommitments());
+        ok = this.o.approvals.inputProblem(view) === null;
+      } catch {
+        ok = false;
+      }
+    }
+    if (ok) this.store.pinBlob(hex(view.takerSpendPub), row.ref);
+    this.store.patchFacts(row.ref, { takerProofOk: ok, ...(ok ? { verified: commitmentHash(view) } : {}) });
+    return ok;
+  }
+
+  /**
+   * Judge every pending swap that has no verdict yet, oldest on chain first, up to and including `ref`; return `ref`'s.
+   * A swap is judged against the claims of the swaps opened before it (approved, or held for the maker) and never against
+   * a later one. Its verdict is recorded at once, so it holds across a restart and while its approval is in flight.
+   * The caller holds the decision section.
+   */
+  private async decideInOrder(ref: string, live: SwapView): Promise<Awaited<ReturnType<Approvals['decide']>>> {
+    const target = this.store.swap(ref)!;
+    const pending = inChainOrder(this.store.swaps({ open: true }).filter((r) => r.state === SWAP_STATE.PENDING && (r.ref === ref || opensBefore(r, target))));
+    let mine: Awaited<ReturnType<Approvals['decide']>> | null = null;
+    for (const stale of pending) {
+      const r = this.store.swap(stale.ref)!;
+      const view = r.ref === ref ? live : r.snapshot ? fromJson<SwapView>(r.snapshot) : null;
+      if (!view) continue;
+      // Already settled one way or the other: the operator's own decision, a recorded verdict, an unusable proof.
+      if (r.ref !== ref && (r.facts.manual?.approve !== undefined || r.facts.approval !== undefined || r.facts.takerProofOk === false)) continue;
+      if (r.ref !== ref && r.chain === 'ethereum' && r.facts.takerProofOk === undefined && !this.checkProof(r, view)) continue;
+      // The claims that stand before this one: pending swaps opened earlier that were approved or are held for the maker.
+      const earlier = pending
+        .filter((e) => e.ref !== r.ref && opensBefore(e, r))
+        .map((e) => this.store.swap(e.ref)!)
+        .filter((e) => Risk.approved(e) && e.snapshot)
+        .map((e) => ({ ref: e.ref, chain: e.chain, direction: e.direction, makerSpendPub: fromJson<SwapView>(e.snapshot!).makerSpendPub }));
+      const got = await this.o.approvals.decide(view, r, this.offerFor(r), earlier);
+      // The verdict is bound to the lock it examined: remember what was verified. Left to the maker = its claim is held meanwhile.
+      if (got.verdict) this.store.patchFacts(r.ref, { approval: got.verdict, held: false, ...(got.verdict.approve ? { verified: commitmentHash(view) } : {}) });
+      else this.store.patchFacts(r.ref, { held: got.recommendation === 'approve' });
+      if (r.ref === ref) mine = got;
+    }
+    return mine ?? (await this.o.approvals.decide(live, target, this.offerFor(target)));
   }
 
   private makerShare(row: SwapRow, view: SwapView) {
@@ -542,6 +579,10 @@ export class Executor {
     if (this.o.config().raw.daemon.mode !== 'live') return { kind: 'parked', why: `dry run: would ${action}` };
     switch (action) {
       case 'prepare-lock-tx': {
+        // One output funds one lock. When the unlocked outputs cannot cover every swap still waiting for its lock, the ones opened
+        // first on chain get them: this one yields to the earlier ones, which take theirs (or give up) on their own step.
+        const waitingEarlier = this.store.swaps({ open: true }).filter((r) => r.ref !== row.ref && r.direction === 0 && r.state === SWAP_STATE.ACTIVE && !r.facts.lockFailed && !r.facts.manual?.abort && !this.store.lockTx(r.ref) && opensBefore(r, row));
+        if (waitingEarlier.length > 0 && this.o.inventory.usableAmounts().filter((a) => a >= view.xmr).length <= waitingEarlier.length) return { kind: 'waiting', on: 'earlier-lock', until: deadlinesOf(view.chain, view).tNote };
         const joint = this.joint(row, view);
         const lock = await this.o.inventory.prepareLock(row.ref, joint.address, view.xmr);
         if (lock === 'unavailable') {

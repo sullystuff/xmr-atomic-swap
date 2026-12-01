@@ -369,6 +369,98 @@ describe('finality on Ethereum', () => {
     expect(calls.filter((c) => (c.args as unknown[])[0] === second.id).map((c) => [c.functionName, (c.args as unknown[])[2]])).toEqual([['reject', 2]]);
     d.store.close();
   });
+
+  // ---------------------------------------------------------------- BUG-9: two locks, one key leaf
+  type Locked = ReturnType<typeof lock>;
+  const callsOn = (eth: FakeEthereum, l: Locked) => sentCalls(eth).filter((c) => (c.args as unknown[])[0] === l.id).map((c) => (c.functionName === 'reject' ? `reject:${String((c.args as unknown[])[2])}` : c.functionName));
+  /** Make locks final and visible, announcing their `Locked` events in `discovery` order (the order the daemon comes across them). */
+  function reveal(eth: FakeEthereum, swaps: Map<string, { latest: EthSwapStruct; final: EthSwapStruct | null }>, locks: Locked[], blocks: bigint[], discovery: number[]): void {
+    for (const i of discovery) {
+      swaps.set(locks[i]!.id, { latest: locks[i]!.pending, final: locks[i]!.pending });
+      emitLocked(eth, locks[i]!.id, blocks[i]!);
+    }
+    const top = blocks.reduce((a, b) => (a > b ? a : b));
+    if (top > eth.latest) eth.latest = top;
+    eth.finalized = top;
+  }
+
+  it.each([[0, 1], [1, 0]])('two locks naming one leaf become final between two passes: the one in the EARLIER block is approved, the later rejected with reason 2 (found %i then %i)', async (...discovery) => {
+    const { d, eth, swaps } = await boot();
+    const locks = [lock(d, eth, 3, true), lock(d, eth, 7, true)];
+    expect(locks[1]!.pending.makerSpendPub).toBe(locks[0]!.pending.makerSpendPub);
+    reveal(eth, swaps, locks, [100n, 101n], discovery);
+    await d.executor.tick();
+    expect([callsOn(eth, locks[0]!), callsOn(eth, locks[1]!)]).toEqual([['approve'], ['reject:2']]);
+    expect(d.store.swap(locks[0]!.id)!.facts.openOrder![0]).toBe(100);
+    expect(d.store.swap(locks[1]!.id)!.facts.openOrder![0]).toBe(101);
+    d.store.close();
+  });
+
+  it.each([[0, 1, 2], [2, 1, 0], [1, 2, 0]])('three locks naming one leaf, the same block: the lowest log index wins, whichever one the daemon steps first (stepped %i, %i, %i)', async (...stepOrder) => {
+    const { d, eth, swaps } = await boot();
+    const locks = [lock(d, eth, 3, true), lock(d, eth, 7, true), lock(d, eth, 11, true)];
+    // One block; the logs are numbered in the order the transactions were mined.
+    reveal(eth, swaps, locks, [100n, 100n, 100n], [0, 1, 2]);
+    await d.executor.scan();
+    const orders = locks.map((l) => d.store.swap(l.id)!.facts.openOrder!);
+    expect(orders.every((o) => o[0] === 100)).toBe(true);
+    expect(orders[0]![1] < orders[1]![1] && orders[1]![1] < orders[2]![1]).toBe(true);
+    for (const i of stepOrder) await d.executor.step(locks[i]!.id);
+    expect(locks.map((l) => callsOn(eth, l))).toEqual([['approve'], ['reject:2'], ['reject:2']]);
+    d.store.close();
+  });
+
+  it('a restart between seeing the two locks and deciding: still the earlier one', async () => {
+    const { w, d, eth, swaps } = await boot();
+    const locks = [lock(d, eth, 3, true), lock(d, eth, 7, true)];
+    reveal(eth, swaps, locks, [100n, 101n], [1, 0]);
+    await d.executor.scan();
+    expect(sentCalls(eth)).toEqual([]);
+    d.store.close();
+    const again = await w.boot({ ethTransport: eth });
+    // The later one is stepped first after the restart.
+    await again.executor.step(locks[1]!.id);
+    await again.executor.step(locks[0]!.id);
+    expect([callsOn(eth, locks[0]!), callsOn(eth, locks[1]!)]).toEqual([['approve'], ['reject:2']]);
+    again.store.close();
+  });
+
+  it('the earlier lock is approved and its approval is still unconfirmed: a later lock on the same leaf does not displace it, before or after a restart', async () => {
+    const { w, d, eth, swaps } = await boot();
+    const first = lock(d, eth, 3, true);
+    reveal(eth, swaps, [first], [100n], [0]);
+    await d.executor.tick();
+    // Sent, never mined: the swap still reads PENDING on chain.
+    expect(callsOn(eth, first)).toEqual(['approve']);
+    const second = lock(d, eth, 7, true);
+    reveal(eth, swaps, [second], [101n], [0]);
+    (d.eth as unknown as { known: Set<string> }).known.delete(second.id);
+    d.store.setMeta('eth_cursor', '101');
+    await d.executor.tick();
+    expect(callsOn(eth, second)).toEqual(['reject:2']);
+    d.store.close();
+    const again = await w.boot({ ethTransport: eth });
+    const third = lock(again, eth, 11, true);
+    reveal(eth, swaps, [third], [102n], [0]);
+    again.store.setMeta('eth_cursor', '102');
+    await again.recover();
+    await again.executor.tick();
+    expect(callsOn(eth, third)).toEqual(['reject:2']);
+    // The approval was never repeated while its first transaction may still be mined.
+    expect(callsOn(eth, first)).toEqual(['approve']);
+    again.store.close();
+  });
+
+  it('an earlier lock whose own proof is unusable does not hold the leaf: it is rejected with reason 1 and the later lock gets it', async () => {
+    const { d, eth, swaps } = await boot();
+    const locks = [lock(d, eth, 3, false), lock(d, eth, 7, true)];
+    reveal(eth, swaps, locks, [100n, 101n], [1, 0]);
+    await d.executor.scan();
+    await d.executor.step(locks[1]!.id);
+    await d.executor.step(locks[0]!.id);
+    expect([callsOn(eth, locks[0]!), callsOn(eth, locks[1]!)]).toEqual([['reject:1'], ['approve']]);
+    d.store.close();
+  });
 });
 
 // ------------------------------------------------------------------------------------------------ BUG-8 on Ethereum

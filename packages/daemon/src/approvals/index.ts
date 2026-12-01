@@ -69,7 +69,12 @@ export class Approvals {
   }
 
   /** Apply the rules to a pending swap. Pure apart from the balance read. */
-  async decide(view: SwapView, row: Pick<SwapRow, 'ref' | 'taker' | 'market'>, offer: ResolvedOffer | undefined): Promise<Decision> {
+  /**
+   * `earlier`: the pending swaps that were opened BEFORE this one on chain and still hold a claim (approved, or held for
+   * the maker). They are what this swap contends with: a key leaf one of them names is taken, whichever swap the daemon
+   * happened to look at first. (Their XMR, per-taker and daily amounts are counted by `Risk` from the same records.)
+   */
+  async decide(view: SwapView, row: Pick<SwapRow, 'ref' | 'taker' | 'market'>, offer: ResolvedOffer | undefined, earlier: { ref: string; makerSpendPub: Uint8Array; chain: ChainName; direction: number }[] = []): Promise<Decision> {
     const cfg = this.o.config();
     const a = cfg.raw.approvals;
     const reject = (reason: 0 | 1 | 2, why: string): Decision => ({ verdict: { approve: false, reason }, recommendation: 'reject', reasons: [why] });
@@ -81,6 +86,8 @@ export class Approvals {
       const share = this.o.store.shareByPub(Buffer.from(view.makerSpendPub).toString('hex'));
       if (!share) return reject(REJECT_REASON.UNUSABLE_INPUT, 'the lock names a key leaf this maker does not hold');
       if (share.swap_ref && share.swap_ref !== row.ref) return reject(REJECT_REASON.LEAF_CONSUMED, 'another swap already took this key leaf');
+      // Two locks naming one leaf: the one that was opened first on chain has it.
+      if (earlier.some((e) => e.chain === 'ethereum' && e.direction === 0 && e.ref !== row.ref && bytesEqual(e.makerSpendPub, view.makerSpendPub))) return reject(REJECT_REASON.LEAF_CONSUMED, 'a lock opened earlier on chain names this key leaf');
     }
     if (a.deny.some((d) => same(d, row.taker))) return reject(REJECT_REASON.MAKER_CHOICE, 'the taker is on the deny list');
     if (!offer || !offer.configured) return reject(REJECT_REASON.MAKER_CHOICE, 'this market and direction is switched off');

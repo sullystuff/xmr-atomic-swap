@@ -29,6 +29,8 @@ export interface SwapChain {
   getSwap(ref: string): Promise<SwapView | null>;
   /** Swaps naming this maker that exist at `finalized` and may be unknown to the database. */
   discover(): Promise<SwapView[]>;
+  /** Where a swap's opening transaction sits on the chain, for ordering contenders: `[block or slot, log index or 0]`; `null` when it cannot be read. */
+  openOrder(s: SwapView): Promise<[number, number] | null>;
   /** The reference string of a swap view: base58 PDA (Solana) or 0x swap id (Ethereum). */
   refOf(s: SwapView): string;
   /**
