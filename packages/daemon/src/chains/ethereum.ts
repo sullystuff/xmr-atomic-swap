@@ -21,6 +21,8 @@ export interface EthereumChainOptions {
   clock?: () => number;
   /** A transaction that neither lands nor is replaced for this long is reported `pending` with `stuck` meta; the executor parks it. */
   stuckAfterMs?: number;
+  /** Override of `DROPPED_AFTER_MS` (tests). */
+  droppedAfterMs?: number;
 }
 
 export class EthereumChain implements SwapChain {
@@ -128,7 +130,10 @@ export class EthereumChain implements SwapChain {
     return this.sendCall(built, onSigned, { secret: call.name === 'claim' || call.name === 'refund' });
   }
 
-  async status(tx: string, meta: Record<string, unknown> | null): Promise<TxStatus> {
+  /** How long a transaction no node knows any more is waited for before a self-resolving one counts as not landed, milliseconds. */
+  static readonly DROPPED_AFTER_MS = 180_000;
+
+  async status(tx: string, meta: Record<string, unknown> | null, opts: { droppedIsDead?: boolean } = {}): Promise<TxStatus> {
     const r = (await this.client.transport.request({ method: 'eth_getTransactionReceipt', params: [tx] })) as { blockNumber: string; status: string; gasUsed?: string; effectiveGasPrice?: string } | null;
     if (r) {
       const fee = r.gasUsed && r.effectiveGasPrice ? BigInt(r.gasUsed) * BigInt(r.effectiveGasPrice) : undefined;
@@ -142,6 +147,15 @@ export class EthereumChain implements SwapChain {
     if (nonce !== null) {
       const used = Number(BigInt((await this.client.transport.request({ method: 'eth_getTransactionCount', params: [from, this.tag] })) as string));
       if (used > nonce) return { state: 'dead' };
+    }
+    if (opts.droppedIsDead) {
+      // Self-resolving calls only: gone from the pool (the node no longer knows the hash) for longer than the bound. A fresh one
+      // signs the same nonce, so even if the old one resurfaced at most one of the two can ever be mined.
+      const signedAt = typeof meta?.['signedAtMs'] === 'number' ? (meta['signedAtMs'] as number) : null;
+      if (signedAt !== null && this.clock() - signedAt > (this.o.droppedAfterMs ?? EthereumChain.DROPPED_AFTER_MS)) {
+        const known = await this.client.transport.request({ method: 'eth_getTransactionByHash', params: [tx] }).then((r) => r !== null && r !== undefined, () => true);
+        if (!known) return { state: 'dead' };
+      }
     }
     return { state: 'pending' };
   }

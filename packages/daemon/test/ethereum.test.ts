@@ -370,3 +370,111 @@ describe('finality on Ethereum', () => {
     d.store.close();
   });
 });
+
+// ------------------------------------------------------------------------------------------------ BUG-8 on Ethereum
+
+describe('Ethereum: a restart with a journaled transaction the network never mined (BUG-8)', () => {
+  const reviewAlerts = (d: Daemon) => d.alerts.list(200).filter((a) => ['tx_needs_review', 'transfer_needs_review', 'tx_stuck'].includes(a.kind));
+  /** Journal, sign and hand a call to the endpoint, which records it and never mines it. */
+  async function unmined(d: Daemon, eth: FakeEthereum, call: 'bump_epochs' | 'revoke_approval' | 'push_owed'): Promise<number> {
+    const c = d.eth!.client.contract;
+    for (const fn of ['bumpEpochs', 'revokeApproval', 'pushOwed']) eth.views[fn] = () => undefined;
+    const built = call === 'bump_epochs' ? c.bumpEpochs(true, false) : call === 'revoke_approval' ? c.revokeApproval(new Uint8Array(32).fill(7)) : c.pushOwed(`0x${'00'.repeat(20)}`, TAKER as `0x${string}`);
+    const { id } = await d.journal.broadcast('eth_tx', null, { call }, (onSigned) => d.eth!.sendCall(built, onSigned));
+    expect(d.store.intent(id)).toMatchObject({ status: 'sent', tx: expect.stringMatching(/^0x[0-9a-f]{64}$/) });
+    // The endpoint counts what it was handed, as a node's pending nonce does.
+    eth.nonces.set(d.eth!.operator, eth.sentRaw.length);
+    return id;
+  }
+  /** The nonce the chain has consumed at the finality tag (the fake serves one figure for every tag: set it back for the lookups). */
+  const consumed = (d: Daemon, eth: FakeEthereum, n: number) => eth.nonces.set(d.eth!.operator, n);
+
+  it('self-resolving calls stay pending and are never parked; "did not land" once another transaction took the nonce, or once no node knows them after the bounded wait', async () => {
+    let { w, d, eth } = await boot();
+    const first = await unmined(d, eth, 'bump_epochs');
+    const second = await unmined(d, eth, 'revoke_approval');
+    const sent = eth.sentRaw.length;
+    consumed(d, eth, 0);
+    d.store.close();
+    d = await w.boot({ ethTransport: eth });
+    await d.recover();
+    expect([first, second].map((id) => d.store.intent(id)!.status)).toEqual(['sent', 'sent']);
+    expect(d.store.needsReviewCount()).toBe(0);
+    expect(reviewAlerts(d)).toEqual([]);
+    // The node still holds them in its pool: nothing to decide, however old they are.
+    const real = eth.request.bind(eth);
+    let pool: 'known' | 'gone' = 'known';
+    eth.request = async (a) => (a.method === 'eth_getTransactionByHash' ? (pool === 'known' ? { hash: (a.params as string[])[0] } : null) : real(a));
+    for (const id of [first, second]) d.store.setIntent(id, 'sent', { meta: { signedAtMs: Date.now() - 600_000 } });
+    await d.resolveLooseIntents(false);
+    expect([first, second].map((id) => d.store.intent(id)!.status)).toEqual(['sent', 'sent']);
+    // The first one's nonce is consumed by another transaction: it can never be mined.
+    consumed(d, eth, 1);
+    await d.resolveLooseIntents(false);
+    expect([first, second].map((id) => [d.store.intent(id)!.status, d.store.intent(id)!.error])).toEqual([['failed', 'did not land'], ['sent', null]]);
+    // The second: gone from the pool. Within the bounded wait it is still waited for; after it, it did not land.
+    pool = 'gone';
+    d.store.setIntent(second, 'sent', { meta: { signedAtMs: Date.now() - 1_000 } });
+    await d.resolveLooseIntents(false);
+    expect(d.store.intent(second)!.status).toBe('sent');
+    d.store.setIntent(second, 'sent', { meta: { signedAtMs: Date.now() - 600_000 } });
+    await d.resolveLooseIntents(false);
+    expect([d.store.intent(second)!.status, d.store.intent(second)!.error]).toEqual(['failed', 'did not land']);
+    expect(d.store.needsReviewCount()).toBe(0);
+    expect(reviewAlerts(d)).toEqual([]);
+    expect(d.alerts.list(200).filter((a) => a.kind === 'tx_failed')).toEqual([]);
+    // Nothing was sent again by the lookups.
+    expect(eth.sentRaw.length).toBe(sent);
+    d.store.close();
+  });
+
+  it('a guarded call cannot be decided by waiting on Ethereum: parked after a restart, never re-sent, never judged by the pool; a later proof settles it', async () => {
+    let { w, d, eth } = await boot();
+    const dead = await unmined(d, eth, 'push_owed');
+    const mined = await unmined(d, eth, 'push_owed');
+    const sent = eth.sentRaw.length;
+    consumed(d, eth, 0);
+    d.store.close();
+    d = await w.boot({ ethTransport: eth });
+    await d.recover();
+    // No receipt, the nonce still free: it may sit in a pool and be mined at any time. For the maker to look at.
+    expect([dead, mined].map((id) => d.store.intent(id)!.status)).toEqual(['needs_review', 'needs_review']);
+    expect(reviewAlerts(d).map((a) => a.kind)).toEqual(['tx_needs_review', 'tx_needs_review']);
+    // Gone from this node's pool for an hour: still not a proof for a transaction that moves funds.
+    const real = eth.request.bind(eth);
+    eth.request = async (a) => (a.method === 'eth_getTransactionByHash' ? null : real(a));
+    for (const id of [dead, mined]) d.store.setIntent(id, 'needs_review', { meta: { signedAtMs: Date.now() - 3_600_000 } });
+    await d.resolveLooseIntents(false);
+    expect([dead, mined].map((id) => d.store.intent(id)!.status)).toEqual(['needs_review', 'needs_review']);
+    // Proof arrives: one's nonce was taken by another transaction, the other was mined and is final.
+    const hashOf = (id: number) => d.store.intent(id)!.tx!;
+    eth.receipts.set(hashOf(mined), { blockNumber: '0x50', blockHash: eth.block(0x50n).hash, status: '0x1' });
+    consumed(d, eth, 1);
+    await d.resolveLooseIntents(false);
+    expect([d.store.intent(dead)!.status, d.store.intent(mined)!.status]).toEqual(['failed', 'confirmed']);
+    expect(d.store.needsReviewCount()).toBe(0);
+    expect(eth.sentRaw.length).toBe(sent);
+    d.store.close();
+  });
+
+  it('status(): the pool rule is only ever applied when asked for, and only after the bounded wait', async () => {
+    const { d, eth } = await boot();
+    const id = await unmined(d, eth, 'bump_epochs');
+    consumed(d, eth, 0);
+    const i = d.store.intent(id)!;
+    const real = eth.request.bind(eth);
+    eth.request = async (a) => (a.method === 'eth_getTransactionByHash' ? null : real(a));
+    const old = { ...i.meta, signedAtMs: Date.now() - 600_000 };
+    expect(await d.eth!.status(i.tx!, old)).toEqual({ state: 'pending' });
+    expect(await d.eth!.status(i.tx!, old, { droppedIsDead: false })).toEqual({ state: 'pending' });
+    expect(await d.eth!.status(i.tx!, { ...i.meta, signedAtMs: Date.now() }, { droppedIsDead: true })).toEqual({ state: 'pending' });
+    expect(await d.eth!.status(i.tx!, old, { droppedIsDead: true })).toEqual({ state: 'dead' });
+    // An endpoint that cannot answer the pool question is not a "no".
+    eth.request = async (a) => {
+      if (a.method === 'eth_getTransactionByHash') throw new Error('method not found');
+      return real(a);
+    };
+    expect(await d.eth!.status(i.tx!, old, { droppedIsDead: true })).toEqual({ state: 'pending' });
+    d.store.close();
+  });
+});

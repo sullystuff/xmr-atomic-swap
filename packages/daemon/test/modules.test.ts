@@ -1,5 +1,6 @@
 // The remaining tools of DESIGN's "Maker tools" table, each against the SDK's fakes or the simulated program.
-import { mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { readFileSync, statSync, writeFileSync } from 'node:fs';
+import { testDir } from './tmp.js';
 import os from 'node:os';
 import path from 'node:path';
 import { Transaction } from '@solana/web3.js';
@@ -46,7 +47,7 @@ const endpointOf = (d: Daemon, w: World) =>
 
 describe('keystore and database', () => {
   it('seals the seed and the operator keys with the passphrase; a wrong passphrase opens nothing; the file is never overwritten', () => {
-    const dir = mkdtempSync(path.join(os.tmpdir(), 'xmrswap-ks-'));
+    const dir = testDir('ks-');
     const k = new Keystore({ seed: fill(1), solanaOperator: fill(2), ethereumOperator: fill(3) });
     k.save(dir, 'correct horse');
     const raw = readFileSync(path.join(dir, 'keystore.json'), 'utf8');
@@ -368,7 +369,7 @@ describe('inbox and the maker endpoint', () => {
   });
 
   it('Tor settings: reads the hostname file, prints the torrc lines', () => {
-    const dir = mkdtempSync(path.join(os.tmpdir(), 'xmrswap-tor-'));
+    const dir = testDir('tor-');
     const file = path.join(dir, 'hostname');
     expect(readOnionHostname(file)).toBeNull();
     writeFileSync(file, `${'a'.repeat(56)}.onion\n`);

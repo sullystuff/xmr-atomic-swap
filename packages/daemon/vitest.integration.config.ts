@@ -6,7 +6,8 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
   test: {
     include: ['test/integration/*.test.ts'],
-    globalSetup: ['../sdk/test/integration/global-setup.ts'],
+    globalSetup: ['../sdk/test/integration/global-setup.ts', 'test/global-setup.ts'],
+    setupFiles: ['test/setup.ts'],
     testTimeout: 900_000,
     hookTimeout: 900_000,
     fileParallelism: false,

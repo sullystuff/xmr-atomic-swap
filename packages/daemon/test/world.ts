@@ -1,6 +1,5 @@
 /** A daemon over the in-memory fakes: the real wiring, a real SQLite file, real cryptography, no sockets. */
-import { mkdtempSync, writeFileSync } from 'node:fs';
-import os from 'node:os';
+import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { init, x25519Public } from '@xmrswap/core-wasm';
 import { Daemon, type DaemonOptions } from '../src/daemon.js';
@@ -8,6 +7,7 @@ import { Keystore } from '../src/keystore/index.js';
 import type { PriceSourceClient } from '../src/pricing/sources.js';
 import type { CrashHook } from '../src/store/journal.js';
 import { FakeMonero, SimSolana } from './sim.js';
+import { testDir } from './tmp.js';
 
 const fill = (n: number) => new Uint8Array(32).fill(n);
 export const ENC_SECRET_V1 = fill(0x31);
@@ -58,7 +58,7 @@ export interface World {
 
 export async function makeWorld(toml: string = BASE_TOML, opts: { outputs?: bigint[] } = {}): Promise<World> {
   await init();
-  const dir = mkdtempSync(path.join(os.tmpdir(), 'xmrswap-daemon-test-'));
+  const dir = testDir('world-');
   const keystore = new Keystore({ seed: fill(77), solanaOperator: fill(3), ethereumOperator: fill(12) });
   const log: string[] = [];
   const sim = new SimSolana(keystore.solana.publicKey, x25519Public(ENC_SECRET_V1), log);

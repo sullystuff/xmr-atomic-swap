@@ -2,7 +2,8 @@
 // two vault accounts from svm-rpc, publishes an offer priced from them on the real program, and
 // completes a buy-XMR swap with real XMR on the regtest. No other price source exists in its file,
 // and none is ever called. Loopback only.
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
+import { testDir } from '../tmp.js';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -71,7 +72,7 @@ beforeAll(async () => {
   await sol.svm.mintTo(sol.usdc, poolOwner, 300_000n * 10n ** 6n);
   vaults = { base: ata(poolOwner, wxmr).toBase58(), quote: ata(poolOwner, sol.usdc).toBase58() };
 
-  const dir = mkdtempSync(path.join(os.tmpdir(), 'xmrswap-daemon-pool-'));
+  const dir = testDir('it-pool-');
   const configPath = path.join(dir, 'maker.toml');
   const toml = [
     '[daemon]', 'mode = "live"', '',

@@ -31,6 +31,7 @@ import type { MoneroView } from '../monero/nodes.js';
 import type { MoneroBroadcaster } from '../monero/wallet.js';
 import type { EncKeys } from '../rotation/index.js';
 import type { FrozenBy, Instruction, InstructionAction, IntentRow, Store, SwapFacts, SwapRow } from '../store/db.js';
+import { classOf } from '../store/classify.js';
 import { CrashError, type Journal } from '../store/journal.js';
 import { type Bytes, Emitter, KeyedMutex, errMsg, hex, toJson, unhex } from '../util.js';
 import type { MakerWatcher } from '../watcher/index.js';
@@ -263,7 +264,9 @@ export class Executor {
         continue;
       }
       if (!isChainTx || !intent.tx) continue;
-      const status = await chain.status(intent.tx, intent.meta);
+      // Its class decides what may be done while its fate is unknown (`store/classify.ts`).
+      const cls = classOf(intent);
+      const status = await chain.status(intent.tx, intent.meta, { droppedIsDead: cls === 'self_resolving' });
       const secret = intent.payload['secret'] === true;
       if (status.state === 'confirmed') {
         this.o.journal.resolve(intent, 'confirmed');
@@ -277,10 +280,12 @@ export class Executor {
         if (status.state === 'failed' && secret) this.o.alerts.raise('critical', 'secret_tx_failed', `a ${String(intent.payload['call'])} transaction failed on-chain; its arguments are public`, row.ref);
         if (row.needs_review) this.store.updateSwap(row.ref, { needs_review: 0 });
       } else {
-        // Still in flight. Never send again while it may land; park it for a human once it has been stuck too long, and keep checking.
+        // Still in flight: it may yet land, so nothing is sent again. A call that moves funds or reveals a secret is parked for a
+        // human once it has stayed undecidable too long (and is still looked up on every step). A self-resolving call is never
+        // parked: it is simply waited for until it confirms or can no longer land, and then planned afresh.
         const signedAt = typeof intent.meta?.['signedAtMs'] === 'number' ? (intent.meta['signedAtMs'] as number) : this.clock();
         const limit = this.o.stuckAfterMs?.[row.chain] ?? (row.chain === 'ethereum' ? 3_600_000 : 300_000);
-        if (intent.status === 'sent' && this.clock() - signedAt > limit) {
+        if (cls !== 'self_resolving' && intent.status === 'sent' && this.clock() - signedAt > limit) {
           this.o.journal.resolve(intent, 'needs_review', 'sent, neither confirmed nor dead');
           this.store.updateSwap(row.ref, { needs_review: 1 });
           this.o.alerts.raise('critical', 'tx_stuck', `transaction ${intent.tx} of this swap is neither confirmed nor dead; it is not re-sent`, row.ref);

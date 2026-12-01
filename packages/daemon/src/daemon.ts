@@ -37,7 +37,8 @@ import { Registration } from './registration/index.js';
 import { Risk } from './risk/index.js';
 import { EncKeys, Rotation } from './rotation/index.js';
 import { Store } from './store/db.js';
-import { type CrashHook, Journal } from './store/journal.js';
+import { CrashError, type CrashHook, Journal } from './store/journal.js';
+import { classOf } from './store/classify.js';
 import { Executor } from './swaps/executor.js';
 import { Shares } from './swaps/shares.js';
 import { ETH_SWAP_GAS_MAX, swapCosts } from './stats/costs.js';
@@ -546,41 +547,75 @@ export class Daemon {
   }
 
   /**
-   * Intents that belong to no swap (offer refreshes, rotations, registry updates, messages, splits, venue transfers):
-   * each is looked up, never assumed. `afterRestart`: what a crash left unfinished is failed (nothing was signed) or,
-   * for a transfer to a third party, parked for the maker and never re-sent.
+   * Intents that belong to no swap (offer refreshes, rotations, registry updates, messages, splits, venue transfers,
+   * parked-payout deliveries): each is looked up, never assumed, and treated by its class (`store/classify.ts`).
+   *
+   * Self-resolving (idempotent, no funds to a third party, no secret): kept pending and looked up on every pass until it is
+   * confirmed or can no longer land; then "did not land", and the loop that owns it plans a fresh one. Never parked, never
+   * an alert, restart or not.
+   *
+   * Guarded (funds or a secret): the same lookup first. Confirmed, or provably unable to land, is resolved as such; a Solana
+   * transaction whose blockhash is still valid is waited for (its fate is known within about a minute). Only what cannot be
+   * decided is parked for the maker after a restart, and never re-sent: an Ethereum transaction with no receipt whose nonce
+   * is still free, a Solana one signed without a recorded expiry height, a transfer step that was cut before it was
+   * recorded, and any Monero payment (whether a relay reached the network cannot be proven from here).
    */
   async resolveLooseIntents(afterRestart: boolean): Promise<void> {
-    for (const i of this.store.intents({ status: ['planned', 'sent'] })) {
+    for (const i of this.store.intents({ status: ['planned', 'sent', 'needs_review'] })) {
       if (i.swap_ref) continue;
-      if (i.kind === 'venue_transfer' || i.kind === 'xmr_send') {
-        if (!afterRestart) continue; // its own sender is still waiting for the confirmation
-        this.journal.resolve(i, 'needs_review', 'interrupted; check the venue and the wallet before acknowledging');
-        this.alerts.raise('critical', 'transfer_needs_review', `a ${i.kind} was interrupted by a restart and is parked for review; it is not re-sent`);
-        continue;
-      }
+      const cls = classOf(i);
+      // What is already parked is still looked up: a later proof (it landed, or it can no longer land) settles it without the maker.
+      const parked = i.status === 'needs_review';
+      const ownSender = i.kind === 'venue_transfer' || i.kind === 'xmr_send';
+      // While the process that sent it is alive, a transfer's own sender is waiting for its confirmation.
+      if (ownSender && !afterRestart && !parked) continue;
+      const park = (why: string): void => {
+        this.journal.resolve(i, 'needs_review', why);
+        if (ownSender) this.alerts.raise('critical', 'transfer_needs_review', `a ${i.kind} was interrupted by a restart and is parked for review; it is not re-sent`);
+        else this.alerts.raise('warning', 'tx_needs_review', `transaction ${i.tx} (${String(i.payload['call'] ?? i.kind)}) was sent before a restart and is neither confirmed nor dead; it is not re-sent`);
+      };
       if (i.status === 'planned') {
-        if (afterRestart) this.journal.resolve(i, 'failed', 'interrupted before completion');
+        if (!afterRestart) continue;
+        // A transfer's step may have acted before its row was completed: for the maker to check. Anything else was never signed.
+        if (ownSender) park('interrupted; check the venue and the wallet before acknowledging');
+        else this.journal.resolve(i, 'failed', 'interrupted before completion');
         continue;
       }
-      const chain = i.kind === 'sol_tx' ? this.sol : i.kind === 'eth_tx' ? this.eth : null;
-      if (!chain || !i.tx) continue;
-      const s = await chain.status(i.tx, i.meta).catch(() => null);
+      const on = i.kind === 'sol_tx' ? 'solana' : i.kind === 'eth_tx' ? 'ethereum' : i.kind === 'venue_transfer' ? i.payload['chain'] : null;
+      const chain = on === 'solana' ? this.sol : on === 'ethereum' ? this.eth : null;
+      if (!chain || !i.tx) {
+        // Not a chain transaction this daemon can look up (a Monero payment): undecidable.
+        if (afterRestart && cls === 'guarded' && !parked) park('interrupted; check the venue and the wallet before acknowledging');
+        continue;
+      }
+      const s = await chain.status(i.tx, i.meta, { droppedIsDead: cls === 'self_resolving' }).catch(() => null);
       if (s?.state === 'confirmed') this.journal.resolve(i, 'confirmed');
       else if (s?.state === 'failed' || s?.state === 'dead') {
         this.journal.resolve(i, 'failed', s.state === 'failed' ? 'the transaction failed on-chain' : 'did not land');
-        this.alerts.raise('warning', 'tx_failed', `${String(i.payload['call'] ?? i.kind)} (${i.tx}) ${s.state === 'failed' ? 'failed on-chain' : 'did not land'}`);
-      } else if (afterRestart) {
-        this.journal.resolve(i, 'needs_review', 'sent before a restart; neither confirmed nor dead');
-        this.alerts.raise('warning', 'tx_needs_review', `transaction ${i.tx} (${String(i.payload['call'] ?? i.kind)}) was sent before a restart and is neither confirmed nor dead; it is not re-sent`);
-      }
+        // A self-resolving call that did not land is planned afresh by its own loop: a note for the record, nothing for the maker to do.
+        if (cls === 'self_resolving') this.alerts.raise('info', 'tx_did_not_land', `${String(i.payload['call'] ?? i.kind)} (${i.tx}) ${s.state === 'failed' ? 'failed on-chain' : 'did not land'}; it is planned again by itself`, null, 0);
+        else this.alerts.raise('warning', 'tx_failed', `${String(i.payload['call'] ?? i.payload['label'] ?? i.kind)} (${i.tx}) ${s.state === 'failed' ? 'failed on-chain' : 'provably did not land; nothing left the wallet'}`);
+      } else if (afterRestart && cls !== 'self_resolving' && !parked && !this.decidesItself(on as ChainName, i.meta)) park('sent before a restart; neither confirmed nor provably dead');
+      // else: still in flight (or the endpoint did not answer). It stays `sent` and is looked up again on the next pass.
     }
+  }
+
+  /**
+   * Whether waiting alone will settle a sent transaction. Solana: yes, when the height its blockhash is valid to was recorded
+   * at signing (after it, the transaction is on chain or can never be): about a minute. Ethereum: no; a transaction may sit
+   * in some pool indefinitely, and only its receipt or another transaction taking its nonce is proof.
+   */
+  private decidesItself(chain: ChainName, meta: Record<string, unknown> | null): boolean {
+    return chain === 'solana' && typeof meta?.['lastValidBlockHeight'] === 'number';
   }
 
   async start(): Promise<void> {
     await this.recover();
     // Only now resume quoting. A stopped daemon's offers lapsed by themselves through `valid_secs`.
-    await this.offers.tick(true).catch((e) => this.alerts.raise('warning', 'offer_refresh_failed', errMsg(e)));
+    await this.offers.tick(true).catch((e) => {
+      if (e instanceof CrashError) throw e;
+      this.alerts.raise('warning', 'offer_refresh_failed', errMsg(e));
+    });
     if (this.o.timers === false) return;
     this.watchConfig();
     const every = (name: string, ms: number, fn: () => Promise<unknown>) => {
@@ -600,6 +635,8 @@ export class Daemon {
       await this.inbox.pollSolana();
       await this.inbox.pollEthereum();
     });
+    // Transactions of no swap that are still in flight (an offer refresh cut by a restart, a delivery): looked up until their fate is known.
+    every('intents', 10_000, () => this.resolveLooseIntents(false));
     every('housekeeping', 60_000, () => this.housekeeping());
   }
 

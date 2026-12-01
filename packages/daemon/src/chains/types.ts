@@ -37,8 +37,16 @@ export interface SwapChain {
    * transaction id, or `null` when the chain has nothing to send for this call.
    */
   send(s: SwapView, call: FlowCall, m: CallMaterial, onSigned: OnSigned): Promise<string | null>;
-  /** Where a sent transaction stands, from its id and the metadata recorded at signing. */
-  status(tx: string, meta: Record<string, unknown> | null): Promise<TxStatus>;
+  /**
+   * Where a sent transaction stands, from its id and the metadata recorded at signing.
+   *
+   * `dead` is a proof, never a guess. Solana: no status and the blockhash has expired (by block height): it can never
+   * land. Ethereum: the account's nonce at the finality tag has moved past the transaction's: another one took its place.
+   * `droppedIsDead` (only ever passed for a self-resolving intent) adds one more case on Ethereum: no node the daemon
+   * asks knows the transaction any more after a bounded wait. That is not a proof (another node may still hold it), which
+   * is why it is not used for a transaction that carries funds or a secret.
+   */
+  status(tx: string, meta: Record<string, unknown> | null, opts?: { droppedIsDead?: boolean }): Promise<TxStatus>;
 }
 
 /** A refusal before broadcast: the simulation failed. Nothing left the process. */

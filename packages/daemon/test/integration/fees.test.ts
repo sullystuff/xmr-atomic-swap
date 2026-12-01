@@ -6,7 +6,8 @@
 // in each direction at a fee of 0 with the maker's exact balances; the same at 5 bps; the fee
 // raised above an offer's own limit (the next lock is refused on chain, the offer is flagged,
 // re-publication follows the setting); a swap opened at 0 that the daemon claims after a raise.
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
+import { testDir } from '../tmp.js';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -164,7 +165,7 @@ beforeAll(async () => {
   const h = (await height(NODE_A)).height;
   await mine(Math.max(100, 730 - h), takerXmrAddress);
   await openWallet('daemon-a2-maker');
-  const dir = mkdtempSync(path.join(os.tmpdir(), 'xmrswap-daemon-a2-'));
+  const dir = testDir('it-a2-');
   configPath = path.join(dir, 'maker.toml');
   writeFileSync(configPath, toml(2));
   const env: Record<string, string> = { IT_SOL: sol.svm.url, IT_ETH: eth.url, IT_XMR_A: NODE_A, IT_XMR_B: NODE_B, IT_XMR_WALLET: WALLET };

@@ -10,7 +10,8 @@
 // pauses it while the daemon is down, and the daemon's refund afterwards.
 //
 // Run with `pnpm --filter @xmrswap/daemon test:integration` (the script takes the shared lock).
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
+import { testDir } from '../tmp.js';
 import os from 'node:os';
 import path from 'node:path';
 import { PublicKey } from '@solana/web3.js';
@@ -217,7 +218,7 @@ beforeAll(async () => {
   await mine(Math.max(100, 730 - h), takerXmrAddress);
   await openWallet('daemon-a1-maker');
 
-  const dir = mkdtempSync(path.join(os.tmpdir(), 'xmrswap-daemon-a1-'));
+  const dir = testDir('it-a1-');
   configPath = path.join(dir, 'maker.toml');
   writeFileSync(configPath, toml(24));
   const env: Record<string, string> = { IT_SOL: sol.svm.url, IT_ETH: eth.url, IT_XMR_A: NODE_A, IT_XMR_B: NODE_B, IT_XMR_WALLET: WALLET };

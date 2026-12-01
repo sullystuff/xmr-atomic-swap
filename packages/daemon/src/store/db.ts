@@ -64,7 +64,9 @@ CREATE TABLE IF NOT EXISTS freezes (swap_ref TEXT PRIMARY KEY, chain TEXT NOT NU
 `;
 
 export type IntentStatus = 'planned' | 'sent' | 'confirmed' | 'failed' | 'needs_review';
-export type IntentKind = 'sol_tx' | 'eth_tx' | 'xmr_prepare' | 'xmr_relay' | 'xmr_sweep' | 'xmr_split' | 'xmr_send' | 'venue_transfer' | 'watch_register';
+/** Every kind of intent the journal can hold. Each has a class in `store/classify.ts`; a test fails for one that has none. */
+export const INTENT_KINDS = ['sol_tx', 'eth_tx', 'xmr_prepare', 'xmr_relay', 'xmr_sweep', 'xmr_split', 'xmr_send', 'venue_transfer', 'watch_register'] as const;
+export type IntentKind = (typeof INTENT_KINDS)[number];
 export interface IntentRow {
   id: number;
   swap_ref: string | null;

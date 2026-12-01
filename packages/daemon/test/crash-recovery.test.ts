@@ -222,6 +222,15 @@ async function run(sc: Scenario, crashAt: number | null): Promise<{ points: numb
     sc.check(w, d, c);
     // Nothing is left half-done, and nothing was parked.
     expect(d.store.intents({ status: ['planned', 'sent', 'needs_review'] }).filter((i) => i.swap_ref !== null)).toEqual([]);
+    // Stricter (BUG-8): nothing at all is parked for review, of a swap or not. Every cut in this matrix is decidable (the
+    // blockhash of whatever was signed before the crash has expired by the restart), so nothing may be left to the maker.
+    expect(d.store.intents({ status: ['needs_review'] })).toEqual([]);
+    expect(d.store.needsReviewCount()).toBe(0);
+    expect(d.store.swaps().filter((x) => x.needs_review)).toEqual([]);
+    expect(d.alerts.list(500).filter((a) => ['tx_needs_review', 'transfer_needs_review', 'tx_stuck'].includes(a.kind))).toEqual([]);
+    // What a crash cut off and can still be looked up (an offer refresh signed just before it) is settled by the next pass, never parked.
+    await d.resolveLooseIntents(false);
+    expect(d.store.intents({ status: ['planned', 'sent'] }).filter((i) => i.swap_ref === null && (i.kind === 'sol_tx' || i.kind === 'eth_tx'))).toEqual([]);
   } catch (e) {
     (e as Error).message = `[crash at point ${String(crashAt)}: ${String(crashedAt)}] ${(e as Error).message}\nlog: ${w.log.join(' ')}\nrow: ${JSON.stringify(c.swap && d.store.swap(c.swap.pda), (_k, v) => (typeof v === 'bigint' ? v.toString() : v))?.slice(0, 600)}`;
     throw e;
@@ -580,6 +589,7 @@ describe('crash recovery: the daemon is down across the taker\'s claim-open time
     expect(d.store.watchAck(s.pda)).toMatchObject({ watcher: wt.solana });
     expect(d.alerts.list(50).find((a) => a.kind === 'swap_frozen')).toMatchObject({ level: 'warning', swap_ref: s.pda });
     expect(d.store.intents({ status: ['planned', 'sent', 'needs_review'] })).toEqual([]);
+    expect(d.store.needsReviewCount()).toBe(0);
     d.store.close();
   });
 });

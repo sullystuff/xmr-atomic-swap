@@ -4,7 +4,8 @@
 //
 // Run with `pnpm --filter @xmrswap/daemon test:integration` (it takes the shared lock
 // /tmp/xmrswap-integration.lock: other packages use the same regtest ports).
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
+import { testDir } from '../tmp.js';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -113,7 +114,7 @@ beforeAll(async () => {
   await mine(Math.max(100, 730 - h), takerXmrAddress);
   await openWallet('daemon-it-maker');
 
-  const dir = mkdtempSync(path.join(os.tmpdir(), 'xmrswap-daemon-it-'));
+  const dir = testDir('it-it-');
   const configPath = path.join(dir, 'maker.toml');
   writeFileSync(
     configPath,

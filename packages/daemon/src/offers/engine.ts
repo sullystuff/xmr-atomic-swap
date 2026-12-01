@@ -25,7 +25,7 @@ import type { Keystore } from '../keystore/index.js';
 import type { PriceEngine, Reference } from '../pricing/engine.js';
 import { Risk } from '../risk/index.js';
 import type { Store } from '../store/db.js';
-import type { Journal } from '../store/journal.js';
+import { CrashError, type Journal } from '../store/journal.js';
 import type { Shares } from '../swaps/shares.js';
 import { type Bytes, Emitter, errMsg, hex, picoToXmr, unhex } from '../util.js';
 import { type PricedOffer, priceOffer, xmrForUnits } from './price.js';
@@ -234,6 +234,8 @@ export class OfferEngine {
     try {
       await this.publish(cfg);
     } catch (e) {
+      // A simulated crash is the process dying, not a failed refresh.
+      if (e instanceof CrashError) throw e;
       this.o.alerts.raise('warning', 'offer_refresh_failed', errMsg(e));
       return { published: false, reason: errMsg(e) };
     }

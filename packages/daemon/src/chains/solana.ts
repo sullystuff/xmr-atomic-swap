@@ -93,7 +93,7 @@ export class SolanaChain implements SwapChain {
     return this.sendInstructions([ix], onSigned);
   }
 
-  async status(tx: string, meta: Record<string, unknown> | null): Promise<TxStatus> {
+  async status(tx: string, meta: Record<string, unknown> | null, _opts?: { droppedIsDead?: boolean }): Promise<TxStatus> {
     const s = await this.client.transport.getSignatureStatus(tx);
     if (s) {
       if (s.err) return { state: 'failed' };

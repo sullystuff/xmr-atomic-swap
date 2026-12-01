@@ -373,7 +373,8 @@ describe('audit: other shared resources and other success records', () => {
     expect(statusOf(r.tx)).toBe('sent');
     await d.resolveLooseIntents(false);
     expect(statusOf(r.tx)).toBe('confirmed');
-    // One that never lands is failed once its blockhash is dead, with an alert; never assumed.
+    // One that never lands is failed once its blockhash is dead, never assumed. A registry write is self-resolving (BUG-8): a note
+    // for the record, not a warning, and never parked; the registry loop sends a fresh one.
     w.sim.dropSends = 1;
     d.store.setKv('published:contacts', JSON.stringify([{ kind: 4, value: '@x' }]));
     const lost = await d.registration.syncPublished();
@@ -382,8 +383,16 @@ describe('audit: other shared resources and other success records', () => {
     w.sim.blockHeight += 2_000;
     await d.resolveLooseIntents(false);
     expect(statusOf(lost)).toBe('failed');
-    expect(d.alerts.list().find((a) => a.kind === 'tx_failed')!.message).toMatch(/did not land/);
+    expect(d.store.intents().find((i) => i.tx === lost)!.error).toBe('did not land');
+    expect(d.alerts.list().find((a) => a.kind === 'tx_did_not_land')).toMatchObject({ level: 'info', message: expect.stringMatching(/set_contacts.* did not land; it is planned again by itself/) });
+    expect(d.alerts.list().filter((a) => a.kind === 'tx_failed' || a.kind === 'tx_needs_review')).toEqual([]);
+    expect(d.store.needsReviewCount()).toBe(0);
     expect(w.sim.maker().contacts).toEqual([]);
+    // ... and it does: the next sync publishes the contacts with a new transaction.
+    w.sim.warp(1); // time has passed: a new blockhash
+    const again = await d.registration.syncPublished();
+    expect(again).not.toBe(lost);
+    expect(w.sim.maker().contacts).toEqual([{ kind: 4, value: '@x' }]);
     d.store.close();
   });
 });
