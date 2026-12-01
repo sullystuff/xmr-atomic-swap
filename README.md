@@ -2,7 +2,7 @@
 
 **Experimental and unaudited. Nothing here has been deployed to, or run on, any live network; its tests and proofs run on local test chains only. Do not use it with real funds.** Read `docs/STATUS.md` first.
 
-This repository implements atomic swaps between Monero and SOL, ETH or USDC, in both directions. Makers publish offers in an on-chain registry; a Solana program and an Ethereum contract hold the escrow and apply the same state machine; the Monero side is a two-party joint address whose spend key is completed by whichever secret the escrow reveals. A maker runs an always-on daemon with a local console; a taker uses a static web page in which every key, check and signature stays in the browser. Licensed under the MIT licence (see `LICENSE`).
+This repository implements atomic swaps between Monero and SOL, ETH or USDC, in both directions. Makers publish offers in an on-chain registry; a Solana program and an Ethereum contract hold the escrow and apply the same state machine; the Monero side is a two-party joint address whose spend key is completed by whichever secret the escrow reveals. A maker runs an always-on daemon with a local console; a taker uses a static web page in which every key, check and signature stays in the browser. There is no protocol fee during the beta; the code's ceiling is 0.05% of a completed swap, set by the admin. A maker's default refill venue is the wXMR bridge, in approve-each-refill mode; no refill or bridge transaction has ever run. The site name built into the wallet-derived-key message is `immortalswap.io`; nothing here means that site is live. Licensed under the MIT licence (see `LICENSE`).
 
 ## Repository map
 

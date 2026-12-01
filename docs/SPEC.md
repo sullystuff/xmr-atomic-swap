@@ -1,6 +1,6 @@
 # XMR atomic swaps: implementation specification
 
-2026-11-23. Status: **all twelve work packages are merged and the end-to-end suite is green; this document describes what was built.** Nothing is audited, nothing has run on a live network, and several defaults await the owner's sign-off. **Amendment 1 (section 11) is built and the end-to-end suite is green on it**; section 11.10 records where the build differs from the first text of the amendment, and the rest of section 11 has been corrected to match. `docs/STATUS.md` is the short honest summary; `docs/research/m1-followups.md` lists follow-ups (the M1 items are done; the open ones are under "Post-M4").
+2026-12-01. Status: **everything in sections 1 to 12 is built and the end-to-end suite is green on it; this document describes what was built.** Nothing is audited and nothing has run on a live network. The owner accepted the sign-off list on 2026-11-30 at the built defaults. Amendment 1 is section 11; **Amendment 2 (no protocol fee during the beta; the fee as admin-set configuration) is section 12**, which also records the wXMR bridge as the default refill venue, the site name and two daemon fixes. `docs/STATUS.md` is the short honest summary; `docs/research/m1-followups.md` lists open follow-ups.
 
 This is the single document engineers build from. It turns `docs/DESIGN.md` (product design; its Decisions table wins) and `docs/research/*.md` (verified findings) into exact interfaces. You do not need to read the research to implement a work package, but each section names the research file that holds the working snippet to lift.
 
@@ -12,7 +12,7 @@ How to read it:
 
 **Hard rule for every work package: no step in this specification deploys a program or sends a transaction to any live Solana cluster or any live Ethereum network.** The Solana CLI on the build machine points at mainnet with a funded wallet. Tests never read `solana config`, never use the CLI wallet, and never start `solana-test-validator`. A mainnet deployment is a separate step the project owner approves and performs; it is outside every work package.
 
-Contents: [1 Repository and versions](#1-repository-layout-and-exact-versions) · [2 Cryptography and encodings](#2-cryptography-and-encodings) · [3 State machine](#3-state-machine) · [4 Solana program](#4-solana-program) · [5 Ethereum contract](#5-ethereum-contract) · [6 Off-chain messages and relay](#6-off-chain-messages-transports-and-the-relay) · [7 Maker daemon](#7-maker-daemon) · [8 Console and taker UI](#8-maker-console-and-taker-web-ui) · [9 Tests](#9-test-strategy-and-the-end-to-end-harness) · [10 Work packages](#10-milestones-and-work-packages) · [11 Amendment 1](#11-amendment-1-2026-11-27) · [Interpretations](#interpretations) · [Pending owner sign-off](#interpretations-pending-owner-sign-off) · [Open risks](#open-risks)
+Contents: [1 Repository and versions](#1-repository-layout-and-exact-versions) · [2 Cryptography and encodings](#2-cryptography-and-encodings) · [3 State machine](#3-state-machine) · [4 Solana program](#4-solana-program) · [5 Ethereum contract](#5-ethereum-contract) · [6 Off-chain messages and relay](#6-off-chain-messages-transports-and-the-relay) · [7 Maker daemon](#7-maker-daemon) · [8 Console and taker UI](#8-maker-console-and-taker-web-ui) · [9 Tests](#9-test-strategy-and-the-end-to-end-harness) · [10 Work packages](#10-milestones-and-work-packages) · [11 Amendment 1](#11-amendment-1-2026-11-27) · [12 Amendment 2](#12-amendment-2-2026-11-30) · [Interpretations](#interpretations) · [Pending owner sign-off](#interpretations-pending-owner-sign-off) · [Open risks](#open-risks)
 
 ---
 
@@ -555,7 +555,7 @@ One escrow machine serves both directions and both chains. In locker/claimer ter
 
 | Constant | Solana | Ethereum | Meaning |
 | --- | --- | --- | --- |
-| `FEE_BPS` | 5 | 5 | Protocol fee, 0.05% |
+| `MAX_FEE_BPS` | 5 | 5 | **Ceiling** of the protocol fee, 0.05%. The fee in force is admin-set configuration, 0 on a fresh deployment, pinned into each swap at open (Amendment 2, section 12). Before Amendment 2 this was a fixed `FEE_BPS = 5`. |
 | `MAX_DEPOSIT_BPS` | 500 | 500 | Deposit cap, 5% |
 | `HOLD_SECS` | 1,800 | 1,800 | Deposit hold after a refund |
 | `SPLIT_SECS` | 5,184,000 | 5,184,000 | 60 days, from the refund |
@@ -596,7 +596,7 @@ Arithmetic (all integer; u128 intermediates on Solana):
 A:  amount = ceil (xmr × price / 10^12)      must be <= the taker's max_pay
 B:  amount = floor(xmr × price / 10^12)      must be >= the taker's min_receive
 deposit D  = floor(amount × dep_bps / 10^4)  A: part of amount.  B: posted separately by the taker (the "take deposit")
-fee        = floor(amount × FEE_BPS / 10^4)  only on a claim
+fee        = floor(amount × swap.fee_bps / 10^4)  only on a claim; swap.fee_bps is the fee in force when the swap opened (section 12)
 split      = ceil(D / 2) to the taker, floor(D / 2) to the treasury
 price(xmr) = price of the highest used tier with xmr >= tier threshold;  depth(xmr) likewise
 ```
@@ -783,7 +783,7 @@ Invariants (each MUST have a test):
 
 ### 3.7 Fee and counters
 
-**Fee.** `fee = floor(amount × 5 / 10,000)` on every claim (A11a-c, B10a-c). Never on refunds, held deposits or pending cancels. It is deducted from the claimer's payout, so the party receiving SOL, USDC or ETH pays: the maker in A, the taker in B. It accrues in a contract-owned treasury balance and can never block a claim. The treasury's half of a split goes to the same place and is not a fee.
+**Fee.** `fee = floor(amount × swap.fee_bps / 10,000)` on every claim (A11a-c, B10a-c), where `swap.fee_bps` is the fee in force when the swap was opened: **zero during the beta**, never above `MAX_FEE_BPS = 5` (section 12). At a fee of zero a claim pays, accrues and parks nothing for the treasury. Never on refunds, held deposits or pending cancels. It is deducted from the claimer's payout, so the party receiving SOL, USDC or ETH pays: the maker in A, the taker in B. It accrues in a contract-owned treasury balance and can never block a claim. The treasury's half of a split goes to the same place and is not a fee.
 
 **Counters.** Kept per maker, per chain, in a `[u32; 40]` array. Each transition increments exactly one of the counters below (ids are the same on both chains and are also the `outcome` codes), and every transition emits an event carrying the swap id and the counter id. **Counter and volume updates saturate; they MUST NOT be able to fail any instruction** (a `claim` or `refund` that reverted on an overflowing counter would have published its secret).
 
@@ -975,7 +975,7 @@ Borsh, fields in this order. Offsets are given where clients filter with `memcmp
 | `reserved` | [u8; 34] | | |
 
 ```
-terms_hash = SHA256( DS("terms") ‖ asset (u8) ‖ direction (u8) ‖ mode (u8) ‖ dep_bps (u16) ‖ FEE_BPS (u16)
+terms_hash = SHA256( DS("terms") ‖ asset (u8) ‖ direction (u8) ‖ mode (u8) ‖ dep_bps (u16) ‖ max_fee_bps (u16; the offer's fee limit, section 12; an offer accepting the ceiling hashes as before)
                      ‖ w_a ‖ w_n ‖ d_c ‖ w_c ‖ w_f (u32 each)
                      ‖ depth_above[0] (u64) ‖ depths[0] (u8) ‖ depth_above[1] ‖ depths[1] ‖ depth_above[2] ‖ depths[2] )
              all little-endian; 54 bytes after the tag
@@ -1731,6 +1731,10 @@ Decisions the flows make where sections 3.11 and 7.5 left room (the daemon and t
 
 The integration suite (`pnpm --filter @xmrswap/sdk test:integration`) runs the SDK against the built program in `svm-rpc`, the contract on anvil and the regtest; it found no bug in the program, the contract or the facade. Sweeps need a regtest chain of at least 720 blocks (decoy selection fails intermittently on a shorter one).
 
+### 7.12 Amendment 2 and after in the daemon
+
+The protocol fee setting and pricing formula are in section 12.3; the bridge as the default refill venue, its probe and `redeem-held` in 12.4; intent classification and on-chain ordering of contention in 12.6. Where sections 7.7 and 7.10 say every venue is off by default, that there is no route to redeem held wXMR, or that a `sent` intent is parked after a fixed time, section 12 replaces them.
+
 ### 7.11 Amendment 1 in the daemon (built; details in section 11.10)
 
 Per offer `freeze_window_hours` (default 0 = no watcher accepted; 1 to 72 otherwise; with it the default withhold policy is `price_moved`). `capacity_xmr` is also capped by the on-chain headroom and `max_swap` at the current price, and a taker refused by a cap is reported as that. The daemon handles FROZEN: in direction A it claims at `T_ff` (or aborts, by `without_ready`); in direction B, on return, it verifies the lock and sets ready or refunds before `T_ff − M`. `[watcher] url` names a watcher for the maker's own direction-B swaps; the daemon names its key at `fund` and posts the notice key. `[approvals].deny_watchers` lists watcher keys it will not serve. The open hash it signs into `approve`/`fund` covers the taker's payout and watcher. Status reports caps, open value and the expected and on-chain program hash.
@@ -1891,6 +1895,8 @@ The order itself (plan, remainder, worst rate, destination address, deadline) is
 
 ### 8.9 The console, the taker UI and the bundle as built
 
+**Amendment 2 (section 12).** Both UIs read the protocol fee from the chain and show it with its ceiling and who pays; the taker UI passes the reviewed fee as the taker's limit when selling and re-asks on a change; the wallet-key site is `immortalswap.io` with the host rule of 12.5.
+
 **Amendment 1 (built; details in section 11.10).** Taker UI: caps and headroom on the offers and swap pages; a payout-address field when selling XMR (11.2); the wallet-key mode (11.3); the watcher option and the changed "Safe to close" rules (11.6); the expected and on-chain program hash on Status, with locking disabled on a mismatch (11.5). Console: caps and open value, the freeze window per offer with its cost explained, frozen swaps, the program-hash check.
 
 **Console.** The daemon is the judge of the configuration: the console's own schema is a second copy, so a key it does not know is never an error locally; it is kept untouched, listed under "Settings not editable here" with the daemon's verdict, and a save is blocked only by the daemon's validation. A save changes only the edited lines (comments and unknown keys stay byte for byte); a file with multi-line values or arrays of tables is written afresh and the save bar says so. Every operator action shows its outcome where it was given. Owner actions on Ethereum: common wallets refuse `eth_signTransaction`, so the console always offers a paste box for a transaction signed offline. "Withdraw parked payout" is offered on every swap page. A light theme follows the system setting. Tests are vitest (no Playwright); wallet signing was tested with fake wallets only.
@@ -2011,15 +2017,15 @@ Markets: `sol`, `usdc_sol`, `eth`, `usdc_eth`. "All" means each of the four.
 
 ### 9.5 What the end-to-end suite covers
 
-`pnpm --filter @xmrswap/e2e test` runs twelve scenario files against the real processes, now including the real watcher service. `tests/e2e/COVERAGE.md` is the record.
+`pnpm --filter @xmrswap/e2e test` runs fourteen scenario files against the real processes, including the real watcher service; `13-fee` covers the protocol fee as the admin's setting (none by default, changed mid-swap, raised under a reviewing taker, above a maker's limit, the ceiling, renounced ownership) and `14-bridge` the bridge as the default venue as far as a chain without the bridge program can take it (defaults, the probe against right and wrong accounts, a proposal and its approval, redeeming held wXMR). `tests/e2e/COVERAGE.md` is the record.
 
 - Of the 31 scenario ids that predate Amendment 1: **19 covered at system level, 9 partly, 2 only in package tests (M-4, B-y), 1 not at all (M-3, oversized quotes)**.
 - Of the 10 ids Amendment 1 added: **8 covered** (C-1, C-2, C-3, Y-1, Y-2, W-1, Z-1, Z-3) and **2 partly** (Z-2: the forced wrong freeze runs both ways on Solana, not on Ethereum; Z-4: the window-0 refusal and a stranger's watch request run, the watcher key attempting other calls is package-only because the real service's key signs nothing but a freeze). C-2 covers the key exits; the full invariant-3 walk is in the chain packages. W-1 and Z-3 ran on Solana only.
 - Also covered: a daemon priced by wXMR pools alone (`12-pool-pricing`).
 
-Not covered anywhere at system level: oversized quotes; a dishonest maker on Ethereum; a lock replaced by a fork; X-2 at depth 10; V-1 combined with two key rotations; Z-2 and Z-3 on Ethereum; the wallet-key mode on Ethereum; a watcher reached through `allowed_origins` rather than the bundle's forward; an actual venue refill; and the console's owner-key, rotation, rebalancing and inventory-split actions in a browser.
+Not covered anywhere at system level: oversized quotes; a dishonest maker on Ethereum; a lock replaced by a fork; X-2 at depth 10; V-1 combined with two key rotations; Z-2 and Z-3 on Ethereum; the wallet-key mode on Ethereum; a watcher reached through `allowed_origins` rather than the bundle's forward; an actual venue refill or bridge instruction (the test chain has no bridge program); two opens in one Solana slot; and the console's owner-key, rotation, rebalancing and inventory-split actions in a browser.
 
-The suite has found **seven bugs** in other packages, all fixed and all ordinary scenarios now (`tests/e2e/BUGS.md`): BUG-1 SDK, a confirmed refund request overtaken by `set_ready`; BUG-2 console, a save refused for a configuration the daemon accepts; BUG-3 daemon, a valid operator instruction refused during the daemon's own pass; BUG-4 daemon, two locks spending the same Monero output; BUG-5 taker UI, "Deliver to the payout address" never delivering on Solana; BUG-6 daemon and console, a pool's "window still filling" state never reaching the console; BUG-7 SDK, gas caps below what `reject` and `releaseDeposit` need on USDC.
+The suite has found **nine bugs** in other packages, all fixed and all ordinary scenarios now (`tests/e2e/BUGS.md`); BUG-8 daemon, an offer refresh in flight at a crash parked for the maker's review for good; BUG-9 daemon, which of two Ethereum locks naming one pool leaf won depended on the order of a pass; and the earlier seven: BUG-1 SDK, a confirmed refund request overtaken by `set_ready`; BUG-2 console, a save refused for a configuration the daemon accepts; BUG-3 daemon, a valid operator instruction refused during the daemon's own pass; BUG-4 daemon, two locks spending the same Monero output; BUG-5 taker UI, "Deliver to the payout address" never delivering on Solana; BUG-6 daemon and console, a pool's "window still filling" state never reaching the console; BUG-7 SDK, gas caps below what `reject` and `releaseDeposit` need on USDC.
 
 ---
 
@@ -2167,7 +2173,7 @@ Privacy, stated plainly: the payout address is public in the swap the taking wal
 
 An alternative to the recovery file, chosen by the taker, **off by default**. As built: the core and SDK implement both chains; **the taker UI offers it for Solana wallets only**, and only when the served configuration sets `walletKeySite` (the protocol package's placeholder `xmrswap.example` is never used by the page). Changing the site string later changes every derived key. The swap seed is derived from one wallet signature over a fixed message, so swaps can be resumed and XMR collected from any device that has the wallet.
 
-**Messages.** `SITE` is `WALLET_KEY_SITE` in `@xmrswap/protocol`, one fixed string per release (the project's canonical site name; a placeholder until the owner chooses it). It is deliberately **not** the page's origin: a self-hosted copy must derive the same keys. A page whose host is neither `SITE` nor loopback says so before asking for the signature.
+**Messages.** `SITE` is `WALLET_KEY_SITE` in `@xmrswap/protocol`, one fixed string: **`immortalswap.io`** (owner decision; section 12.5). It is deliberately **not** the page's origin: a self-hosted copy must derive the same keys. A page whose host is neither `SITE` nor loopback says so before asking for the signature.
 
 Solana, `signMessage` over these UTF-8 bytes (LF line ends, no trailing newline):
 
@@ -2416,6 +2422,82 @@ Recorded in `docs/research/a1-deviations.md` and the packages' `DEVIATIONS.md` f
 
 ---
 
+## 12. Amendment 2 (2026-11-30)
+
+Owner decisions of 2026-11-30 and after, all built. 12.1 to 12.3 are the amendment proper (the protocol fee); 12.4 to 12.6 record the other decisions and fixes of the same period. The design record is `docs/research/a2-design.md`.
+
+### 12.1 The protocol fee is configuration; none during the beta
+
+| | |
+| --- | --- |
+| Fee in force | `fee_bps`, set by the admin (the authority that sets the caps: Solana `Config.admin`, Ethereum the owner). Raising and lowering are both allowed. |
+| Ceiling | `MAX_FEE_BPS = 5` (0.05%), a constant of the code on both chains. A setting above it is refused (`FeeTooHigh`). DESIGN's "Protocol fee: 0.05% of each completed swap" is now this ceiling. |
+| Fresh deployment | `fee_bps = 0`. **By the owner's decision there is no protocol fee while the protocol is in beta.** |
+| Pinned per swap | `lock` and `take` copy the fee in force into the swap. No later call reads the configuration: a claim takes `floor(amount × swap.fee_bps / 10^4)`. |
+| Who pays | The claimer, as before: the maker in direction A, the taker in direction B. |
+| The payer's limit | The payer states the highest fee it accepts, `max_fee_bps`; an open while the fee in force is above it is refused with `FeeAboveMax`, checked in the open's own transaction. Direction A: the maker's limit is in what it published or signed (Solana `Offer.max_fee_bps` / `Quote.max_fee_bps`, covered by the terms hash; Ethereum `Quote.maxFeeBps`). Direction B: an argument of `take`. One limit per open, the payer's; a limit above the ceiling means "any fee". Advance approvals do not bind the fee. |
+| Zero is exact | At 0 bps a claim has one payout, the claimer's side: nothing is transferred to, accrued for or parked for the treasury, and the treasury's token account is not even checked. |
+| Invariant 3, extended | A fee change cannot block, delay or alter any call on an open swap. Only `lock` and `take` read the fee in force. |
+| Freezing | The fee is fixed for good once the configuration is frozen: Solana `freeze_config` (`set_fee` then fails with `ConfigFrozen`), Ethereum `renounceOwnership`. **The long-term fee must be set before freezing.** |
+| 60-day split | Unchanged. `split_deposit` still pays the treasury `floor(D/2)` of a withheld deposit; that is not the protocol fee and happens at a fee of zero too. |
+
+Check order at an open: … `PayoutInvalid`, `WatcherNotAllowed`, **`FeeAboveMax`**, the caps, `TooManyPending`.
+
+### 12.2 Interface changes
+
+| | Solana | Ethereum |
+| --- | --- | --- |
+| Set | `set_fee(fee_bps: u16)`; accounts `admin` (signer), `config` (writable); `Unauthorized`, `ConfigFrozen`, `FeeTooHigh` | `setFeeBps(uint16)`, owner only; `FeeTooHigh` |
+| Read | `Config.fee_bps` (u16 at offset 188, from the reserved bytes; size unchanged); constant `MAX_FEE_BPS` in the IDL | `feeBps()`, `MAX_FEE_BPS()` |
+| Storage | `Offer.max_fee_bps` (u16 at 738), `Quote.max_fee_bps` (u16 at 166), both from reserved bytes; `Swap.fee_bps` already existed | No new slot: root `feeBps` in slot 14 beside `capsOn`; record `feeBps` in the two spare bytes of slot 6; the interface struct `Swap` gains `feeBps` |
+| Arguments | `OfferTerms.max_fee_bps`, `QuoteTerms.max_fee_bps`, `TakeArgs.max_fee_bps` appended; `LockArgs` unchanged | `Quote.maxFeeBps` appended (new EIP-712 type string and type hash; the compact form grows from 255 to **257** bytes, 322 with its signature; `EthQuoteSlot.quote` and `set_eth_quote` take 257); `take(…, address payout, uint16 maxFeeBps)`; `lock` unchanged |
+| Errors (appended) | `FeeTooHigh`, `FeeAboveMax` | `FeeTooHigh()`, `FeeAboveMax()` |
+| Event | `FeeChanged { old, new, at }` | `FeeChanged(uint16 oldFeeBps, uint16 newFeeBps)` |
+
+Transaction sizes on Solana: `take` grows by two bytes (the largest, USDC with an approval and a payout, is 1,183); `set_fee` is 265; the largest transaction is still the 1,215-byte `lock`.
+
+Vectors: every row and sequence that existed keeps 5 bps as its environment and is byte for byte what it was (an absent `env.fee_bps` or `args.max_fee_bps` means 5). Added: 28 fee rows, 98 `fee/…` sequences, 4 multi-swap sequences (each swap keeps the fee it opened with), and `fee.json` (29 cases). `eip712.json` changed throughout because the `Quote` type did.
+
+Proofs: a Kani group `fee` of six harnesses (the fee never exceeds the ceiling and changes only by the admin; an open pins the fee in force within the payer's limit; no call changes a swap's fee; a fee change alters no exit; a zero-fee claim pays nothing to the treasury; a claim at the ceiling conserves the escrow). Every earlier "every record" harness now admits any fee up to the ceiling. **59 harnesses, 59 proved.**
+
+### 12.3 What the clients do about the fee
+
+- **SDK and UIs never assume a value**: they read `Config.fee_bps` / `feeBps()` with the offers and again in every open plan, and use a swap's own pinned fee for anything about that swap. `ChainConsts.feeBps` no longer exists in `@xmrswap/protocol`; `maxFeeBps` replaces it.
+- **Taker UI.** Shows "protocol fee: X% (maximum 0.05%)" from the chain and who pays. Selling XMR, the fee on the review screen is passed as the taker's limit; a `FeeAboveMax` refusal is never retried: the page reads the registry again, shows the new fee and total, unticks the confirmation and asks again. Buying, an offer whose maker limit is below the fee in force is shown as unavailable. When the fee cannot be read, a sale shows no figure and cannot be taken.
+- **Daemon.** Per offer `max_fee_bps` = `"current"` (default: publish the fee in force as the limit and re-publish at once when it changes) or a number 0 to 5 (the maker's own limit; while the fee in force is higher the offer is withdrawn with `fee_above_limit` and returns by itself). A sell-XMR price is grossed up so the maker nets DESIGN's formula at the fee in force:
+
+  ```
+  published = ceil( reference × (1 + deviation + tier + skew + widen) × 10^4 / (10^4 − fee_bps) )
+  ```
+
+  At a fee of zero the factor is exactly 1. Buy-XMR offers are not adjusted (the taker pays the fee). Accounting uses each swap's pinned fee. Status carries `fees[]` per chain (`fee_bps`, `max_fee_bps`, `accepted_max_fee_bps`); swaps carry `fee_bps`; offers gain the states `fee_above_limit` and `fee_unreadable`; alerts `fee_changed`, `fee_above_limit`. Between the admin's change and the daemon's next pass (about a second) the board carries the old limit: after a raise locks are refused on chain, after a cut they open at the lower fee.
+- **Console.** Shows the fee in force, the ceiling and each offer's limit; setting the protocol fee is the admin's call on chain, not a console action.
+- **Deployment.** A fresh deployment needs no fee step. Changing the fee is one admin call per chain.
+
+### 12.4 The wXMR bridge is the default refill venue
+
+Owner decision of 2026-11-30 (DESIGN lists the bridge as one venue among several with nothing on by default; this replaces the rebalancer defaults of sections 7.7 and 11's sign-off row 30).
+
+- **Defaults when the file has no `[rebalance]` venue table:** `wxmr_bridge` enabled; `mode = "approve"` (every refill is a proposal the maker approves; nothing is sent by itself); `max_cost_pct` 1.5; `routing.max_per_tx_usd` 1,000; `routing.max_per_day_usd` 10,000; `max_in_transit_usd` 2,000; `test_transfer_usd` 50; bridge `max_wxmr_held` 5, `redeem_immediately` true, `require_heartbeat` true, `max_piece_pct_of_pool` 2.0, `stalled_redeem_minutes` 60. A file that has any venue table is read exactly as written. A refill larger than a cap is cut to the cap and the rest is not sent later on its own.
+- **The IDL is the code's source of truth.** The bridge's IDL was fetched from the IDL account the bridge publishes on its program and is at `packages/rebalancer/vendor/wxmr_bridge.json`; the adapter's encoders and decoders are held to it by a conformance suite. **What the IDL does not confirm** (`BRIDGE-ASSUMPTIONS.md`): that the deployed program behaves as its IDL describes; the heartbeat page seeds; the wXMR mint address and decimals; the fee arithmetic and its rounding; the expected fee (read from chain at run time).
+- **The read-only probe.** `POST /api/rebalance/venues/wxmr_bridge/probe` (and `adapter.probe()`) builds no transaction and signs nothing: it reads the program, its config and fee, the mint, the fee treasury, the heartbeat's age and payout capacity, the latest reserve-proof pointer and the wallet's own wXMR, deposit record and nonce watermark, and reports each check as `ok`, `info`, `warn` or `fail` against what the adapter expects. **The daemon runs it by itself** before the first refill or redemption through the bridge after each (re)load of the settings and again whenever the bridge's health check fails; a failed check refuses the refill (`409 probe_failed`, each failed check named with expected and found) and raises the critical alert `bridge_probe_failed`.
+- **Redeeming held wXMR.** `POST /api/rebalance/redeem-held` (optional amount; default everything held), with `…/:id/approve` and `…/:id/cancel`, under the venue's mode, the allow-list (the payout is the maker's own XMR address) and the per-refill, daily and in-transit caps. This is the route declined in section 7.10 until the adapter was checked against the IDL.
+- `GET /api/rebalance` reports the limits in force, the routing priority, the allow-list, the last probe report and redemptions.
+- **Never executed.** The test chain has no bridge program and no DEX: an approved refill and an approved redemption both end `failed` there. No bridge instruction and no DEX leg has ever run. The first real refill must be a supervised, small, test-transfer-sized one against the live bridge, after reading the probe.
+
+### 12.5 The site name
+
+`WALLET_KEY_SITE = "immortalswap.io"` in `@xmrswap/protocol`; the bundle's `[ui] wallet_key_site` and the page's `walletKeySite` default to it on every copy, so a wallet derives the same keys everywhere (an empty value switches the wallet-key mode off on that copy). Host rule before the wallet-key signature: **no warning on loopback and on `immortalswap.io` itself; a warning on any other host, subdomains included**. Nothing in this repository claims the site is live. If the app is finally served from a subdomain, either the user sees that warning or the constant changes, and changing it changes every derived key; so this must be settled before the mode is used.
+
+### 12.6 Two daemon fixes found by the end-to-end suite
+
+- **Intents whose outcome is unknown are classified (BUG-8).** One function decides, and a call without a class fails a test. *Self-resolving* intents (offer refreshes and registry calls, `approve`, `reject`, `post_notice`, `set_ready`, `freeze`, `abort`, `close_swap`, the keyless cranks, watcher registration) are never parked for the maker: they stay `sent` and are looked up until confirmed, failed or dead by block height. *Guarded* intents (`fund`, `claim`, `refund`, `withhold`, `publish_evidence`, the deposit calls, `withdraw_owed`, `deliver_owed`, `push_owed`, chain transfers to a venue) are resolved the same way when that is decidable, and **parked only when undecidable**: signed with no recorded expiry and neither confirmed nor past the allowance, or the endpoint stuck for more than five minutes. **Still always parked after a restart:** a Monero payment that is not a swap's own lock or sweep, and a venue step cut before it was recorded, because whether they acted cannot be proven from the daemon. A parked intent keeps being looked up.
+- **Contention between pending swaps is decided by on-chain order (BUG-9).** Order: the swap's on-chain open time, then on Ethereum the block and log index of its opening event, on Solana the slot of the transaction that created its account, then the swap reference. No decision depends on the order of a pass. Earliest first for: an Ethereum pool leaf named by several locks (the others are rejected with reason 2), exposure and per-taker limits, the daily cap, inventory outputs, and the operator's paying balance. A pending lock held for the maker's decision keeps its place. **Stated limit: on Solana the position inside one slot is not read**, so two opens in the same slot are ordered by swap reference, not by transaction order; this case could not be produced on `svm-rpc` and is unproven. Pool slots, single-use quotes, approvals and cap headroom are decided by the chain itself at `lock`/`take`.
+
+Also: every test suite now removes its temporary directories and fails the run if any are left. The Ethereum gas policy of section 11.10 is unchanged.
+
+---
+
 ## Interpretations
 
 How each ambiguity or contradiction in `docs/DESIGN.md` was resolved. The Decisions table was followed wherever it speaks.
@@ -2431,7 +2513,7 @@ How each ambiguity or contradiction in `docs/DESIGN.md` was resolved. The Decisi
 | 7 | "Lock notices … for ETH swaps go through the Solana program" | The notice that counts is a transaction on the chain that enforces the swap. A copy over Solana or Tor is only faster. |
 | 8 | "The price is fixed here" | The price in the offer when the lock executes, bounded by the taker's `max_pay` (`min_receive` in B), with `expected_terms_hash` and `min_seq` protecting terms and freshness. |
 | 9 | "Automatic refund cutoff: confirmation time plus 15 minutes" | `T_cut = t_N + F + depth × 180 s + 900 s` on chain time; enforced as `D_c >= Δ_cut + 2M`. "Confirmation time" includes the wait for the notice to be final, because the XMR is only broadcast after that; on Ethereum that is 20 minutes. |
-| 10 | Who pays the 0.05% fee | Deducted from the escrowed asset at claim: the maker in A, the taker in B. Refunds are fee-free. |
+| 10 | Who pays the protocol fee | Deducted from the escrowed asset at claim: the maker in A, the taker in B. Refunds are fee-free. Since Amendment 2 the payer also states the highest fee it accepts, and the fee is zero during the beta. |
 | 11 | Only "maker chooses to abort after its claim delay" is listed | Earlier aborts are allowed and never lead to a withheld deposit. "Abort-fee settings" under Risk controls is read as the withhold policy, since there is no maker bond. |
 | 12 | Final deadline and funds stranded if nobody returns | After `T_final` the claimer may claim in any post-notice state; after a further 30 days only the locker can refund. |
 | 13 | "Taker sells XMR … with a small fee" | A refundable take deposit under the anti-spam deposit's rules, in the market's asset. |
@@ -2458,6 +2540,9 @@ How each ambiguity or contradiction in `docs/DESIGN.md` was resolved. The Decisi
 | 34 | "Quotes on request" on Solana | The maker posts the quote on-chain in a small account bound to the taker; the taker's lock consumes it. (A signed blob carried in the taker's transaction did not fit the transaction size limit.) |
 | 35 | "The Monero leg stays private" versus making the lock checkable from chain state | The notice stays encrypted and the maker's view share is published only as evidence (on a withhold or by choice). A review proposal to publish it on every claim was not adopted: it would link every completed swap to its Monero transaction. Recoverability is achieved instead by storing the maker's encryption key and the ciphertext in the swap. |
 | 36 | "Cross-chain moves: shifting USDC between the Solana and Ethereum sides" | `[rebalance.cross_chain]`, served by the exchange and instant-swap adapters; off by default. |
+| 37 | "Protocol fee: 0.05% of each completed swap, paid to the protocol treasury" | By the owner's decision of 2026-11-30 there is no protocol fee during the beta. 0.05% is the ceiling built into the code; the fee in force is admin-set, zero on a fresh deployment, pinned per swap, and fixed for good when the configuration is frozen (section 12). |
+| 38 | Refill venues, none preferred | The wXMR bridge is the default venue, in `approve` mode with conservative caps (section 12.4). |
+| 39 | Price sources: "a wXMR pool is a cross-check only" | The maker chooses its price sources (owner decision of 2026-11-26; row 24). `docs/DESIGN.md` still states the old rule in these three places (price sources, protocol fee, default venue). |
 
 ## Interpretations pending owner sign-off
 
@@ -2467,9 +2552,12 @@ Each is the research's recommended resolution, adopted as the default, and isola
 
 - **Row 42, cap values.** "A $1k cap": 1,000 USD per swap, per asset. The integrator set the open-value cap at 10,000 USD per asset (ten swaps at the limit); the owner named only the one figure, so this second number is the integrator's and is cheap to change. USDC caps are those amounts exactly; SOL and ETH caps are the same dollar figures converted at the price on the day the caps are set, and are reset when the price has moved far enough to matter. The admin key is the deployer's (the project owner's), as DESIGN's "Upgrades" decision already says.
 - **Row 27, exchange driver.** Left as built (Kraken, disabled by default). No exchange has been named; the venue stays off until one is.
-- **Row 45, wallet-key site name.** Still a placeholder. The owner asked for "something generic", but the value is checked against the host name the page is served from, so it has to be the real domain of the site. The wallet-key mode stays unavailable until a domain exists; nothing else depends on it.
+- **Row 45, wallet-key site name.** Decided after the acceptance: `immortalswap.io` (section 12.5). The value is checked against the host the page is served from, so it must be the real domain of the site.
 - **The wXMR bridge IDL** was fetched from the chain (the bridge publishes it on its program) and is in `packages/rebalancer/vendor/wxmr_bridge.json`; it is identical in content to the bridge's own source copy, and the adapter's conformance suite now runs and passes.
 - **Licence.** MIT (`LICENSE`), chosen by the integrator at the owner's indifference.
+- **Protocol fee (after the acceptance).** No fee during the beta; 0.05% is the ceiling; section 12. Item 8's treasury split is unchanged.
+- **Default refill venue.** The wXMR bridge, in `approve` mode (section 12.4); this replaces the "every venue off" default of row 30. Whether refills should ever be automatic by default is still open.
+- **Site.** `immortalswap.io` (row 45; section 12.5). Whether the app is served from that host or a subdomain is still open, and matters for the wallet-derived key.
 
 The table below is kept as the record of what each default is and where it lives.
 
@@ -2519,7 +2607,7 @@ The table below is kept as the record of what each default is and where it lives
 | 42 | Amendment 1: the cap values themselves, per asset | 1,000 USD per swap (owner, 2026-11-30); 10,000 USD open per asset (integrator); set by the admin at deployment | `max_swap`, `max_open` |
 | 43 | Amendment 1: held deposits and parked payouts do not count toward the open value; a direction-B take reserves the maker's whole amount | As specified | Section 11.1 |
 | 44 | Amendment 1: only the sell direction gets a payout address; on a claim the take deposit goes to it too; anyone may deliver parked proceeds to it | As specified | Section 11.2 |
-| 45 | Amendment 1: the site name inside the wallet-key message (one fixed string for hosted and self-hosted copies) | Placeholder until chosen | `WALLET_KEY_SITE` |
+| 45 | Amendment 1: the site name inside the wallet-key message (one fixed string for hosted and self-hosted copies) | `immortalswap.io` (decided; changing it later changes every derived key) | `WALLET_KEY_SITE` |
 | 46 | Amendment 1: freeze window per offer, 0 (no watcher) by default, 1 to 72 hours otherwise; unfreezing by setting ready is allowed; the maker may name a watcher in the sell direction, where a refund after a freeze can never hold the take deposit | As specified | `w_z` / `freezeWindow` |
 | 47 | Amendment 1: whether the site operator runs a hosted watcher (it would see each watched swap's amount, timing and Monero lock transaction) | Not decided; the software supports it | `packages/watcher` |
 | 48 | The frozen-final time is `max(t_Z + W_z, T_co)`, so a freeze window shorter than the claim delay less the cutoff protects nothing and the UI offers no watcher there | As built (a correction found by model checking) | Section 11.6 |
@@ -2559,9 +2647,16 @@ Amendment 1 (built):
 - Reproducibility of the builds was shown on one machine only. The local program build is path-dependent; the wasm build is path-independent only through the release tooling. Nothing is deployed, so no published hash has an on-chain counterpart, and release records are unsigned.
 - Creating the payout's token account inside a claim adds a CPI to a secret-bearing instruction; its preconditions must make failure impossible. Audit list.
 - The watcher has never run as a hosted service or against a live chain. A hosted one learns the Monero lock transaction of every swap it watches, and can fail silently (`window_missed`).
-- A signature-derived key is only as safe as the user's refusal to sign the same message elsewhere; wallets do not bind `signMessage` to an origin. `WALLET_KEY_SITE` is still a placeholder, and changing it after use changes every derived key.
+- A signature-derived key is only as safe as the user's refusal to sign the same message elsewhere; wallets do not bind `signMessage` to an origin. `WALLET_KEY_SITE` is `immortalswap.io`; changing it after use changes every derived key, so it must match where the app is finally served.
 - `config` is writable in every open and settling instruction on Solana, so all swaps contend for one account's write lock: acceptable for a capped beta, a throughput limit later.
 - A pool may now be a maker's only price source; a thin pool can be pushed off-market by someone who then takes the quote. The daemon warns and averages over a window; it does not prevent it.
+
+Amendment 2 and after:
+
+- The fee is fixed for good at whatever it is when the configuration is frozen; forgetting to set it first cannot be undone.
+- The bridge adapter, the DEX leg and every bridge instruction have never executed anywhere. The IDL describes an interface, not the deployed code. The default venue is therefore the least-proven path in the system, held back only by `approve` mode, the probe and the caps.
+- Two opens in one Solana slot are ordered by reference, not by transaction position; unproven on the test chain.
+- One intermittent failure of the daemon's API contract test was seen once and not reproduced.
 
 Inherent in the design:
 

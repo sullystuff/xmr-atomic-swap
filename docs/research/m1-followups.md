@@ -111,3 +111,27 @@ Amendment 1 itself (work packages A1 to A10) is done; the watch-request format a
 | N12 | `packages/watcher`, `deploy` | watcher and deploy notes | Run the watcher as a real service on a test network: funded keys, a public reverse proxy, alerting on `window_missed`. | Never done. |
 | N13 | `docs/DESIGN.md` | daemon price-source note | The Decisions table still says a wXMR pool is a cross-check only; the owner changed that on 2026-11-26. | DESIGN and the build disagree. |
 
+## Status of the Post-Amendment-1 items (2026-12-01)
+
+None is recorded as closed in the repository's history since they were listed, except N13, which is now three places (D1 to D3 below). N1 to N12 are **open**. The Post-M4 item P3's remainder (a held-wXMR figure) is still open as C1 below; `redeem-held` itself is built.
+
+Amendment 2 (the protocol fee as configuration), the bridge as the default venue, the site name, and the fixes for BUG-8 and BUG-9 are done.
+
+## Post-Amendment-2
+
+| # | Package | What is open | Why |
+| --- | --- | --- | --- |
+| B1 | `packages/rebalancer`, `packages/daemon`, owner | **The bridge's DEX leg and every bridge instruction have never executed.** The test chain has no bridge program: an approved refill and an approved redemption both end `failed` there. The first real refill must be supervised, small (test-transfer-sized), against the live bridge, after running the probe and reading every line; then one small redemption. | The default refill venue is the least-proven path in the system. |
+| B2 | `packages/rebalancer` | Confirm against the live bridge what the IDL cannot: that the deployed program behaves as its IDL says, the heartbeat page seeds, the mint and decimals, the fee arithmetic and rounding (`BRIDGE-ASSUMPTIONS.md`). | An IDL describes an interface, not the deployed code. |
+| S1 | `packages/daemon`, `tests/e2e` | Two opens in one Solana slot: contention is ordered by slot and then by swap reference, not by position in the slot; the case cannot be produced on `svm-rpc`. Read the transaction's position, or prove the fallback harmless on a real cluster. | BUG-9's stated limit. |
+| C1 | `packages/daemon`, `packages/protocol` | Console request: report how much wXMR the wallet holds. | The console cannot show what `redeem-held` would redeem. |
+| C2 | `packages/daemon`, `packages/protocol` | Console request: the rebalancer's warnings are not in the API. | The console cannot show them. |
+| C3 | `packages/daemon`, `packages/protocol` | `SwapDetail.last_error` is still free text (N5). | The console cannot act on it. |
+| T1 | `packages/daemon` | One intermittent failure of the API contract test: seen once, not reproduced in about 50 reruns, never seen in the end-to-end suite. Unexplained. | An unexplained failure in the package that holds the keys. |
+| D1 | `docs/DESIGN.md` (owner) | Decisions row "Price sources: a wXMR pool is a cross-check only" → the maker chooses its price sources (2026-11-26). | The design doc differs from what was built. |
+| D2 | `docs/DESIGN.md` (owner) | Decisions row "Protocol fee: 0.05% of each completed swap" and the two-chain table → 0.05% is the ceiling; no fee during the beta; admin-set, pinned per swap (2026-11-30). | Same. |
+| D3 | `docs/DESIGN.md` (owner) | "Liquidity rebalancing": venues listed with none preferred and the example's `mode`/venue list → the wXMR bridge is the default venue, in `approve` mode (2026-11-30). | Same. |
+| F1 | owner, at deployment | Set the long-term fee and the caps before `freeze_config` / `renounceOwnership`; both are fixed for good afterwards. | Cannot be undone. |
+
+Still open from before: P1, P2, P4, P5, P6 (= N7), P7, P8 (cross-machine comparison, signing), P9, P10, P11 (= N8), P12 (real venue fixtures, Kraken), and N1 to N12.
+
