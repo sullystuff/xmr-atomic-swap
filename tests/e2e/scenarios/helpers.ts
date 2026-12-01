@@ -278,10 +278,3 @@ export async function resumeFromFile(tab: TakerTab, w: World, recoveryFile: stri
   await page.getByRole('button', { name: 'I already have one' }).click();
   await page.locator('input[type=file]').setInputFiles({ name: 'xmrswap-recovery.json', mimeType: 'application/json', buffer: Buffer.from(recoveryFile) });
 }
-
-/**
- * How many swaps the daemon has parked for the maker to review. (The daemon's `status.needs_review` also counts
- * transactions that belong to no swap; while BUGS.md BUG-8 is open an offer refresh that was in flight when the daemon
- * was killed lands there, which says nothing about the swaps a scenario is about. BUG-8's own test holds the full claim.)
- */
-export const swapsNeedingReview = async (m: Maker): Promise<number> => ((await m.swaps()) as { needs_review?: boolean }[]).filter((s) => s.needs_review).length;

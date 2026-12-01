@@ -12,8 +12,7 @@ import { NODE_A, NODE_B, REGTEST_MAX_FEE, isMined, nodeOther, nodeRpc, poolTxids
 import { type Opened, SdkTaker } from '../src/taker.js';
 import { XMR, e2eRoot, stateRoot, waitFor } from '../src/util.js';
 import { type World, startWorld, stopShared } from '../src/world.js';
-import { knownFailure } from './known.js';
-import { swapsNeedingReview, balances, counterDelta, counters, deadlines, expectClean, holdings, scenario, stateName, untilPhase, untilState } from './helpers.js';
+import { balances, counterDelta, counters, deadlines, expectClean, holdings, scenario, stateName, untilPhase, untilState } from './helpers.js';
 
 let w: World;
 let taker: SdkTaker;
@@ -218,7 +217,7 @@ describe('D-1: the daemon is killed and restarted in the middle of a swap', () =
     // Exactly one swap's worth of XMR left the inventory.
     const spent = inv0 - (await holdings(w.maker.wallet));
     expect(spent >= HALF && spent < HALF + REGTEST_MAX_FEE).toBe(true);
-    expect(await swapsNeedingReview(w.maker)).toBe(0);
+    expect((await w.maker.status()).needs_review).toBe(0);
   }));
 
   it('direction A, killed after ready and before its claim: the restarted daemon claims inside its window', scenario(() => w, async () => {
@@ -268,7 +267,7 @@ describe('D-1: the daemon is killed and restarted in the middle of a swap', () =
     expect(counterDelta(c0, await counters(w.maker, 'solana'))).toEqual({ takes: 1, approvals: 1, notices: 1, readies: 1, completed: 1 });
     const intents = await intentsOf(o);
     expect(intents.filter((i) => i.startsWith('xmr_sweep'))).toEqual(['xmr_sweep:confirmed']);
-    expect(await swapsNeedingReview(w.maker)).toBe(0);
+    expect((await w.maker.status()).needs_review).toBe(0);
   }));
 });
 
@@ -362,7 +361,7 @@ describe('K-1: the maker rotates its encryption key while a swap is in flight', 
     await to(b, (await dl(b)).tReadyMin!);
     await untilState(w, b.ref, 'READY');
     await taker.claim(b);
-    expect(await swapsNeedingReview(w.maker)).toBe(0);
+    expect((await w.maker.status()).needs_review).toBe(0);
   }));
 });
 
@@ -484,7 +483,7 @@ describe('N-1: a reorganisation orphans the daemon\'s lock', () => {
     expect(intents.filter((i) => i.startsWith('xmr_prepare'))).toEqual(['xmr_prepare:confirmed']);
     expect(intents.filter((i) => i.startsWith('xmr_relay')).length).toBeGreaterThanOrEqual(2);
     await finishA(o);
-    expect(await swapsNeedingReview(w.maker)).toBe(0);
+    expect((await w.maker.status()).needs_review).toBe(0);
   }));
 });
 
@@ -505,11 +504,8 @@ describe('after every fault', () => {
   });
 });
 
-// ------------------------------------------------------------------ known failures (tests/e2e/BUGS.md)
-// Kept apart from the scenarios above, last in the file, and reported separately by scripts/run.mjs: the body states the
-// correct behaviour at full strength and is expected to fail until its owner fixes the bug.
-describe('KNOWN FAILURES (bugs in other packages, BUGS.md)', () => {
-  knownFailure('BUG-8', 'packages/daemon: an offer refresh that was signed but never reached the chain when the daemon was killed must not be left for the maker to review; after the restart the daemon should settle it by itself once its blockhash has expired (about a minute), with nothing parked and no review alert', async () => {
+describe('a crash while an offer refresh is in flight (formerly BUG-8)', () => {
+  it('a refresh_offers that was signed but never reached the chain when the daemon was killed is not left for the maker to review: after the restart nothing is parked, no review alert is raised, and offers are published again', scenario(() => w, async () => {
     const sol = w.makerSol!;
     expect((await w.maker.status()).needs_review).toBe(0);
     // The network swallows the daemon's next send (with no swap open, that is its periodic refresh_offers); the daemon is killed while it waits.
@@ -521,7 +517,12 @@ describe('KNOWN FAILURES (bugs in other packages, BUGS.md)', () => {
     // Well past the life of a blockhash (150 blocks; this chain makes about 2.5 a second).
     await new Promise((r) => setTimeout(r, 90_000));
     const status = await w.maker.status();
-    expect(status.alerts.filter((a) => a.kind === 'tx_needs_review').map((a) => a.message)).toEqual([]);
+    expect(status.alerts.filter((a) => a.kind === 'tx_needs_review' || a.kind === 'transfer_needs_review').map((a) => a.message)).toEqual([]);
     expect(status.needs_review).toBe(0);
-  });
+    // And it is quoting: a fresh refresh has landed since the restart.
+    const before = (await w.sol.client.getOffer(w.maker.makerPda, 0, 0))!.updatedAt;
+    await w.sol.warp(5);
+    await waitFor('a new offer refresh on-chain', async () => (await w.sol.client.getOffer(w.maker.makerPda, 0, 0))!.updatedAt > before, { timeoutMs: 60_000 });
+    expectClean(w);
+  }));
 });

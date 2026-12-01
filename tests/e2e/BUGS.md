@@ -4,17 +4,20 @@ Each confirmed bug has: the package, the symptom, the reproduction command and a
 
 ## Confirmed, open
 
-### BUG-8 · `packages/daemon` (`src/daemon.ts`, `resolveLooseIntents(afterRestart)`) · an offer refresh in flight at a crash is parked for the maker's review for good
+None.
+
+## Fixed
+
+### BUG-8 (FIXED) · `packages/daemon` (`src/daemon.ts`, `resolveLooseIntents(afterRestart)`) · an offer refresh in flight at a crash is parked for the maker's review for good
 
 **Symptom.** After the daemon is killed and restarted, `GET /api/status` sometimes reports `needs_review: 1` with the alert `tx_needs_review`: "transaction … (refresh_offers) was sent before a restart and is neither confirmed nor dead; it is not re-sent". Nothing is wrong with any swap; the daemon publishes offers again at once. The item stays until the maker acknowledges it. It happens whenever the kill lands between the daemon journaling a signed `refresh_offers` (one every few seconds) and that transaction reaching the chain: in two of six full runs of this suite, where it failed three unrelated crash scenarios that asserted `needs_review == 0`.
 
-**Reproduce.** `pnpm --filter @xmrswap/e2e test -- scenarios/05-faults-maker.test.ts` (the test marked `[known failure BUG-8]`, last in the file; about two minutes after the file's other scenarios). The daemon reaches Solana through a proxy that swallows its next `sendTransaction`; the daemon is killed while that send is outstanding and restarted on a working connection; 90 s later (well past the life of a blockhash on this chain) the item is still parked.
+**Reproduce** (at the time; known-failure test in `2dcc8b8`). `pnpm --filter @xmrswap/e2e test -- scenarios/05-faults-maker.test.ts` (the test marked `[known failure BUG-8]`, last in the file; about two minutes after the file's other scenarios). The daemon reaches Solana through a proxy that swallows its next `sendTransaction`; the daemon is killed while that send is outstanding and restarted on a working connection; 90 s later (well past the life of a blockhash on this chain) the item is still parked.
 
 **Diagnosis.** At a restart `resolveLooseIntents(true)` looks up each `sent` intent that belongs to no swap once. A transaction that is neither confirmed nor yet dead at that single moment (its blockhash is still valid for up to about a minute after signing) falls into the last branch and is resolved `needs_review` immediately, for every kind of call. For a transfer to a third party that caution is right. For `refresh_offers` (and `refill_keys`, rotations and the like), which move no funds and are repeated anyway, the daemon could leave the intent `sent`, look again on its ordinary passes, and resolve it `failed: did not land` once `blockhashExpired(lastValidBlockHeight)` is true, as it already does for the same intent when it is NOT a restart. Suggested fix for the owner: in the `afterRestart` branch, park only what cannot be decided by waiting; keep the rest pending until its blockhash has expired.
 
-**Test.** `scenarios/05-faults-maker.test.ts`, group "KNOWN FAILURES", reported under "known failures" by `scripts/run.mjs`; it fails the run when the bug stops reproducing. Until it is fixed the crash scenarios of `02-refunds` and `05-faults-maker` assert that no SWAP is parked for review (`swapsNeedingReview`), not that the daemon's whole review count is zero; the known-failure test holds the full claim.
+**Fixed** by `33f67af` (daemon: intents are resolved by class; self-resolving ones such as `refresh_offers` are never parked, they resolve when their blockhash has expired). Now the ordinary scenario "a crash while an offer refresh is in flight" in `05-faults-maker`, and the crash scenarios of `02-refunds` and `05-faults-maker` assert the daemon's whole review count is zero again (the swap-level stand-in is removed).
 
-## Fixed
 
 ### BUG-7 (FIXED) · `packages/sdk` (`src/ethereum/client.ts`, `ETH_GAS_ESTIMATE`, since `430fe5c`) · the gas caps of `reject` and `releaseDeposit` are below what those calls need on a USDC swap, so `send` refuses them
 
