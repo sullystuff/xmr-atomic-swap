@@ -4,17 +4,20 @@ Each confirmed bug has: the package, the symptom, the reproduction command and a
 
 ## Confirmed, open
 
-### BUG-9 · `packages/daemon` (`src/swaps/executor.ts` pass order; `src/approvals/index.ts` `decide`) · of two locks naming one pool leaf that become final together, the earlier is rejected
+None.
+
+## Fixed
+
+### BUG-9 (FIXED) · `packages/daemon` (`src/swaps/executor.ts` pass order; `src/approvals/index.ts` `decide`) · of two locks naming one pool leaf that become final together, the earlier is rejected
 
 **Symptom.** On Ethereum two takers name the same pool leaf in their locks. When the daemon sees the first lock before the second exists, it approves the first and rejects the second with reason 2, as SPEC 9.4 E-1 says. When both locks become final between two passes of the daemon, it approves the LATER lock and rejects the EARLIER one (reason 2, `rejections_no_fault`, full refund). Nobody loses funds; the taker who was first is turned away in favour of one who came after, which is also something a second taker could aim for. Seen once in about 25 full runs through the ordinary E-1 scenario (the two locks happened to become final in the same pass).
 
-**Reproduce.** `pnpm --filter @xmrswap/e2e test -- scenarios/05-faults-maker.test.ts` (the scenario "two locks for one pool leaf that become final together", last in the file; three rounds). The daemon's view of Ethereum finality is held back while both locks are mined, then released, so that it finds the two in one pass.
+**Reproduce** (at the time). `pnpm --filter @xmrswap/e2e test -- scenarios/05-faults-maker.test.ts` (the scenario "two locks for one pool leaf that become final together", last in the file; three rounds). The daemon's view of Ethereum finality is held back while both locks are mined, then released, so that it finds the two in one pass.
 
 **Diagnosis.** Which of two pending locks naming one leaf gets it depends on the order in which the daemon happens to discover and walk them in a pass, not on which was made first on-chain: `decide` gives the leaf to the first pending lock it is asked about (`share.swap_ref` is still empty) and rejects every other one (`LEAF_CONSUMED`). The order is not stable: in the failing run the later lock won; in one forced run with both locks final together the earlier won. Suggested fix for the owner: one rule everywhere a single-use or limited resource is contended, the swap opened first on its chain wins (block, then position in the block).
 
-**Status.** A fix was being written in `packages/daemon` while this was recorded (`src/swaps/order.ts`, uncommitted). The reproduction is an ordinary scenario stated at full strength in `05-faults-maker` (three rounds of two locks made final together; the earlier must win every round). It is not in the known-failures group because the bug is a coin flip per round, and a known-failure test fails the run whenever it happens to pass. **Until the fix is on main that scenario and the E-1 scenario can fail.**
+**Fixed** by `d00a1f9` (daemon: contention between pending swaps for a pool leaf, limits, outputs and the paying balance is decided by on-chain order). The reproduction is the ordinary scenario "two locks for one pool leaf that become final together" in `05-faults-maker`: three rounds, the earlier lock must win every round; the E-1 scenario is unchanged.
 
-## Fixed
 
 ### BUG-8 (FIXED) · `packages/daemon` (`src/daemon.ts`, `resolveLooseIntents(afterRestart)`) · an offer refresh in flight at a crash is parked for the maker's review for good
 
