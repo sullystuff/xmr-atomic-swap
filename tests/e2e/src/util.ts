@@ -9,6 +9,8 @@ export const repoRoot = path.resolve(e2eRoot, '../..');
 /** Everything a run writes (chains, wallets, daemon data, logs, browser profiles) lives here and is removed afterwards. */
 export const stateRoot = process.env['E2E_STATE'] ?? path.join(e2eRoot, '.state');
 
+/** What every child process of a run is given, whatever else its environment is cut down to: the run's own temp directory and the run's mark (scripts/run.mjs finds stragglers by it). */
+export const runEnv = (): Record<string, string> => Object.fromEntries(['TMPDIR', 'TMP', 'TEMP', 'E2E_RUN_ID'].flatMap((k) => (process.env[k] ? [[k, process.env[k]!]] : [])));
 export const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 export const fill = (n: number): Uint8Array => new Uint8Array(32).fill(n);
 export const hexOf = (b: Uint8Array): string => Buffer.from(b).toString('hex');

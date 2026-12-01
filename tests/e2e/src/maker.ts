@@ -16,7 +16,7 @@ import type { PrivateKeyAccount } from 'viem/accounts';
 import { type EthWorld, type SolWorld, ethAccount } from './chains.js';
 import { REGTEST_MAX_FEE, Wallet } from './monero.js';
 import { type Proc, startProc, tsNode } from './procs.js';
-import { fill, freePort, hexOf, repoRoot, sleep, stateRoot, waitFor } from './util.js';
+import { fill, freePort, hexOf, repoRoot, sleep, stateRoot, waitFor, runEnv } from './util.js';
 
 export const PASSPHRASE = 'e2e keystore passphrase: correct horse battery staple';
 const CLI = path.join(repoRoot, 'packages/daemon/src/cli.ts');
@@ -226,7 +226,7 @@ ${o.extraToml ?? ''}`;
   env(): NodeJS.ProcessEnv {
     // A minimal environment: nothing of the developer's shell (wallet paths, RPC URLs, API keys) reaches the daemon.
     return {
-      PATH: process.env['PATH'], HOME: path.join(this.dir, 'home'), NODE_ENV: 'production',
+      ...runEnv(), PATH: process.env['PATH'], HOME: path.join(this.dir, 'home'), NODE_ENV: 'production',
       XMRSWAP_KEYSTORE_PASSPHRASE: PASSPHRASE, E2E_SOL: this.o.solRpcUrl ?? this.sol.url, ...(this.eth ? { E2E_ETH: this.o.ethRpcUrl ?? this.eth.url } : {}),
       E2E_XMR_A: this.o.moneroNodes[0], E2E_XMR_B: this.o.moneroNodes[1], E2E_XMR_WALLET: this.o.walletRpcUrl,
       ...(this.o.extraEnv ?? {}),

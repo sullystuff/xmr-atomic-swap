@@ -23,6 +23,8 @@ export default async function setup(): Promise<() => Promise<void>> {
   stopRegtest();
   if (!process.env['E2E_KEEP_STATE']) rmSync(stateRoot, { recursive: true, force: true });
   mkdirSync(stateRoot, { recursive: true });
+  // The run's own temp directory (scripts/run.mjs points TMPDIR at it): browser profiles, downloads and anything a child puts in "the temp dir" land here and go with the state directory.
+  if (process.env['TMPDIR']?.startsWith(stateRoot)) mkdirSync(process.env['TMPDIR'], { recursive: true });
 
   if (!existsSync(process.env['SVM_RPC_BIN'] ?? path.join(repoRoot, 'tools/svm-rpc/target/debug/svm-rpc'))) run('cargo', ['build', '--locked'], path.join(repoRoot, 'tools/svm-rpc'));
   // The program and the contract are rebuilt when a source file is newer than the artifact (both builds are offline).

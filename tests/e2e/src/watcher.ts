@@ -7,7 +7,7 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { EthWorld, SolWorld } from './chains.js';
 import { type Proc, startProc } from './procs.js';
-import { freePort, repoRoot, stateRoot, waitFor } from './util.js';
+import { freePort, repoRoot, stateRoot, waitFor, runEnv } from './util.js';
 
 const CLI = path.join(repoRoot, 'packages/watcher/dist/cli.js');
 export const WATCHER_PASSPHRASE = 'e2e watcher passphrase: staple battery horse correct';
@@ -45,7 +45,7 @@ export class WatcherService {
   }
 
   private env(): NodeJS.ProcessEnv {
-    return { PATH: process.env['PATH'], HOME: path.join(this.dir, 'home'), NODE_ENV: 'production', WATCHER_PASSPHRASE, E2E_WATCH_SOL: this.sol.url, ...(this.eth ? { E2E_WATCH_ETH: this.eth.url } : {}) };
+    return { ...runEnv(), PATH: process.env['PATH'], HOME: path.join(this.dir, 'home'), NODE_ENV: 'production', WATCHER_PASSPHRASE, E2E_WATCH_SOL: this.sol.url, ...(this.eth ? { E2E_WATCH_ETH: this.eth.url } : {}) };
   }
 
   /** Configuration, keystore (created by the service's own `pubkey`), fee balances. Does not start the service. */

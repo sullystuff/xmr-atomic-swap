@@ -5,7 +5,7 @@ import net, { type AddressInfo } from 'node:net';
 import path from 'node:path';
 import { RELAY_ROUTES } from '@xmrswap/protocol';
 import { type Proc, startProc, tsNode } from './procs.js';
-import { freePort, repoRoot, stateRoot, waitFor } from './util.js';
+import { freePort, repoRoot, stateRoot, waitFor, runEnv } from './util.js';
 
 export interface FakeTor {
   port: number;
@@ -94,7 +94,7 @@ export async function makeRelay(o: { solanaRpc: string; programId: string; torPo
       r.proc = startProc(`relay-run${++runs}`, ...tsNode(path.join(repoRoot, 'packages/relay/src/main.ts')), {
         cwd: stateRoot,
         env: {
-          PATH: process.env['PATH'], HOME: '/nonexistent', RELAY_BIND: `127.0.0.1:${port}`, RELAY_TOR_SOCKS: `127.0.0.1:${o.torPort}`, SOLANA_RPC_URL: o.solanaRpc, RELAY_PROGRAM_ID: o.programId,
+          ...runEnv(), PATH: process.env['PATH'], HOME: '/nonexistent', RELAY_BIND: `127.0.0.1:${port}`, RELAY_TOR_SOCKS: `127.0.0.1:${o.torPort}`, SOLANA_RPC_URL: o.solanaRpc, RELAY_PROGRAM_ID: o.programId,
           RELAY_MONERO_NODES: o.moneroNodes.join(','), RELAY_ALLOWED_ORIGINS: o.allowedOrigins.join(','), RELAY_RATE_REQUESTS_PER_MINUTE: '100000', RELAY_RATE_BYTES_PER_MINUTE: '4000000000',
         },
       });
