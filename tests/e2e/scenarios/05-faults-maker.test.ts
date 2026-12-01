@@ -526,3 +526,32 @@ describe('a crash while an offer refresh is in flight (formerly BUG-8)', () => {
     expectClean(w);
   }));
 });
+
+describe('two locks for one pool leaf that become final together (formerly BUG-9)', () => {
+  it('the daemon finds both in one pass and decides them in the order they were made on-chain: the earlier lock is approved, the later one rejected with reason 2 and fully refunded; three rounds', scenario(() => w, async () => {
+    const eth = w.eth!;
+    const other = new SdkTaker(w, new Uint8Array(32).fill(47), w.sol.taker2, eth.taker2);
+    for (let round = 0; round < 3; round++) {
+      const c0 = await counters(w.maker, 'ethereum');
+      const u0 = await eth.usdcBalance(eth.taker2.address);
+      // Nothing new becomes final for the daemon until both locks are mined.
+      await w.makerEth!.hold();
+      let first: Opened, second: Opened;
+      try {
+        first = await taker.open('usdc_eth', 0, HALF, { leafRandom: () => 0 });
+        second = await other.open('usdc_eth', 0, HALF, { leafRandom: () => 0 });
+        expect((await taker.must(first)).makerSpendPub).toEqual((await other.must(second)).makerSpendPub);
+      } finally {
+        w.makerEth!.release();
+      }
+      await waitFor('one of the two rejected', async () => counterDelta(c0, await counters(w.maker, 'ethereum'))['rejections_no_fault'] === 1, { timeoutMs: 120_000, context: async () => ({ first: await state(first), second: await state(second) }) });
+      expect(await state(second), `round ${round}`).toBe('DONE');
+      expect(['ACTIVE', 'NOTICED'], `round ${round}`).toContain(await state(first));
+      expect(await eth.usdcBalance(eth.taker2.address)).toBe(u0);
+      await untilPhase(w, first.ref, 'xmr_relayed');
+      await w.mine(2);
+      await finishA(first);
+    }
+    expectClean(w);
+  }));
+});
