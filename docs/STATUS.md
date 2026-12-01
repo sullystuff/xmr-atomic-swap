@@ -25,29 +25,29 @@ Everything in the design, Amendment 1 (beta caps, fresh payout address, wallet-d
 
 ## Test counts
 
-To be filled in by the integrator after the current run. No figure is given here; the end-to-end suite was reported at 125 scenarios by its author.
+Counts from the integrator's own re-runs on 2026-12-01, on the commit that includes Amendment 2 and the fixes for BUG-8 and BUG-9. Where a suite was not re-run by the integrator, the figure is the package author's and is marked so.
 
 | Package | Suite | Result |
 | --- | --- | --- |
-| `crates/swap-core` | `cargo test -p swap-core` | (to be refreshed) |
-| `crates/escrow-logic` | `cargo test -p escrow-logic` | (to be refreshed) |
-| `crates/escrow-logic`, `crates/swap-core` | `cargo kani` (about 40 minutes) | (to be refreshed) |
-| `solana` | in-process program tests | (to be refreshed) |
-| `ethereum` | `forge test` | (to be refreshed) |
-| `ethereum` | Halmos, `test/Symbolic.t.sol` (not in acceptance) | (to be refreshed) |
-| `tools/svm-rpc` | TypeScript client tests | (to be refreshed) |
-| `packages/sdk` | unit | (to be refreshed) |
-| `packages/sdk` | integration (program, anvil, regtest) | (to be refreshed) |
-| `packages/relay` | unit | (to be refreshed) |
-| `packages/rebalancer` | unit | (to be refreshed) |
-| `packages/watcher` | unit, with the real program and contract | (to be refreshed) |
-| `packages/watcher` | integration (regtest) | (to be refreshed) |
-| `packages/daemon` | acceptance | (to be refreshed) |
-| `apps/console` | unit and build | (to be refreshed) |
-| `apps/web` | unit and build | (to be refreshed) |
-| `deploy` | acceptance | (to be refreshed) |
-| `deploy` | determinism (double builds, both program build methods) | (to be refreshed) |
-| `tests/e2e` | full system | (to be refreshed) |
+| `crates/swap-core` | `cargo test -p swap-core` | 136 pass; 27 vector files reproducible |
+| `crates/escrow-logic` | `cargo test -p escrow-logic` | 6 pass |
+| `crates/escrow-logic`, `crates/swap-core` | `cargo kani` (about 44 minutes) | 59 harnesses, 59 proved (author's figure; not re-run) |
+| `solana` | in-process program tests | 139 pass |
+| `ethereum` | `forge test` | 221 pass |
+| `ethereum` | Halmos, `test/Symbolic.t.sol` (not in acceptance) | 15 of 17 proved, 2 solver timeouts (author's figure; not re-run) |
+| `tools/svm-rpc` | TypeScript client tests | 13 pass; Rust tests not re-run |
+| `packages/sdk` | unit | 344 pass |
+| `packages/sdk` | integration (program, anvil, regtest) | 73 pass (author's figure; not re-run since Amendment 2) |
+| `packages/relay` | unit | 73 pass |
+| `packages/rebalancer` | unit, including the bridge IDL conformance suite | 231 pass |
+| `packages/watcher` | unit, with the real program and contract | 119 pass |
+| `packages/watcher` | integration (regtest) | 6 pass (author's figure; not re-run) |
+| `packages/daemon` | acceptance | 275 pass; contract test 31 and integration 21 pass (author's figures) |
+| `apps/console` | unit and build | 459 pass |
+| `apps/web` | unit and build | 283 pass; browser 14 pass (author's figure) |
+| `deploy` | acceptance | 119 pass |
+| `deploy` | determinism (double builds, both program build methods) | reproduced for the last development snapshot (author's figure; not re-run) |
+| `tests/e2e` | full system | 125 pass in 44.2 min, no known failures, nothing left running or in the temp directory |
 
 ## What is proven, and how
 
