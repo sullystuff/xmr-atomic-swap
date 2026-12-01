@@ -77,6 +77,8 @@ export interface MakerOpts {
   onion: string;
   /** The Ethereum endpoint the daemon is given (the harness's finality proxy); default: anvil itself. */
   ethRpcUrl?: string;
+  /** The Solana endpoint the daemon is given (a proxy that can swallow sends); default: svm-rpc itself. */
+  solRpcUrl?: string;
   markets?: Partial<Record<MarketName, Partial<Record<DirName, OfferCfg>>>>;
   /** Extra TOML appended verbatim (top-level tables not written by the harness). */
   extraToml?: string;
@@ -225,7 +227,7 @@ ${o.extraToml ?? ''}`;
     // A minimal environment: nothing of the developer's shell (wallet paths, RPC URLs, API keys) reaches the daemon.
     return {
       PATH: process.env['PATH'], HOME: path.join(this.dir, 'home'), NODE_ENV: 'production',
-      XMRSWAP_KEYSTORE_PASSPHRASE: PASSPHRASE, E2E_SOL: this.sol.url, ...(this.eth ? { E2E_ETH: this.o.ethRpcUrl ?? this.eth.url } : {}),
+      XMRSWAP_KEYSTORE_PASSPHRASE: PASSPHRASE, E2E_SOL: this.o.solRpcUrl ?? this.sol.url, ...(this.eth ? { E2E_ETH: this.o.ethRpcUrl ?? this.eth.url } : {}),
       E2E_XMR_A: this.o.moneroNodes[0], E2E_XMR_B: this.o.moneroNodes[1], E2E_XMR_WALLET: this.o.walletRpcUrl,
       ...(this.o.extraEnv ?? {}),
     };

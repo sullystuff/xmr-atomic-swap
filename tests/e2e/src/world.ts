@@ -4,7 +4,7 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { init } from '@xmrswap/core-wasm';
-import { type EthProxy, type EthWorld, type SolWorld, startEthProxy, startEthereum, startSolana } from './chains.js';
+import { type EthProxy, type EthWorld, type SolProxy, type SolWorld, startEthProxy, startEthereum, startSolProxy, startSolana } from './chains.js';
 import { Maker, type MakerOpts, type PriceServer, startPriceServer } from './maker.js';
 import { NODE_A, NODE_B, type NodeProxy, REGTEST_MAX_FEE, WALLET_RPC_MAKER, Wallet, mine, startNodeProxy, startWalletRpc, tip } from './monero.js';
 import { type Proc, stopAll } from './procs.js';
@@ -26,6 +26,8 @@ export interface WorldOpts {
   caps?: 'wide' | 'unset';
   /** The protocol fee the admin has set on both chains before anything starts (Amendment 2). Default 0: a fresh deployment charges none. */
   feeBps?: number;
+  /** Give the daemons Solana through a proxy that can swallow their sends (`World.makerSol`). */
+  makerSolProxy?: boolean;
   /** false: do not wait for live offers (a world in which nothing can be offered yet). */
   waitOffers?: boolean;
   /** Start the real watcher service (packages/watcher) before the daemons and forward the UI's `/watch/` to it. */
@@ -55,6 +57,8 @@ export interface World {
   /** Ethereum as the page reads it and as the daemons read it: finality can be held back for either. */
   uiEth: EthProxy | null;
   makerEth: EthProxy | null;
+  /** Solana as the daemons reach it, when the world asked for the proxy. */
+  makerSol: SolProxy | null;
   /** The real watcher service (packages/watcher) and the proxy in front of its second Monero node; null unless the world asked for one. */
   watcher: WatcherService | null;
   watcherNodeB: NodeProxy | null;
@@ -102,6 +106,7 @@ export async function startWorld(o: WorldOpts = {}): Promise<World> {
   const eth = o.ethereum === false ? null : await startEthereum({ caps: o.caps ?? 'wide', feeBps });
   const uiEth = eth ? await startEthProxy(eth.url) : null;
   const makerEth = eth ? await startEthProxy(eth.url) : null;
+  const makerSol = o.makerSolProxy ? await startSolProxy(sol.url) : null;
   const prices = await startPriceServer();
   const tor = await startFakeTor();
   const uiNodeB = await startNodeProxy(NODE_B);
@@ -128,7 +133,7 @@ export async function startWorld(o: WorldOpts = {}): Promise<World> {
       extraWalletRpcs[i - 1] ??= await startWalletRpc(`maker-${n}`, EXTRA_MAKER_WALLET_PORTS[i - 1]!);
       walletRpcUrl = extraWalletRpcs[i - 1]!.url;
     }
-    const m = new Maker({ ...spec, n, walletRpcUrl, moneroNodes: [NODE_A, makerNodeB.url], priceUrl: prices.url, onion: testOnion(n), ...(makerEth ? { ethRpcUrl: makerEth.url } : {}), ...(o.ethereum === false ? { ethereum: false } : {}) }, sol, eth);
+    const m = new Maker({ ...spec, n, walletRpcUrl, moneroNodes: [NODE_A, makerNodeB.url], priceUrl: prices.url, onion: testOnion(n), ...(makerEth ? { ethRpcUrl: makerEth.url } : {}), ...(makerSol ? { solRpcUrl: makerSol.url } : {}), ...(o.ethereum === false ? { ethereum: false } : {}) }, sol, eth);
     await m.prepare(o.inventoryBlocks ?? 24, mine, takerXmr);
     makers.push(m);
   }
@@ -162,7 +167,7 @@ export async function startWorld(o: WorldOpts = {}): Promise<World> {
   const takerSeed = fill(44);
   const w: World = {
     feeBps, fee: (amount) => (amount * BigInt(feeBps)) / 10_000n,
-    sol, eth, makers, maker: makers[0]!, prices, tor, relay, ui, uiNodeB, makerNodeB, uiEth, makerEth, watcher, watcherNodeB, takerWallet, takerXmr, takerSeed, secrets,
+    sol, eth, makers, maker: makers[0]!, prices, tor, relay, ui, uiNodeB, makerNodeB, uiEth, makerEth, makerSol, watcher, watcherNodeB, takerWallet, takerXmr, takerSeed, secrets,
     async advance(secs) {
       await sol.warp(secs);
       if (eth) await eth.advance(secs);
@@ -194,6 +199,7 @@ export async function startWorld(o: WorldOpts = {}): Promise<World> {
       await watcher?.stop().catch(() => undefined);
       await watcherNodeB?.close().catch(() => undefined);
       await uiEth?.close().catch(() => undefined);
+      await makerSol?.close().catch(() => undefined);
       await makerEth?.close().catch(() => undefined);
       await sol.stop().catch(() => undefined);
       await eth?.stop().catch(() => undefined);

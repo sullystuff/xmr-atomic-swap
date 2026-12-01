@@ -7,7 +7,7 @@ import { REGTEST_MAX_FEE, isMined, poolTxids } from '../src/monero.js';
 import { type Opened, SdkTaker } from '../src/taker.js';
 import { XMR, waitFor } from '../src/util.js';
 import { type World, startWorld, stopShared } from '../src/world.js';
-import { balances, counterDelta, counters, deadlines, expectClean, holdings, scenario, stateName, untilPhase, untilState } from './helpers.js';
+import { swapsNeedingReview, balances, counterDelta, counters, deadlines, expectClean, holdings, scenario, stateName, untilPhase, untilState } from './helpers.js';
 
 let w: World;
 let taker: SdkTaker;
@@ -89,7 +89,7 @@ describe('row 2: approved, no lock notice by the deadline', () => {
     await restartDaemon();
     // It was down for the whole life of the swap: it has no record of it, and nothing to do.
     await expect(w.maker.swapDetail(o.ref)).rejects.toMatchObject({ status: 404 });
-    expect((await w.maker.status()).needs_review).toBe(0);
+    expect(await swapsNeedingReview(w.maker)).toBe(0);
     expect(await holdings(w.maker.wallet)).toBe(inv0);
   }));
 
@@ -117,7 +117,7 @@ describe('row 2: approved, no lock notice by the deadline', () => {
     await restartDaemon();
     await eth.finalize();
     expect(await holdings(w.maker.wallet)).toBe(inv0);
-    expect((await w.maker.status()).needs_review).toBe(0);
+    expect(await swapsNeedingReview(w.maker)).toBe(0);
   }));
 });
 
@@ -174,7 +174,7 @@ describe('row 4: the taker refunds after a lock notice', () => {
       expect(b1.makerPayout).toBe(b0.makerPayout);
       expect(b1.treasury).toBe(b0.treasury);
       expect(counterDelta(c0, await counters(w.maker, chain))).toEqual({ locks: 1, ...(chain === 'ethereum' ? { approvals: 1 } : {}), notices: 1, taker_refunds_noticed: 1, deposits_returned: 1 });
-      expect((await w.maker.status()).needs_review).toBe(0);
+      expect(await swapsNeedingReview(w.maker)).toBe(0);
     }));
   }
 
@@ -270,7 +270,7 @@ describe('row 7: ready is set and the maker misses its claim deadline', () => {
     expect(counterDelta(c0, await counters(w.maker, 'solana'))).toEqual({ locks: 1, notices: 1, readies: 1, missed_claims: 1 });
     await restartDaemon();
     await makerRecoversXmr(o, inv0);
-    expect((await w.maker.status()).needs_review).toBe(0);
+    expect(await swapsNeedingReview(w.maker)).toBe(0);
   }));
 });
 

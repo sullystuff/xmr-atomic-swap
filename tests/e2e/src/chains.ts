@@ -307,3 +307,48 @@ export async function startEthProxy(target: string): Promise<EthProxy> {
   p.close = () => new Promise<void>((r) => (server.closeAllConnections(), server.close(() => r())));
   return p;
 }
+
+// ------------------------------------------------------------------ the daemon's Solana endpoint, with a fault
+
+export interface SolProxy {
+  url: string;
+  /** While set, a `sendTransaction` is neither forwarded nor answered: the sender has signed and journaled it, and it never reaches the chain. */
+  holdSends: boolean;
+  /** How many sends are being held right now. */
+  held: number;
+  /** Drop every held send (their connections are closed unanswered) and stop holding. */
+  drop(): void;
+  close(): Promise<void>;
+}
+/** A pass-through JSON-RPC proxy in front of svm-rpc that can swallow transaction sends (a network that fails at the worst moment). */
+export async function startSolProxy(target: string): Promise<SolProxy> {
+  const http = await import('node:http');
+  const p: SolProxy = { url: '', holdSends: false, held: 0, drop: () => undefined, close: async () => undefined };
+  const parked = new Set<import('node:http').ServerResponse>();
+  const server = http.createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on('data', (c: Buffer) => chunks.push(c));
+    req.on('end', () => {
+      const raw = Buffer.concat(chunks);
+      if (p.holdSends && raw.includes('"sendTransaction"')) {
+        parked.add(res);
+        p.held = parked.size;
+        return;
+      }
+      fetch(target, { method: 'POST', headers: { 'content-type': 'application/json' }, body: raw }).then(
+        async (up) => void res.writeHead(up.status, { 'content-type': 'application/json' }).end(Buffer.from(await up.arrayBuffer())),
+        () => void res.writeHead(502).end(),
+      );
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  p.url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  p.drop = () => {
+    p.holdSends = false;
+    for (const res of parked) res.destroy();
+    parked.clear();
+    p.held = 0;
+  };
+  p.close = () => new Promise<void>((r) => (server.closeAllConnections(), server.close(() => r())));
+  return p;
+}
