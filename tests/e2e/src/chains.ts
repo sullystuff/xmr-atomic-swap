@@ -10,7 +10,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
-import { Connection, type TransactionInstruction } from '@solana/web3.js';
+import { Connection, PublicKey, SystemProgram, type TransactionInstruction } from '@solana/web3.js';
 import { type Address, type Hex, PROGRAM_ID, base58Decode } from '@xmrswap/protocol';
 import { type EthCall, type EthTransport, EthereumClient, SolanaClient, type SolanaSigner, type SolanaTransport, type SwapView, ata, connectionTransport, hex0x, seedSigner, treasuryPda, treasuryVaultPda } from '@xmrswap/sdk';
 import { type SvmRpc, startSvmRpc } from '@xmrswap/svm-rpc';
@@ -110,6 +110,25 @@ export async function startSolana(o: { caps?: 'wide' | 'unset'; feeBps?: number 
       await svm.mintTo(usdc, pubkey, usdcAmount);
     },
     stop: () => svm.stop(),
+  };
+  // Blocks keep coming, as on a cluster (about 2.5 a second). In svm-rpc the slot and the block height move only when a
+  // transaction lands or the clock is warped; a chain whose height stands still never lets a blockhash expire, and the daemon
+  // (rightly) decides the fate of an unconfirmed transaction by block height. A key of its own sends itself one lamport.
+  const ticker = seedSigner(fill(250));
+  await svm.airdrop(ticker.publicKey, 1_000_000_000_000n);
+  let ticking = false;
+  let n = 0;
+  const tick = setInterval(() => {
+    if (ticking) return;
+    ticking = true;
+    const key = new PublicKey(ticker.publicKey);
+    client.send([SystemProgram.transfer({ fromPubkey: key, toPubkey: key, lamports: 1 + (n++ % 1000) })], [ticker]).catch(() => undefined).finally(() => (ticking = false));
+  }, 400);
+  tick.unref();
+  const stopSvm = w.stop;
+  w.stop = async () => {
+    clearInterval(tick);
+    await stopSvm();
   };
   if (o.caps !== 'unset') await w.setCaps([WIDE_CAPS.sol[0], WIDE_CAPS.usdc[0]], [WIDE_CAPS.sol[1], WIDE_CAPS.usdc[1]]);
   // A fresh deployment charges no protocol fee; a world that wants one says so.

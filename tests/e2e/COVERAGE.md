@@ -96,6 +96,7 @@ Final balances on the paying chain (taker, maker payout or operator, treasury; e
 ## Known limits of the harness
 
 - anvil runs with `--slots-in-an-epoch 1` and one block a second: `finalized` is two blocks behind the head. Solana time moves only by `advance`; Ethereum time also drifts forward one second per block.
+- svm-rpc moves its slot and block height only when a transaction lands or the clock is warped. The harness therefore has a key of its own send itself one lamport every 400 ms, so that blocks keep coming as on a cluster and a blockhash expires after about a minute; without it the daemon, which decides the fate of an unconfirmed transaction by block height, can wait for ever (seen twice: a `post_notice` built on a blockhash that a warp had just invalidated, and a `refresh_offers` in flight when the daemon was killed).
 - The fake Tor is a SOCKS5 server that maps each maker's test onion name to its endpoint port. Nothing touches the system Tor or the Tor network.
 - Price sources are a loopback stand-in for CoinGecko's `simple/price`, or (in `12-pool-pricing`) two wXMR pools made of token accounts in svm-rpc. No refill is ever run: venues and the rebalancer are **package only** (`rebalancer`); the bridge venue is only enabled, with no level that would trigger it.
 - The watcher service is the built `packages/watcher/dist/cli.js` with `poll_secs = 1`. The page reaches it through the UI server's `/watch/` forward, as the self-hosting bundle does; the watcher's `allowed_origins` (direct calls from a page) is not exercised.
