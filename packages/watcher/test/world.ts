@@ -3,8 +3,7 @@
 // row; the Ethereum fake plays the contract's. The Monero nodes are in memory and serve the
 // recorded lock of `interfaces/vectors/monero_tx.json`, so `verifyLock` runs for real.
 // Nothing here opens a socket except the service's own loopback HTTP server.
-import { mkdtempSync, readFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Transaction } from '@solana/web3.js';
@@ -17,6 +16,7 @@ import { WatcherKeys } from '../src/keys.js';
 import { type LogSink, createLogger } from '../src/log.js';
 import { type FaultPoint, type ServiceSettings, Watcher } from '../src/service.js';
 import { Store } from '../src/store.js';
+import { tmpDir } from './tmp.js';
 
 export const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 export const vector = (name: string): any => JSON.parse(readFileSync(path.join(repoRoot, 'interfaces/vectors', `${name}.json`), 'utf8'));
@@ -152,7 +152,7 @@ function decodeSolana(wire: Uint8Array): { calls: string[]; swap: string; payer:
 export async function makeWorld(chain: ChainName): Promise<World> {
   await ready;
   const keys = testKeys();
-  const dir = mkdtempSync(path.join(tmpdir(), 'xmrswap-watcher-test-'));
+  const dir = tmpDir('world');
   const times = TIMES[chain];
   const nodes = [node('a', 12), node('b', 12)];
   const net = { broadcastFails: false, lands: true, readsFail: false, baseFee: 10_000_000_000n, simUnits: 21_000, simRefuses: false, chainIdAnswer: 31337n, gasEstimate: 100_000n, pendingNonce: null as number | null };

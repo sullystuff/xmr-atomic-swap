@@ -6,7 +6,8 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
   test: {
     include: ['test/integration/*.test.ts'],
-    globalSetup: ['../sdk/test/integration/global-setup.ts'],
+    // Ours first: its teardown runs last, after the regtest has been stopped, and checks nothing of the run is left.
+    globalSetup: ['test/global-setup.ts', '../sdk/test/integration/global-setup.ts'],
     testTimeout: 900_000,
     hookTimeout: 900_000,
     fileParallelism: false,

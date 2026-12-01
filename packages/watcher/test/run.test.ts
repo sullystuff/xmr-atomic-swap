@@ -1,9 +1,8 @@
 // Starting the service from a configuration (keystore on first start, endpoint checks, the
 // HTTP server), and the command line: `start`, `status`, `pubkey`.
 import { type ChildProcess, execFile, spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PROGRAM_ID } from '@xmrswap/protocol';
@@ -12,13 +11,14 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { ConfigError, loadConfig } from '../src/config.js';
 import { KeystoreError, WatcherKeys } from '../src/keys.js';
 import { type Running, startWatcher } from '../src/run.js';
+import { childEnv, tmpDir } from './tmp.js';
 import { CONTRACT } from './world.js';
 
 const pkg = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ENV = { SOLANA_RPC_URL: 'http://127.0.0.1:1', ETHEREUM_RPC_URL: 'http://127.0.0.1:1' };
 const toml = (dir: string, extra = '', bind = '127.0.0.1:0'): string =>
   `bind = "${bind}"\ndata_dir = ${JSON.stringify(dir)}\nnetwork = "regtest"\n${extra}\n[monero]\nnodes = ["http://127.0.0.1:1", "http://127.0.0.1:2"]\n[solana]\nprogram_id = "${PROGRAM_ID}"\n[ethereum]\ncontract = "${CONTRACT}"\nchain_id = 31337\n`;
-const tmp = (): string => mkdtempSync(path.join(tmpdir(), 'xmrswap-watcher-run-'));
+const tmp = (): string => tmpDir('run');
 /** A fake endpoint; `fund` gives every address it is asked about one ether, as a funded watcher key would have. */
 function ethFake(chainId = 31337n): FakeEthereum {
   const fake = new FakeEthereum(CONTRACT);
@@ -33,7 +33,12 @@ const running: Running[] = [];
 const children: ChildProcess[] = [];
 afterEach(async () => {
   for (const r of running.splice(0)) await r.stop();
-  for (const c of children.splice(0)) c.kill('SIGKILL');
+  for (const c of children.splice(0)) {
+    if (c.exitCode !== null || c.signalCode !== null) continue;
+    const gone = new Promise<void>((resolve) => c.once('exit', () => resolve()));
+    c.kill('SIGKILL');
+    await gone;
+  }
 });
 
 describe('starting the service', () => {
@@ -96,10 +101,11 @@ async function freePort(): Promise<number> {
     if (!BAD_PORTS.has(port)) return port;
   }
 }
-const tsx = path.join(pkg, 'node_modules/.bin/tsx');
+// One process per invocation (node with the tsx loader, not the `tsx` wrapper that forks a second one): what is killed is the service itself.
+const NODE_ARGS = ['--import', 'tsx', path.join(pkg, 'src/cli.ts')];
 function cli(args: string[], env: Record<string, string>): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
-    execFile(tsx, [path.join(pkg, 'src/cli.ts'), ...args], { env: { PATH: process.env['PATH'] ?? '', HOME: process.env['HOME'] ?? '', ...env }, cwd: pkg }, (err, stdout, stderr) => {
+    execFile(process.execPath, [...NODE_ARGS, ...args], { env: childEnv(env), cwd: pkg }, (err, stdout, stderr) => {
       resolve({ code: err ? ((err as { code?: number }).code ?? 1) : 0, stdout, stderr });
     });
   });
@@ -132,7 +138,7 @@ describe('the command line', () => {
     expect(noPass.code).toBe(1);
     expect(noPass.stderr).toContain('the environment variable WATCHER_PASSPHRASE (the keystore passphrase) is not set');
 
-    const child = spawn(tsx, [path.join(pkg, 'src/cli.ts'), 'start', '--config', file], { env: { PATH: process.env['PATH'] ?? '', HOME: process.env['HOME'] ?? '', ...env }, cwd: pkg, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(process.execPath, [...NODE_ARGS, 'start', '--config', file], { env: childEnv(env), cwd: pkg, stdio: ['ignore', 'pipe', 'pipe'] });
     children.push(child);
     let out = '';
     child.stdout!.on('data', (c: Buffer) => (out += c.toString()));

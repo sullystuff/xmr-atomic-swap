@@ -4,8 +4,6 @@
 // (packages/sdk/test/integration), reused as it is; the swaps are opened the way the SDK's
 // integration tests open them. The watcher under test is the real service, started from a
 // configuration file's worth of settings and reached over loopback HTTP.
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PublicKey } from '@solana/web3.js';
 import type { DerivedKeys, EthQuote } from '@xmrswap/core-wasm';
@@ -28,6 +26,7 @@ import { ETH_NATIVE, type EthWorld, fundForGas } from '../../../sdk/test/integra
 import { type SolWorld, XMR as X } from '../../../sdk/test/integration/sol.js';
 import { loadConfig } from '../../src/config.js';
 import { type RunOptions, type Running, startWatcher } from '../../src/run.js';
+import { tmpDir } from '../tmp.js';
 
 export { X };
 export const PRICE = 150_000_000n;
@@ -49,7 +48,7 @@ export interface ServiceOptions extends Partial<RunOptions> {
 
 /** Start the real service against the given worlds. Its loop is driven by the test (`pass`), so every step is deterministic. */
 export async function startService(o: ServiceOptions): Promise<Running & { dataDir: string; pass(times?: number): Promise<void> }> {
-  const dataDir = o.dataDir ?? mkdtempSync(path.join(tmpdir(), 'xmrswap-watcher-it-'));
+  const dataDir = o.dataDir ?? tmpDir('service');
   const env: Record<string, string> = {};
   let toml = `bind = "127.0.0.1:0"\ndata_dir = ${JSON.stringify(dataDir)}\nnetwork = "regtest"\nstop_confirmations = 2\n[monero]\nnodes = ${JSON.stringify(o.nodeUrls ?? ['http://127.0.0.1:1', 'http://127.0.0.1:2'])}\n`;
   if (o.sol) {

@@ -1,7 +1,6 @@
 // The watcher's keys: sealed at rest under a passphrase, and able to sign exactly one kind of
 // transaction. Every other instruction or function is refused before a signature exists.
-import { mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { ComputeBudgetProgram, Keypair, PublicKey, SystemProgram, Transaction, TransactionInstruction } from '@solana/web3.js';
 import { INSTRUCTIONS, IXmrSwapAbi, PROGRAM_ID, base58Encode } from '@xmrswap/protocol';
@@ -10,6 +9,7 @@ import { x25519Public as x25519Pub } from '@xmrswap/core-wasm';
 import { type Abi, decodeFunctionData, parseTransaction, recoverTransactionAddress } from 'viem';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { type EthFreezeTx, type EthereumPins, NotAFreeze, type SolanaPins, WatcherKeys, assertEthereumFreeze, assertSolanaFreeze } from '../src/keys.js';
+import { tmpDir } from './tmp.js';
 import { CONTRACT, ETHEREUM_KEY, SOLANA_SEED, ready, testKeys } from './world.js';
 
 beforeAll(async () => {
@@ -188,7 +188,7 @@ describe('what the key holder offers', () => {
 
 describe('the keystore', () => {
   it('is generated on first start, sealed under the passphrase with mode 0600, and never holds a key in clear', () => {
-    const dir = mkdtempSync(path.join(tmpdir(), 'xmrswap-watcher-keys-'));
+    const dir = tmpDir('keys');
     const first = WatcherKeys.openOrCreate(dir, 'correct horse');
     expect(first.created).toBe(true);
     const file = path.join(dir, 'watcher-keystore.json');
@@ -206,12 +206,12 @@ describe('the keystore', () => {
     expect(() => WatcherKeys.openOrCreate(dir, '')).toThrow(/empty/);
     expect(() => first.keys.save(dir, 'correct horse')).toThrow(/refusing to overwrite/);
     // Two generated keystores differ.
-    const other = WatcherKeys.openOrCreate(mkdtempSync(path.join(tmpdir(), 'xmrswap-watcher-keys-')), 'x');
+    const other = WatcherKeys.openOrCreate(tmpDir('keys'), 'x');
     expect(other.keys.solana).not.toBe(first.keys.solana);
   });
 
   it('a fixed key saved and reopened is the same key, and its seed is not in the file', () => {
-    const dir = mkdtempSync(path.join(tmpdir(), 'xmrswap-watcher-keys-'));
+    const dir = tmpDir('keys');
     testKeys().save(dir, 'pw');
     const text = readFileSync(path.join(dir, 'watcher-keystore.json'), 'utf8');
     for (const secret of [hex(SOLANA_SEED), hex(ETHEREUM_KEY), Buffer.from(SOLANA_SEED).toString('base64')]) expect(text).not.toContain(secret);
@@ -219,7 +219,7 @@ describe('the keystore', () => {
     // A file whose public part was swapped is refused.
     const tampered = JSON.parse(text) as Record<string, unknown>;
     tampered['solana'] = Keypair.generate().publicKey.toBase58();
-    const dir2 = mkdtempSync(path.join(tmpdir(), 'xmrswap-watcher-keys-'));
+    const dir2 = tmpDir('keys');
     writeFileSync(path.join(dir2, 'watcher-keystore.json'), JSON.stringify(tampered));
     expect(() => WatcherKeys.open(dir2, 'pw')).toThrow(/does not hold the keys it names/);
   });

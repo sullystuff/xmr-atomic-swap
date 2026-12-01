@@ -298,3 +298,16 @@ describe('the SDK\'s own send path is bounded too (SDK X3), and is still not the
     for (const f of SRC) expect(/client\.send\(|sendAndConfirm|signAndSend/.exec(code(f))?.[0], f).toBeUndefined();
   });
 });
+
+describe('the tests clean up after themselves', () => {
+  it('no test makes a directory except through test/tmp.ts, under the run\'s parent directory', () => {
+    const files = [...readdirSync(here).filter((f) => f.endsWith('.ts')).map((f) => path.join(here, f)), ...readdirSync(path.join(here, 'integration')).map((f) => path.join(here, 'integration', f))];
+    expect(files.length).toBeGreaterThan(12);
+    const banned = ['mkd' + 'temp', 'tmp' + 'dir'];
+    for (const f of files) {
+      if (/(tmp|global-setup)\.ts$/.test(f)) continue;
+      const text = readFileSync(f, 'utf8');
+      for (const b of banned) expect(text.includes(b), `${path.basename(f)}: ${b}`).toBe(false);
+    }
+  });
+});
