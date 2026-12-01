@@ -501,6 +501,9 @@ importers:
       '@xmrswap/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol
+      '@xmrswap/rebalancer':
+        specifier: workspace:*
+        version: link:../../packages/rebalancer
       '@xmrswap/relay':
         specifier: workspace:*
         version: link:../../packages/relay
