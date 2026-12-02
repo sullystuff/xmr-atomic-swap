@@ -19,7 +19,7 @@ pnpm --filter @xmrswap/deploy run status
 Expected output when everything works (heights, counts and the genesis value will differ):
 
 ```text
-ok    Web UI served
+ok    ImmortalSwap web UI served
       http://127.0.0.1:8780/ (status page: http://127.0.0.1:8780/#/status).
 ok    Relay reachable
       It knows 1 maker; registry read 5 s ago.
@@ -52,7 +52,7 @@ What each line checks:
 
 | Line | What was tested |
 | --- | --- |
-| Web UI served | The page and its starting settings load from the address you open. |
+| ImmortalSwap web UI served | The page and its starting settings load from the address you open. |
 | Relay reachable | The relay answers through that same address, and has read the list of makers from Solana. |
 | Tor proxy reachable | Something answered a SOCKS handshake at `tor_socks`. **This does not prove Tor is connected to the network.** A Tor client that is still starting, or any other SOCKS proxy on that port, passes this check. The Status page's "Maker reachable over Tor" is the real test. |
 | Solana RPC connected | The RPC answered, and an executable program exists at the pinned program id on that cluster. |

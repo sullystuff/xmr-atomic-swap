@@ -106,7 +106,8 @@ describe('pnpm --filter @xmrswap/deploy start', () => {
     const open = `http://127.0.0.1:${f.uiPort}`;
     expect(p.out()).toContain(`    ${open}/\n`);
     expect(p.out()).toContain(`Status page:  ${open}/#/status`);
-    expect(p.out()).toContain('this software is unaudited');
+    expect(p.out()).toContain('NOTICE: ImmortalSwap is unaudited software.');
+    expect(p.out()).toContain('The ImmortalSwap web UI and relay are running.');
     expect(p.out()).toContain(`Build:        recorded build dev-snapshot (development-snapshot), commit ${'cd'.repeat(6)}`);
     expect(p.out()).toMatch(/ {14}UI tree hash [0-9a-f]{64}\n/);
     expect(p.out()).toContain(`Tor: a SOCKS proxy answers at 127.0.0.1:${f.socks.port}`);
@@ -126,7 +127,7 @@ describe('pnpm --filter @xmrswap/deploy start', () => {
     const st = run(['status'], f.env);
     expect(await st.exited, st.out() + st.err()).toBe(0);
     const text = st.out();
-    expect(text).toContain('ok    Web UI served');
+    expect(text).toContain('ok    ImmortalSwap web UI served');
     expect(text).toContain('ok    Served UI is the recorded build dev-snapshot');
     expect(text).toContain(`A development snapshot (not a release), built from commit ${'cd'.repeat(20)}. UI tree hash `);
     expect(text).toContain('ok    Relay reachable');
@@ -193,7 +194,7 @@ describe('pnpm --filter @xmrswap/deploy start', () => {
     // With nothing running the status command says so and how to start it.
     const down = run(['status'], f.env);
     expect(await down.exited).toBe(1);
-    expect(down.out()).toContain('FAIL  Web UI not running');
+    expect(down.out()).toContain('FAIL  ImmortalSwap web UI not running');
     expect(down.out()).toContain('Start it with: pnpm --filter @xmrswap/deploy start');
   });
 

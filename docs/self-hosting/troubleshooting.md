@@ -104,7 +104,7 @@ FAIL  Monero nodes
 
 ## "The protocol is not open yet", and other limits
 
-The contracts carry **beta limits** set by the protocol's administrator (the project owner), separately for each asset: the largest single swap, and the largest total value that may be open in swaps at once. They exist to bound what can be lost while the software is new and unaudited. Neither you nor a maker can change them.
+The contracts carry **beta limits** set by the protocol's administrator (the project owner), separately for each asset: the largest single swap, and the largest total value that may be open in swaps at once. The values intended for launch are 1,000 USD per swap and 10,000 USD open at once per asset; the page shows the ones actually in force. They exist to bound what can be lost while the software is new and unaudited. Neither you nor a maker can change them.
 
 | What you see | What it means | What to do |
 | --- | --- | --- |

@@ -1,4 +1,4 @@
-# Example systemd USER unit for the self-hosting bundle. It is an example file: nothing in this
+# Example systemd USER unit for the ImmortalSwap self-hosting bundle. It is an example file: nothing in this
 # repository installs it. See docs/self-hosting/quick-start.md ("Start it at login").
 #
 # Assumptions to adjust:
@@ -11,7 +11,7 @@
 # It does not start Tor. Run a Tor client separately, or point [relay] tor_socks at one.
 
 [Unit]
-Description=xmrswap self-hosted web UI and relay (localhost only)
+Description=ImmortalSwap self-hosted web UI and relay (localhost only)
 Documentation=file:%h/xmr-atomic-swap/docs/self-hosting/README.md
 After=network-online.target
 

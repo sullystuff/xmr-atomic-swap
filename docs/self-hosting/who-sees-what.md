@@ -130,6 +130,17 @@ Know the mode's one large risk:
 
 Who sees what in this mode: nobody new. The signature never leaves your browser, and the chain shows nothing different. The mode changes what can be stolen from you by trickery, not what is visible.
 
+## What you are trusting
+
+This page is about what others can see. What others can **do** is a separate question, answered in full under [What you are trusting](README.md#what-you-are-trusting). In short, for the first deployment:
+
+- The project owner alone holds the upgrade and administrator keys, and the contracts will not be frozen for now.
+- Until they are frozen, that one person can upgrade the program and the contract, set the beta limits, and set the protocol fee up to 0.05%.
+- No administrator setting can block a claim, a refund or any other exit of a swap that is already open. An upgrade is not a setting: it replaces the code.
+- If you do not want to trust that, wait for the freeze.
+
+Relays, watchers, RPC providers and Monero nodes, by contrast, can see things and can fail, but none of them can move your funds.
+
 ## Reducing what others see
 
 | You want | Do this |

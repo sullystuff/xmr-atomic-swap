@@ -126,10 +126,10 @@ export async function runChecks(s: BundleSettings): Promise<Check[]> {
     if (index.status === 200 && /<div id="root"|<html/i.test(html) && cfg.status === 200 && cfg.json && typeof cfg.json === 'object') {
       running = true;
       page = cfg.json as Record<string, unknown>;
-      out.push({ id: 'ui', label: 'Web UI served', state: 'ok', detail: `${s.ui.publicOrigin || base}/ (status page: ${s.ui.publicOrigin || base}/#/status).` });
+      out.push({ id: 'ui', label: 'ImmortalSwap web UI served', state: 'ok', detail: `${s.ui.publicOrigin || base}/ (status page: ${s.ui.publicOrigin || base}/#/status).` });
     } else out.push({ id: 'ui', label: 'Web UI', state: 'fail', detail: `${base}/ answered, but not with the web UI (HTTP ${index.status}). Another program may be using the port.` });
   } catch (e) {
-    out.push({ id: 'ui', label: 'Web UI not running', state: 'fail', detail: `Nothing answers at ${base}/ (${msg(e)}). ${startHint}` });
+    out.push({ id: 'ui', label: 'ImmortalSwap web UI not running', state: 'fail', detail: `Nothing answers at ${base}/ (${msg(e)}). ${startHint}` });
   }
 
   // ---- which build is being served

@@ -92,13 +92,19 @@ export async function startFakeSocks(): Promise<FakeSocks> {
   return state;
 }
 
-/** A loopback port with nothing listening on it. */
+const handedOut = new Set<number>();
+/** A loopback port with nothing listening on it, never the same one twice in a test process. */
 export async function closedPort(): Promise<number> {
-  const s = net.createServer();
-  await new Promise<void>((r) => s.listen(0, '127.0.0.1', r));
-  const port = (s.address() as AddressInfo).port;
-  await new Promise<void>((r) => s.close(() => r()));
-  return port;
+  for (;;) {
+    const s = net.createServer();
+    await new Promise<void>((r) => s.listen(0, '127.0.0.1', r));
+    const port = (s.address() as AddressInfo).port;
+    await new Promise<void>((r) => s.close(() => r()));
+    // The system may hand the same free port out again at once; a test that needs two needs two different ones.
+    if (handedOut.has(port)) continue;
+    handedOut.add(port);
+    return port;
+  }
 }
 
 // ------------------------------------------------------------------ HTTP backends

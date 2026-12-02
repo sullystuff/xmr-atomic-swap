@@ -1,11 +1,13 @@
-# Running the swap interface on your own machine
+# Running ImmortalSwap on your own machine
 
-This guide shows how to run the complete taker web interface yourself: the page, the relay that connects it to Tor, and the checks that tell you it works. Running it yourself is a fully supported way to use the software, not a fallback.
+ImmortalSwap is the name of this software: atomic swaps between XMR and SOL, ETH or USDC, with a page for takers, a daemon and console for makers, and the contracts they use. Its site is immortalswap.io; nothing is deployed there yet. In the code, the identifiers keep the older prefix `xmrswap`: package names such as `@xmrswap/deploy`, environment variables such as `XMRSWAP_UI_LISTEN`, and file names such as `xmrswap.toml`. They are the same product.
+
+This guide shows how to run the complete ImmortalSwap taker web interface yourself: the page, the relay that connects it to Tor, and the checks that tell you it works. Running it yourself is a fully supported way to use the software, not a fallback.
 
 ## Read this first
 
 - **The software is unaudited.** Nobody independent has reviewed the contracts, the cryptography or this bundle. Use amounts you can afford to lose.
-- **The contracts can still be changed by the project owner.** The Solana program and the Ethereum contract launch upgradable, and the project owner holds the upgrade key. Until that key is given up, you are trusting the key holder not to change the rules; a malicious upgrade could take funds held in a swap. The Status page shows the current state.
+- **The contracts can still be changed by the project owner, and will not be frozen for now.** For the first deployment, one person, the project owner, holds both the upgrade key and the administrator key. The Solana program and the Ethereum contract are upgradable. Until they are frozen you are trusting that one person; a malicious upgrade could take funds held in a swap. See [What you are trusting](#what-you-are-trusting). The Status page shows the current state.
 - **Closing the tab at the wrong moment can lose your funds.** Every step that moves money runs in your browser. No server can finish or refund a swap for you. If the tab is closed, the computer sleeps, or the connection drops while the page says "Do not close this tab", a dishonest maker can end up with your payment. Putting a laptop to sleep, shutting the lid, or a phone switching apps all count as closing the tab.
 - **Nothing is deployed to a live network yet.** This version pins a development program id and no Ethereum contract address. The pages below describe how the bundle behaves; they do not tell you where a live deployment is.
 
@@ -14,6 +16,21 @@ This guide shows how to run the complete taker web interface yourself: the page,
 When you use somebody else's site (the project's own will be immortalswap.io; nothing is deployed there yet), that site's operator sees your IP address, sees which maker you contact and when, and controls the code your browser runs. When you run the bundle on your own machine, the page comes from your own disk and the relay and the Tor client are yours, so nobody on the relay side learns your IP address or your message timing.
 
 Running it yourself does **not** hide you from your Solana RPC provider or from the Monero nodes you use, unless those are also yours. [Who sees what](who-sees-what.md) lists this for each way of running the interface.
+
+## What you are trusting
+
+Stated as plainly as possible, for the first deployment (nothing is deployed yet):
+
+- **One person holds the keys.** The project owner alone holds the upgrade key and the administrator key of both the Solana program and the Ethereum contract. There is no second signer, no committee and no delay.
+- **The contracts will not be frozen for now.** Freezing (giving those keys up so that nobody can change anything) is planned for later and has no date.
+- **Until then, that one person can:**
+  - **upgrade the program and the contract**, that is, replace their code. This is the large power: new code could do anything, including taking funds held in open swaps;
+  - **set the beta limits** (the largest swap, and the total value open at once);
+  - **set the protocol fee**, up to 0.05% and no higher.
+- **What the administrator's switches cannot do.** No limit, fee change, pause or other administrator setting can block, delay or change a claim, a refund or any other way out of a swap that is already open. They only decide whether **new** swaps can be opened, and on what terms. This is built into the contracts and tested on both chains. It protects you from the settings. It does not protect you from an upgrade, which replaces the contract itself.
+- **If you do not want to trust one person with that, wait for the freeze.** There is no way to use the software today without that trust. Small amounts and short swaps limit what is exposed.
+
+The beta limits intended for launch are **1,000 USD per swap and 10,000 USD open at once, per asset**, set on-chain at deployment. These are the intended launch values, not live facts: the page shows the limits actually in force, read from the chain.
 
 ## Fees, and what can still change
 
@@ -31,7 +48,7 @@ Where you see it: on the review screen before every swap, on the page's Status p
 
 **Other costs** are not the protocol's: network fees on Solana, Ethereum and Monero, and the maker's price.
 
-**What freezing will fix.** Today the project owner can still upgrade the contracts and change the fee and the beta limits. When the contracts are frozen, those powers end, and the fee and the limits in force at that moment stay for good: on Ethereum the fee is fixed forever at its last value once ownership is given up, and on Solana the fee can no longer be set once the configuration is frozen. A fee meant for the long term therefore has to be set **before** freezing; afterwards nobody can raise or lower it. Until then, the fee you agree to on the review screen is the one that binds your swap.
+**What freezing will fix.** The contracts will not be frozen for now. Until they are, the project owner alone can upgrade the contracts and change the fee and the beta limits. When the contracts are frozen, those powers end, and the fee and the limits in force at that moment stay for good: on Ethereum the fee is fixed forever at its last value once ownership is given up, and on Solana the fee can no longer be set once the configuration is frozen. A fee meant for the long term therefore has to be set **before** freezing; afterwards nobody can raise or lower it. Until then, the fee you agree to on the review screen is the one that binds your swap.
 
 ## What you run
 

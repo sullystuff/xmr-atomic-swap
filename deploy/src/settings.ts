@@ -589,7 +589,7 @@ function wrap(text: string, width = 96): string[] {
 /** The example settings file: every setting with its default, as shipped in `xmrswap.example.toml`. */
 export function exampleToml(): string {
   const lines: string[] = [
-    '# Settings for the self-hosting bundle (@xmrswap/deploy). Copy this file to xmrswap.toml in the',
+    '# Settings for the ImmortalSwap self-hosting bundle (@xmrswap/deploy). Copy this file to xmrswap.toml in the',
     '# same directory and edit the copy. Every key is optional; the values shown are the defaults.',
     '# Each key can also be set by the environment variable named beside it, which wins over the file.',
     '# The file is found as ./xmrswap.toml in deploy/, or through XMRSWAP_SELFHOST_CONFIG.',

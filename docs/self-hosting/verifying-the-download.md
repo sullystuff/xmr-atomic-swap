@@ -1,6 +1,6 @@
 # Verifying the download
 
-This page shows how to check that what you are running was built from a particular commit of this repository: the Solana program, the taker web UI and the maker console. The hashes to compare against are recorded in the repository itself, in `releases/`.
+This page shows how to check that the copy of ImmortalSwap you are running was built from a particular commit of this repository: the Solana program, the taker web UI and the maker console. The hashes to compare against are recorded in the repository itself, in `releases/`.
 
 ## What exists today, stated plainly
 

@@ -114,6 +114,7 @@ describe('deploy/systemd/xmrswap-selfhost.service', () => {
     const service = sections.get('Service')!;
     expect(service.get('ExecStart')).toEqual(['/usr/bin/pnpm --filter @xmrswap/deploy start']);
     expect(service.get('NoNewPrivileges')).toEqual(['true']);
+    expect(sections.get('Unit')!.get('Description')).toEqual(['ImmortalSwap self-hosted web UI and relay (localhost only)']);
     // A user unit: no User=, and it is wanted by the user's default target.
     expect(service.has('User')).toBe(false);
     expect(sections.get('Install')!.get('WantedBy')).toEqual(['default.target']);

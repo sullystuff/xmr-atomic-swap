@@ -71,7 +71,7 @@ export async function watcherCommand(sub: string | undefined, s: BundleSettings,
   const passphrase = env[config.passphraseEnv];
   if (!passphrase) throw new ConfigError(`the environment variable ${config.passphraseEnv} (the watcher keystore passphrase) is not set`);
   const running = await startWatcher(config, { passphrase });
-  out(`[watcher] keys a swap names as its watcher: solana ${running.keys.solana}, ethereum ${running.keys.ethereum}`);
+  out(`[watcher] ImmortalSwap watcher. Keys a swap names as its watcher: solana ${running.keys.solana}, ethereum ${running.keys.ethereum}`);
   out(`[watcher] serving ${[config.solana ? 'solana' : null, config.ethereum ? 'ethereum' : null].filter(Boolean).join(' and ')}; ${config.moneroNodes.length} Monero node(s); data in ${config.dataDir}`);
   out('[watcher] It pauses a swap only; it cannot move funds. It is useful only while it stays up and its two keys hold a fee balance.');
   out('[watcher] Press Ctrl-C to stop. Swaps it is watching are then unwatched until it is started again.');

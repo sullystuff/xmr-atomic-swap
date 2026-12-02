@@ -1,6 +1,6 @@
 # Quick start
 
-This page gets the interface running on your own machine and tells you which address to open. Read [the warnings](README.md#read-this-first) first: the software is unaudited, the contracts are still upgradable by the project owner, and closing the tab at the wrong moment can lose your funds.
+This page gets ImmortalSwap's web interface running on your own machine and tells you which address to open. Read [the warnings](README.md#read-this-first) first: the software is unaudited, the contracts are still upgradable by the project owner, and closing the tab at the wrong moment can lose your funds.
 
 ## Prerequisites
 
@@ -80,10 +80,10 @@ Expected output:
 ```text
 [relay] listening on 127.0.0.1:8787; Tor SOCKS proxy 127.0.0.1:9050; 2 Monero node(s)
 
-NOTICE: this software is unaudited. The contracts can still be changed by the project owner.
+NOTICE: ImmortalSwap is unaudited software. The contracts can still be changed by the project owner.
         Closing the tab at the wrong moment during a swap can lose your funds.
 
-Web UI and relay are running. Open this address in your browser:
+The ImmortalSwap web UI and relay are running. Open this address in your browser:
 
     http://127.0.0.1:8780/
 

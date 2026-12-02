@@ -1,6 +1,6 @@
-# Self-hosting bundle (`@xmrswap/deploy`)
+# ImmortalSwap self-hosting bundle (`@xmrswap/deploy`)
 
-Runs the taker web UI and the relay together on your own machine, on one loopback address, with Node only. The user guide is [`docs/self-hosting/`](../docs/self-hosting/README.md); start there.
+Runs the ImmortalSwap taker web UI and the relay together on your own machine, on one loopback address, with Node only. The user guide is [`docs/self-hosting/`](../docs/self-hosting/README.md); start there.
 
 The software is unaudited, the contracts are upgradable by the project owner until frozen, and closing the tab at the wrong moment during a swap can lose funds.
 

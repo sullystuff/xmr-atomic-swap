@@ -1,6 +1,6 @@
 # Running a watcher
 
-A watcher is an optional helper for one risk: being offline at the wrong moment. This page says what it does, what it sees, how it can fail, and how to run one. Nothing here is needed to use the interface, and the bundle never starts a watcher unless you ask it to.
+An ImmortalSwap watcher is an optional helper for one risk: being offline at the wrong moment. This page says what it does, what it sees, how it can fail, and how to run one. Nothing here is needed to use the interface, and the bundle never starts a watcher unless you ask it to.
 
 The same warnings apply as everywhere in this guide: the software is unaudited, the contracts are still upgradable by the project owner, and a watcher is not a guarantee.
 

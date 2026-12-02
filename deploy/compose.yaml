@@ -1,4 +1,4 @@
-# The self-hosting bundle for people who use containers: the web UI with the relay, and a Tor
+# The ImmortalSwap self-hosting bundle for people who use containers: the web UI with the relay, and a Tor
 # client, on a private network. Equivalent to `pnpm --filter @xmrswap/deploy start`.
 #
 # What was run on the machine where this was written (rootless Docker): both images were built
@@ -15,6 +15,7 @@
 name: xmrswap-selfhost
 
 services:
+  # The ImmortalSwap web UI and its relay, on one port published on localhost only.
   web:
     build:
       context: ..
@@ -49,6 +50,7 @@ services:
       - no-new-privileges:true
     restart: unless-stopped
 
+  # The Tor client the relay sends through. No published port.
   tor:
     build:
       context: docker

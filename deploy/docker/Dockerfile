@@ -1,4 +1,4 @@
-# The web UI and the relay in one image, built from this repository's source.
+# The ImmortalSwap web UI and the relay in one image, built from this repository's source.
 # Build context: the repository root (see deploy/compose.yaml). Needs BuildKit.
 # Built on the machine where this was written with rootless Docker; the UI it produced had the
 # tree hash of the recorded snapshot. The context is the working tree: it must be one that compiles.

@@ -55,10 +55,10 @@ async function start(): Promise<number> {
   const bundle = await startBundle(s);
   const open = s.ui.publicOrigin || bundle.url;
   out('');
-  out('NOTICE: this software is unaudited. The contracts can still be changed by the project owner.');
+  out('NOTICE: ImmortalSwap is unaudited software. The contracts can still be changed by the project owner.');
   out('        Closing the tab at the wrong moment during a swap can lose your funds.');
   out('');
-  out(`Web UI and relay are running. Open this address in your browser:`);
+  out(`The ImmortalSwap web UI and relay are running. Open this address in your browser:`);
   out('');
   out(`    ${open}/`);
   out('');

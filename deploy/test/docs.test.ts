@@ -19,7 +19,7 @@ const pages = readdirSync(docsDir).filter((f) => f.endsWith('.md')).sort();
 
 /** One page per topic the design requires, and the headings each must have. */
 const REQUIRED: Record<string, string[]> = {
-  'README.md': ['Running the swap interface on your own machine', 'Read this first', 'Fees, and what can still change', 'What you run', 'Pages'],
+  'README.md': ['Running ImmortalSwap on your own machine', 'Read this first', 'What you are trusting', 'Fees, and what can still change', 'What you run', 'Pages'],
   'quick-start.md': ['Quick start', 'Prerequisites', 'The one command', 'The local address to open', 'Tor', 'With containers'],
   'configuration.md': ['Configuration reference', 'Where settings come from', 'Settings file', 'Other environment variables', 'Watcher settings', 'Settings in the browser', 'The wallet-key site name, and two settings that are unset on purpose'],
   'safe-defaults.md': ['Safe defaults', 'What is on by default', 'What the defaults do not protect'],
@@ -31,7 +31,7 @@ const REQUIRED: Record<string, string[]> = {
     '3. Keep no message logs',
     '4. Let the interface fall back',
   ],
-  'who-sees-what.md': ['Who sees what', 'What a relay operator can and cannot do', 'The four ways to connect', 'Each way of running the interface, party by party', 'A watcher', 'A separate payout address when selling XMR', 'The wallet-key mode and phishing'],
+  'who-sees-what.md': ['Who sees what', 'What a relay operator can and cannot do', 'The four ways to connect', 'Each way of running the interface, party by party', 'A watcher', 'A separate payout address when selling XMR', 'The wallet-key mode and phishing', 'What you are trusting'],
   'verifying-the-download.md': [
     'Verifying the download',
     'What exists today, stated plainly',
@@ -80,7 +80,7 @@ describe('docs/self-hosting', () => {
   it('states the three warnings plainly near the top', () => {
     const top = page('README.md').split('\n').slice(0, 14).join('\n');
     expect(top).toMatch(/\*\*The software is unaudited\.\*\*/);
-    expect(top).toMatch(/\*\*The contracts can still be changed by the project owner\.\*\*/);
+    expect(top).toMatch(/\*\*The contracts can still be changed by the project owner, and will not be frozen for now\.\*\*/);
     expect(top).toMatch(/upgradable/);
     expect(top).toMatch(/\*\*Closing the tab at the wrong moment can lose your funds\.\*\*/);
     // The two pages a reader may land on first repeat them in their opening lines.
@@ -110,7 +110,7 @@ describe('docs/self-hosting', () => {
 
   it('names the status checks, the start address and the pinned program id as the code has them', () => {
     const checking = page('checking-it-works.md');
-    for (const label of ['Web UI served', 'Relay reachable', 'Tor proxy reachable', 'Solana RPC connected', 'Monero nodes in agreement', 'Maker reachable over Tor', 'Everything needed for a swap is reachable'])
+    for (const label of ['ImmortalSwap web UI served', 'Relay reachable', 'Tor proxy reachable', 'Solana RPC connected', 'Monero nodes in agreement', 'Maker reachable over Tor', 'Everything needed for a swap is reachable'])
       expect(checking, label).toContain(label);
     expect(page('quick-start.md')).toContain('http://127.0.0.1:8780/');
     expect(page('verifying-the-download.md')).toContain(PROGRAM_ID);
@@ -228,6 +228,25 @@ describe('docs/self-hosting', () => {
     for (const phrase of ['**A file that has any venue table is read exactly as written.**', 'the bridge is **off**', '`POST /api/rebalance/venues/wxmr_bridge/probe`', '**A failed check blocks refills**', '`probe_failed`', '`POST /api/rebalance/redeem-held`', '"Redeem held wXMR"']) expect(makers, phrase).toContain(phrase);
     const daemonNotes = readFileSync(path.join(repoDir, 'packages/daemon/DEVIATIONS.md'), 'utf8');
     for (const phrase of ['/api/rebalance/venues/wxmr_bridge/probe', '409 probe_failed', '/api/rebalance/redeem-held']) expect(daemonNotes, phrase).toContain(phrase);
+    // The name of the product, and what the first deployment asks a user to trust.
+    expect(readme).toContain('ImmortalSwap is the name of this software');
+    expect(readme).toContain('the identifiers keep the older prefix `xmrswap`');
+    for (const name of pages) expect(page(name), name).not.toMatch(/Immortal Swap|Immortalswap\b|immortalSwap|IMMORTALSWAP/);
+    for (const phrase of [
+      '**One person holds the keys.**',
+      '**The contracts will not be frozen for now.**',
+      '**upgrade the program and the contract**',
+      '**set the beta limits**',
+      '**set the protocol fee**, up to 0.05% and no higher',
+      'can block, delay or change a claim, a refund or any other way out of a swap that is already open',
+      '**If you do not want to trust one person with that, wait for the freeze.**',
+      '**1,000 USD per swap and 10,000 USD open at once, per asset**',
+      'These are the intended launch values, not live facts',
+    ])
+      expect(readme, phrase).toContain(phrase);
+    expect(who).toContain('If you do not want to trust that, wait for the freeze.');
+    expect(makers).toContain('**`mode = "auto"`**: an allowed setting. **Refills are then sent without asking you.**');
+    expect(makers).toContain('funds can only go out to your own addresses and only within those limits');
     // The project's site is named, never as a live address: no URL under it appears anywhere in the docs.
     for (const name of pages) expect(page(name), name).not.toMatch(/https?:\/\/[a-z0-9.-]*immortalswap\.io|immortalswap\.io\//);
     expect(page('README.md')).toContain('immortalswap.io; nothing is deployed there yet');

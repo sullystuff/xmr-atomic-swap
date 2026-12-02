@@ -46,6 +46,8 @@ There is nothing else. The bundle's own directory can be deleted and rebuilt at 
 
 ## Upgrades
 
+This section is about upgrading **your copy of the software**. The contracts on-chain are a different matter: the project owner alone can upgrade those, and they will not be frozen for now; see [What you are trusting](README.md#what-you-are-trusting).
+
 ### The rule
 
 **Upgrade only when no swap is in progress.** Wait until the page shows "Safe to close" for every swap, or until the Activity page shows nothing open. An upgrade is then just replacing files.

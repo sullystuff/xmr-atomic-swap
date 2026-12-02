@@ -1,6 +1,6 @@
 # For makers
 
-A maker offers XMR for SOL, ETH or USDC (or the reverse) and completes swaps automatically. This page is about running the maker's two programs on the maker's own machine. It is separate from the rest of this guide: takers do not need any of it.
+An ImmortalSwap maker offers XMR for SOL, ETH or USDC (or the reverse) and completes swaps automatically. This page is about running the maker's two programs on the maker's own machine. It is separate from the rest of this guide: takers do not need any of it.
 
 The same warnings apply, with more at stake: the software is unaudited, the contracts are still upgradable by the project owner, and a maker's machine holds keys that can spend the maker's funds.
 
@@ -148,7 +148,7 @@ What reduces the risk:
 
 ## Beta limits
 
-The contracts carry limits set by the protocol's administrator (the project owner), per asset: the largest single swap and the largest total value open at once. You cannot change them and neither can a taker.
+The contracts carry limits set by the protocol's administrator (the project owner), per asset: the largest single swap and the largest total value open at once. You cannot change them and neither can a taker. The values intended for launch are 1,000 USD per swap and 10,000 USD open at once per asset, which bounds how much any maker can have in swaps; the console shows the limits actually in force.
 
 - While the limits for an asset are zero, **the protocol is not open** for it: no swap can be opened, and your offers for that asset show no capacity. This is the state the contracts start in. It is not a fault of your daemon.
 - When the limits are set, the daemon reduces each offer's capacity to what the protocol still allows (the room left in the total, and the per-swap limit at the current price). The console shows the open value against the limit and says when a limit, not your inventory or your own settings, is what stops an offer.
@@ -258,7 +258,12 @@ Before each refill the daemon prices the whole route (the exchange leg, the brid
 
 The default mode is `approve`: the daemon works out a refill, shows it in the console with its route, size and cost, and **does nothing until you approve it**. It does not move funds on its own.
 
-The other modes are `alert` (it only tells you a refill is due, and moves nothing) and `auto` (it refills without asking). Do not switch to `auto` before you have approved several refills yourself and seen them arrive.
+The other two modes are yours to choose:
+
+- **`mode = "alert"`**: the daemon only tells you a refill is due. It moves nothing.
+- **`mode = "auto"`**: an allowed setting. **Refills are then sent without asking you.** Each one still has to pass the same checks as an approved refill: the cost limit, the per-refill, per-day and in-transit limits, the bridge's probe and heartbeat, and the allow-list, so funds can only go out to your own addresses and only within those limits. What you give up is the look at each refill before it moves. With `auto`, set the limits to what you are prepared to have moved while you are not watching, and keep the alerts on.
+
+A sensible order is to approve several refills yourself, see them arrive, and only then consider `auto`.
 
 ### The check before the first refill
 
