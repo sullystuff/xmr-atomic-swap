@@ -236,7 +236,7 @@ export function OffersPage() {
         <Card title="Protocol beta caps" note="What the protocol allows to be open, per asset. Your offers cannot fill beyond it." flush>
           {status ? <CapsPanel caps={status.caps} /> : <Empty title="Waiting for the daemon" />}
         </Card>
-        <Card title="Protocol fee" note="Set by the protocol’s admin on-chain, read from each chain. A swap keeps the fee it opened with.">
+        <Card title="Protocol fee" note="Set on-chain by the project owner, read from each chain. A swap keeps the fee it opened with.">
           {status ? <ProtocolFeeNote fees={status.fees} /> : <Empty title="Waiting for the daemon" />}
         </Card>
         <Card title="Offers by market and direction" flush>
@@ -705,7 +705,7 @@ export function RebalancingPage() {
                       {r.mode === 'approve'
                         ? 'each refill waits for you here: it is proposed, and moves only when you approve it'
                         : r.mode === 'auto'
-                          ? 'refills move funds without asking you first'
+                          ? 'refills are sent without asking you, within the caps and the allow-list'
                           : 'the rebalancer raises alerts and moves nothing'}
                       {eff && eff.settings.find((x) => x.key === 'rebalance.mode')?.fromDefault ? ' (the default)' : ''}; venues may override it
                     </span>
@@ -729,6 +729,9 @@ export function RebalancingPage() {
                 <Stat label="Largest cost allowed" value={maxCost ? fmtPct(maxCost.value, 2) : 'n/a'} hint={`against the reference price${maxCost?.fromDefault ? ' (the default)' : ''}`} />
                 <Stat label="Test transfer" value={testTransfer ? fmtUsd(testTransfer.value, 0) : 'n/a'} hint={`first transfer to a new venue or address${testTransfer?.fromDefault ? ' (the default)' : ''}`} />
               </dl>
+              <p data-testid="mode-choices">
+                Three modes, set as <code>mode</code> under <a href="#/config/rebalance">Configuration, Rebalancing</a>: <strong>approve</strong> (the default) proposes each refill and waits for you here; <strong>automatic</strong> (<code>mode = "auto"</code>) sends refills without asking, within your caps and the allow-list; <strong>alert only</strong> moves nothing.
+              </p>
               {cap === null ? (
                 <Notice tone="warn" title="No in-transit cap.">
                   Nothing bounds the value sitting with third parties at once. Set one under Configuration, Rebalancing.

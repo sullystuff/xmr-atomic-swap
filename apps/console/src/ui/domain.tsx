@@ -510,7 +510,7 @@ export function upgradeSummary(chains: readonly ChainConnectionX[]): { tone: 'wa
     return {
       tone: 'warn',
       short: both ? 'Contracts are still upgradable' : `${names(up)} contract is still upgradable`,
-      text: `${both ? 'The contracts are' : `The ${names(up)} contract is`} still upgradable. Whoever holds the upgrade key can change the rules, so you and your takers are trusting them not to.${unknown.length > 0 ? ` The status on ${names(unknown)} could not be read.` : ''}`,
+      text: `${both ? 'The contracts are' : `The ${names(up)} contract is`} still upgradable. For this first deployment the project owner alone holds the upgrade key and can change the rules, so you and your takers are trusting them not to.${unknown.length > 0 ? ` The status on ${names(unknown)} could not be read.` : ''}`,
     };
   }
   if (unknown.length > 0) return { tone: 'info', short: 'Upgrade status unknown', text: `Whether the ${names(unknown)} contract can still be upgraded could not be read. Treat it as upgradable until this shows otherwise.` };

@@ -48,7 +48,7 @@ export function capsState(m: MarketCaps): CapsState {
   const f = (v: bigint): string => fmtMarketAmount(m.market, v);
   const forGood = c.frozen ? ' The protocol’s configuration is frozen, so these caps stay as they are for good.' : '';
   if (!c.on) return { ...base, kind: 'off', text: `The protocol’s beta caps are switched off: no limit is checked. ${f(openValue)} is open.` };
-  if (maxSwap === 0n && maxOpen === 0n) return { ...base, kind: 'not_open', text: `The protocol is not open yet: its beta caps are still at zero, so no swap can start. This is how a fresh deployment begins; the protocol’s admin opens it by setting caps.${forGood}` };
+  if (maxSwap === 0n && maxOpen === 0n) return { ...base, kind: 'not_open', text: `The protocol is not open yet: its beta caps are still at zero, so no swap can start. This is how a fresh deployment begins; the project owner opens it by setting caps.${forGood}` };
   if (headroom === 0n) return { ...base, kind: 'reached', text: `The protocol’s beta cap is reached: ${f(openValue)} of ${f(maxOpen)} open. No new swap can start until one settles.${forGood}` };
   return { ...base, kind: 'open', text: `${f(openValue)} of ${f(maxOpen)} open; ${f(headroom)} of headroom. Largest single swap: ${f(maxSwap)}.${forGood}` };
 }

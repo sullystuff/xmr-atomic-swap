@@ -747,7 +747,7 @@ function FileSection({ savedToml, dirty, blobEndpoint, onLoad, onImported }: { s
         const url = URL.createObjectURL(new Blob([res.toml], { type: 'application/toml' }));
         const a = document.createElement('a');
         a.href = url;
-        a.download = `maker-config-${stamp}.toml`;
+        a.download = `immortalswap-maker-config-${stamp}.toml`;
         document.body.append(a);
         a.click();
         a.remove();

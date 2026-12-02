@@ -158,7 +158,7 @@ describe('contract upgrade status', () => {
     expect(text(badge)).toBe('Contracts are still upgradable');
     expect(badge.getAttribute('href')).toBe('#/status');
     const statement = await screen.findByTestId('upgrade-statement');
-    expect(text(statement)).toBe('The contracts are still upgradable. Whoever holds the upgrade key can change the rules, so you and your takers are trusting them not to.');
+    expect(text(statement)).toBe('The contracts are still upgradable. For this first deployment the project owner alone holds the upgrade key and can change the rules, so you and your takers are trusting them not to.');
     const table = within(screen.getByRole('region', { name: 'Contract upgrade status' })).getByRole('table');
     expect(within(table).getAllByText('Yes, still upgradable')).toHaveLength(2);
   });

@@ -192,7 +192,7 @@ function OfferEditor({ market, direction, blobEndpoint, onClose }: { market: Mar
               ? `not a limit the protocol allows: 0 to ${fee?.max_fee_bps ?? MAX_FEE_BPS} basis points, or empty to follow the fee in force`
             : typeof limit === 'number'
               ? `limit ${bpsPct(limit)}${now === null ? '' : now > limit ? `; the fee in force is ${bpsPct(now)}, above it: locks against this offer are refused` : `; the fee in force is ${now === 0 ? 'none' : bpsPct(now)}`}`
-              : `follows the fee in force${now === null ? '' : now === 0 ? ' (none right now)' : ` (${bpsPct(now)} right now)`}${fee ? `; the admin can set up to ${bpsPct(fee.max_fee_bps)}` : ''}`}
+              : `follows the fee in force${now === null ? '' : now === 0 ? ' (none right now)' : ` (${bpsPct(now)} right now)`}${fee ? `; the project owner can set up to ${bpsPct(fee.max_fee_bps)}` : ''}`}
         </span>
       );
     }

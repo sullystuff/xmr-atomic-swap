@@ -27,7 +27,7 @@ export function ProtocolFeeNote({ fees }: { fees: readonly ChainFeeX[] | undefin
   if (allNone && ceilings.length === 1) {
     return (
       <p data-testid="protocol-fee" data-fee="0">
-        Protocol fee: none during the beta (the admin can set up to {bpsPct(ceilings[0] as number)}).
+        Protocol fee: none during the beta (the project owner can set up to {bpsPct(ceilings[0] as number)}).
       </p>
     );
   }
@@ -46,7 +46,7 @@ export function ProtocolFeeNote({ fees }: { fees: readonly ChainFeeX[] | undefin
             ) : (
               <strong>{bpsPct(f.fee_bps)}</strong>
             )}{' '}
-            (the admin can set up to {bpsPct(f.max_fee_bps)}).
+            (the project owner can set up to {bpsPct(f.max_fee_bps)}).
             {typeof f.seen_changed_at === 'number' && typeof f.previous_fee_bps === 'number' ? (
               <span className="muted">
                 {' '}

@@ -50,7 +50,7 @@ describe('caps: the four states and what limits an offer', () => {
   it('reads a fresh deployment as "not open yet", not as an error', () => {
     const s = capsState(caps('usdc_sol', {}));
     expect(s.kind).toBe('not_open');
-    expect(s.text).toBe('The protocol is not open yet: its beta caps are still at zero, so no swap can start. This is how a fresh deployment begins; the protocol’s admin opens it by setting caps.');
+    expect(s.text).toBe('The protocol is not open yet: its beta caps are still at zero, so no swap can start. This is how a fresh deployment begins; the project owner opens it by setting caps.');
   });
   it('reads partial use with open value, cap, headroom and the largest swap', () => {
     const s = capsState(caps('usdc_sol', { max_swap: usdc(25_000), max_open: usdc(100_000), open_value: usdc(29_294.9), headroom: usdc(70_705.1) }));
@@ -247,7 +247,7 @@ describe('caps on the Dashboard and Offers pages', () => {
     expect(text(row(table, 'USDC-SOL'))).toBe('USDC-SOLSolanaOpen 29,294.9 USDC of 1,000,000 USDC open; 970,705.1 USDC of headroom. Largest single swap: 250,000 USDC.250,000 USDC29,294.9 USDC1,000,000 USDC970,705.1 USDC');
     expect(row(table, 'USDC-SOL').getAttribute('data-caps')).toBe('open');
     expect(within(table).getAllByRole('row')).toHaveLength(5);
-    expect(text(card)).toContain('Beta limits set on-chain by the protocol’s admin, not by you; they cannot be changed from here.');
+    expect(text(card)).toContain('Beta limits set on-chain by the project owner, not by you; they cannot be changed from here.');
     // Nothing to operate: the maker cannot change caps.
     expect(within(card).queryAllByRole('button')).toEqual([]);
     expect(within(card).queryAllByRole('textbox')).toEqual([]);

@@ -29,7 +29,7 @@ const LIMITED = DEFAULT_TOML.replace('[markets.usdc_sol.sell_xmr]\n', '[markets.
 describe('A. the protocol fee is read from the chain', () => {
   it('is none on a fresh deployment, with the ceiling, on the Dashboard and the Offers page', async () => {
     const m = mount('');
-    const words = `Protocol fee: none during the beta (the admin can set up to ${bpsPct(MAX_FEE_BPS)}).`;
+    const words = `Protocol fee: none during the beta (the project owner can set up to ${bpsPct(MAX_FEE_BPS)}).`;
     await waitFor(() => expect(text(screen.getByTestId('protocol-fee'))).toBe(words));
     expect((await m.client.call('status')).fees).toEqual([
       { chain: 'solana', fee_bps: 0, max_fee_bps: MAX_FEE_BPS, accepted_max_fee_bps: 0, seen_changed_at: null, previous_fee_bps: null },
@@ -52,8 +52,8 @@ describe('A. the protocol fee is read from the chain', () => {
     const table = await offersTable();
     const note = screen.getByTestId('protocol-fee');
     const lines = within(note).getAllByRole('listitem').map(text);
-    expect(lines[0]).toContain('Protocol fee on Solana: 0.03% (the admin can set up to 0.05%).');
-    expect(lines[1]).toBe('Protocol fee on Ethereum: none during the beta (the admin can set up to 0.05%).');
+    expect(lines[0]).toContain('Protocol fee on Solana: 0.03% (the project owner can set up to 0.05%).');
+    expect(lines[1]).toBe('Protocol fee on Ethereum: none during the beta (the project owner can set up to 0.05%).');
     expect(text(note)).toContain('When a taker buys XMR from you, you pay it: it comes off the amount you receive. When a taker sells XMR to you, the taker pays it out of what it receives. A swap keeps the fee it opened with.');
     // The daemon prices the fee in: the taker pays more, and the maker still nets its deviation over the reference.
     const o = await sellUsdcSol(m.client);
@@ -69,7 +69,7 @@ describe('A. the protocol fee is read from the chain', () => {
     expect(lines[0]).toContain('The daemon saw the fee change from none at 2026-11-18');
     expect(lines[0]).toContain('(its own observation, not a time read from the chain)');
     act(() => m.daemon.setProtocolFee('solana', 5));
-    await waitFor(() => expect(text(within(screen.getByTestId('protocol-fee')).getAllByRole('listitem')[0] as HTMLElement)).toContain('Protocol fee on Solana: 0.05% (the admin can set up to 0.05%). The daemon saw the fee change from 0.03% at '));
+    await waitFor(() => expect(text(within(screen.getByTestId('protocol-fee')).getAllByRole('listitem')[0] as HTMLElement)).toContain('Protocol fee on Solana: 0.05% (the project owner can set up to 0.05%). The daemon saw the fee change from 0.03% at '));
     expect(() => m.daemon.setProtocolFee('solana', 6)).toThrow('FeeTooHigh');
   });
 
@@ -110,7 +110,7 @@ describe('A. the protocol fee is read from the chain', () => {
     const row = rowOf(table, 'USDC-ETHSell XMR');
     expect(text(within(row).getByTestId('offer-state'))).toBe('Not published: fee unreadable');
     expect(text(row)).toContain('the protocol fee could not be read: nothing is published until it can');
-    expect(text(within(screen.getByTestId('protocol-fee')).getAllByRole('listitem')[1] as HTMLElement)).toBe('Protocol fee on Ethereum: Not readable the fee in force could not be read from the chain (the read failed: account not found); nothing is published there until it can (the admin can set up to 0.05%).');
+    expect(text(within(screen.getByTestId('protocol-fee')).getAllByRole('listitem')[1] as HTMLElement)).toBe('Protocol fee on Ethereum: Not readable the fee in force could not be read from the chain (the read failed: account not found); nothing is published there until it can (the project owner can set up to 0.05%).');
     expect(text(within(rowOf(table, 'USDC-SOLSell XMR')).getByTestId('offer-state'))).toBe('Live');
   });
 
@@ -135,7 +135,7 @@ describe('A. the protocol fee is read from the chain', () => {
     expect(input.placeholder).toBe('default follow the current fee');
     const field = input.closest('.field') as HTMLElement;
     expect(text(field)).toContain('if the protocol raises its fee above it, takers’ locks against this offer are refused until you accept the new fee. A limit you set is never raised for you.');
-    expect(text(within(field).getByTestId('fee-limit-note'))).toBe('follows the fee in force (0.02% right now); the admin can set up to 0.05%');
+    expect(text(within(field).getByTestId('fee-limit-note'))).toBe('follows the fee in force (0.02% right now); the project owner can set up to 0.05%');
     await m.user.type(input, '1');
     expect(text(within(field).getByTestId('fee-limit-note'))).toBe('limit 0.01%; the fee in force is 0.02%, above it: locks against this offer are refused');
     await waitFor(() => expect(text(field)).toContain('Warning: usdc_sol sell_xmr: the protocol fee in force is 0.02%, above this limit of 0.01%: takers’ locks against this offer are refused until the limit is raised or removed.'));
@@ -518,5 +518,34 @@ describe('C. the public site', () => {
     const allowed = ['immortalswap.io', 'example.org', 'example.com', 'www.w3.org', 'w3.org'];
     // `net.net` is arithmetic in the source (`net.net`), not a host.
     expect([...hosts].filter((h) => !allowed.includes(h) && !/\.example\.(org|com)$/.test(h) && h !== 'net.net').sort()).toEqual([]);
+  });
+});
+
+describe('the product is ImmortalSwap', () => {
+  it('names itself in the header, the document title and on the connect screen', async () => {
+    mount('');
+    expect(text(await screen.findByRole('banner'))).toContain('ImmortalSwap maker console');
+    const html = readFileSync(path.resolve(__dirname, '../index.html'), 'utf8');
+    expect(/<title>([^<]*)<\/title>/.exec(html)?.[1]).toBe('ImmortalSwap maker console');
+    const app = readFileSync(path.resolve(__dirname, '../src/App.tsx'), 'utf8');
+    expect(app.match(/ImmortalSwap maker console/g)).toHaveLength(2);
+    // Exactly that spelling wherever the name appears, and the export is named after it.
+    const all = ['../src/App.tsx', '../index.html', '../src/pages/config/ConfigPage.tsx'].map((f) => readFileSync(path.resolve(__dirname, f), 'utf8')).join('\n');
+    expect(all.match(/immortal ?swap/gi)?.filter((x) => x !== 'ImmortalSwap' && x !== 'immortalswap')).toEqual([]);
+    expect(all).toContain('a.download = `immortalswap-maker-config-${stamp}.toml`');
+  });
+
+  it('presents automatic refills as a choice, with what it means, and says who sets the fee and the caps', async () => {
+    mount('#/rebalancing');
+    expect(text(await screen.findByTestId('mode-choices'))).toBe('Three modes, set as mode under Configuration, Rebalancing: approve (the default) proposes each refill and waits for you here; automatic (mode = "auto") sends refills without asking, within your caps and the allow-list; alert only moves nothing.');
+    window.location.hash = '#/offers';
+    act(() => void window.dispatchEvent(new HashChangeEvent('hashchange')));
+    await waitFor(() => expect(text(screen.getByTestId('protocol-fee'))).toBe('Protocol fee: none during the beta (the project owner can set up to 0.05%).'));
+    expect(text(screen.getByRole('region', { name: 'Protocol fee' }))).toContain('Set on-chain by the project owner');
+  });
+
+  it('says automatic mode in force without discouraging it', async () => {
+    mount('#/rebalancing', { toml: '[daemon]\nmode = "live"\n[rebalance]\nmode = "auto"\n', empty: true });
+    expect(text(await screen.findByTestId('mode-explained'))).toBe('refills are sent without asking you, within the caps and the allow-list; venues may override it');
   });
 });

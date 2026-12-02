@@ -434,7 +434,7 @@ export const REBALANCE: SectionDef = {
   title: 'Rebalancing',
   children: ['levels', 'routing', 'allowlist', 'cross_chain', 'venues'],
   fields: [
-    { key: 'mode', label: 'Mode', type: { t: 'select', options: MODE_OPTIONS }, def: 'approve', help: 'Approve: each refill waits for you on the Rebalancing page (the default). Automatic moves funds without asking. Alert only moves nothing.' },
+    { key: 'mode', label: 'Mode', type: { t: 'select', options: MODE_OPTIONS }, def: 'approve', help: 'Approve: each refill waits for you on the Rebalancing page (the default). Automatic (mode = "auto"): refills are sent without asking, within the caps and the allow-list. Alert only moves nothing.' },
     { key: 'max_cost_pct', label: 'Largest total cost', type: num({ min: 0 }), unit: '%', def: 1.5, help: 'Against the reference price. A refill is skipped if every venue exceeds it.' },
     { key: 'max_in_transit_usd', label: 'In-transit cap', type: num({ min: 0 }), unit: 'USD', def: 2000, help: 'Limit on the total value sitting with third parties at once.' },
     { key: 'test_transfer_usd', label: 'Test transfer', type: num({ min: 0 }), def: 50, unit: 'USD', help: 'A small first transfer for any new venue or address.' },

@@ -133,7 +133,7 @@ function TopBar({ theme, setTheme, onDisconnect }: { theme: Theme; setTheme: (t:
     <header className="topbar">
       <span className="brand">
         <span className="brand-mark" aria-hidden="true" />
-        Maker console
+        ImmortalSwap maker console
       </span>
       {status ? <span className="topbar-item">{status.mode === 'live' ? <Badge tone="accent">Live</Badge> : <Badge tone="info" title="Offers and decisions are computed and shown; no transaction is sent and no XMR moves">Dry run</Badge>}</span> : null}
       <PauseControl />
@@ -348,6 +348,10 @@ export function Root({ baseUrl = '', initialToken, fetch, socket }: { baseUrl?: 
   if (client) return <Console client={client} onUnauthorized={() => forget(true)} onDisconnect={() => forget(false)} />;
   return (
     <main className="connect">
+      <p className="brand" data-testid="product-name">
+        <span className="brand-mark" aria-hidden="true" />
+        ImmortalSwap maker console
+      </p>
       <div className="card">
         <div className="card-head">
           <h1>Connect to your daemon</h1>

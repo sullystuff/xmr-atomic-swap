@@ -21,7 +21,7 @@ const CAPS_BADGE: Record<CapsKind, { label: string; tone: Tone }> = {
 
 /**
  * The protocol's beta caps, per market's asset: the largest swap, the open-value cap, what is
- * open and what is left. Set by the protocol's admin on-chain; there is deliberately no control
+ * open and what is left. Set on-chain by the project owner; there is deliberately no control
  * here, because the maker cannot change them.
  */
 export function CapsPanel({ caps }: { caps: readonly MarketCaps[] }) {
@@ -32,7 +32,7 @@ export function CapsPanel({ caps }: { caps: readonly MarketCaps[] }) {
       {allClosed ? (
         <div className="card-body">
           <Notice tone="info" title="The protocol is not open yet.">
-            Its beta caps are still at zero on every market, so no swap can start. This is how a fresh deployment begins, not a fault of your daemon: the protocol’s admin opens it by setting caps. Your offers are computed and will fill as soon as it does.
+            Its beta caps are still at zero on every market, so no swap can start. This is how a fresh deployment begins, not a fault of your daemon: the project owner opens it by setting caps. Your offers are computed and will fill as soon as it does.
           </Notice>
         </div>
       ) : null}
@@ -64,7 +64,7 @@ export function CapsPanel({ caps }: { caps: readonly MarketCaps[] }) {
         </table>
       </div>
       <p className="muted card-body" style={{ paddingTop: 6 }}>
-        Beta limits set on-chain by the protocol’s admin, not by you; they cannot be changed from here. They gate only new swaps: a swap that is already open always runs to its end. Your own limits are under Configuration.
+        Beta limits set on-chain by the project owner, not by you; they cannot be changed from here. They gate only new swaps: a swap that is already open always runs to its end. Your own limits are under Configuration.
       </p>
     </div>
   );

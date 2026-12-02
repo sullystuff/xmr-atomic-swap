@@ -91,10 +91,10 @@ export function DashboardPage() {
     <>
       <PageHead title="Dashboard">Makers and takers both judge a maker on this history. Rates are your public on-chain record, merged across both chains.</PageHead>
       <div className="stack">
-        <Card title="Protocol fee" note="Set by the protocol’s admin on-chain, read from each chain.">
+        <Card title="Protocol fee" note="Set on-chain by the project owner, read from each chain.">
           {status ? <ProtocolFeeNote fees={status.fees} /> : <Empty title="Waiting for the daemon" />}
         </Card>
-        <Card title="Protocol beta caps" note="Set by the protocol’s admin on-chain. What is open now, and what is left." flush>
+        <Card title="Protocol beta caps" note="Set on-chain by the project owner. What is open now, and what is left." flush>
           {status ? <CapsPanel caps={status.caps} /> : <Empty title="Waiting for the daemon" />}
         </Card>
         <Card title="History" flush>
