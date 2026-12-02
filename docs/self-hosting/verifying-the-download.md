@@ -36,10 +36,10 @@ For the snapshot in this repository:
 | --- | --- |
 | Program, Docker build | `a54573c4474babbabb92d81fff8f5219351b04a55660bf3cf5f64a9ec35224c6` |
 | Program, local build | `3d24a8daef8a4341bb1fd67ccdaa8ce4ece674fe8ad058d90c6bb56d4b21fa0a` |
-| Taker UI tree hash | `d644de06a4c967d5a01a13540710d66c73defde61b7dd456bc13c9c5f820e2af` |
-| Console tree hash | `eb096fe5e9c94d30a609834d70ea249e03db9f7b7c1c7066e55c36b5cba71617` |
+| Taker UI tree hash | `1d32f9c35e08270870a2241b69a91e67c20950bfd923e5d8a0ca8d90753030d4` |
+| Console tree hash | `b8b0c59c85fa002c9db6c9dba4754d105099b3ff2cc1bfeb77956a39130fa9ab` |
 
-These replaced the values of the earlier snapshots when the program gained its admin-set protocol fee (and, before that, its beta limits, payout address and pause), and they will change again with the next change to the program or the front ends. The snapshot's `build.lockfile` is `frozen`: its JavaScript dependencies were installed exactly from the commit's lock file.
+The two front-end hashes replaced those of the earlier snapshot when the pages were renamed to ImmortalSwap, and they will change again with the next change to the front ends. **The two program hashes are the same as in the previous snapshot**: the program's source did not change between the two, and both builds were repeated from clean in a separate session a day later, at a different commit of the repository, with the same result. That is the first evidence that the program build repeats across sessions; it is still one machine. The snapshot's `build.lockfile` is `frozen`: its JavaScript dependencies were installed exactly from the commit's lock file.
 
 ## Checking files you downloaded
 
@@ -53,11 +53,11 @@ Output for the snapshot's own release directory:
 
 ```text
 Record   dev-snapshot (DEVELOPMENT SNAPSHOT, not a release)
-commit   6041b52587c35e33a2110dcbde88631795f083d1 (2026-11-30T20:40:08Z)
+commit   cb4e3ebbc7c795cc2e165a428b819b4bb41c6ba0 (2026-12-02T02:32:27Z)
 program  expected executable hash 3d24a8daef8a4341bb1fd67ccdaa8ce4ece674fe8ad058d90c6bb56d4b21fa0a (from the LOCAL build of the recorder's machine, not the Docker build)
 
-MATCH        web      tree hash d644de06a4c967d5a01a13540710d66c73defde61b7dd456bc13c9c5f820e2af, 6 files, IPFS bafybeib4bsx2efnotxoybxtfdjphl2w4gltwmm3cqkbq4wkh3xugxpu2f4
-MATCH        console  tree hash eb096fe5e9c94d30a609834d70ea249e03db9f7b7c1c7066e55c36b5cba71617, 3 files, IPFS bafybeiab5j5g3mtr2si2npzsab64tg5jok2jlbgbczf7iqmz7qfkbpsbuy
+MATCH        web      tree hash 1d32f9c35e08270870a2241b69a91e67c20950bfd923e5d8a0ca8d90753030d4, 6 files, IPFS bafybeidja3hkmymel2uwwmgbfy6iknnh6gasglxryr2ziixvapmihsof6m
+MATCH        console  tree hash b8b0c59c85fa002c9db6c9dba4754d105099b3ff2cc1bfeb77956a39130fa9ab, 3 files, IPFS bafybeib6laaxasih4vck4yauzqr3hwlgvvjgl6notx4t3opxkshybvwvpy
 MATCH        program  executable hash 3d24a8daef8a4341bb1fd67ccdaa8ce4ece674fe8ad058d90c6bb56d4b21fa0a (the record's local-sbf build)
 NOT CHECKED  on-chain this record names no deployment: there is no on-chain program to verify yet
                       Once a program is deployed, compare it with: run verify <record> --onchain (RPC URL in SOLANA_RPC_URL).
@@ -76,7 +76,7 @@ pnpm --filter @xmrswap/deploy run verify releases/dev-snapshot --prebuilt web=de
 ```
 
 ```text
-MATCH        web      tree hash d644de06a4c967d5a01a13540710d66c73defde61b7dd456bc13c9c5f820e2af, 6 files, IPFS bafybeib4bsx2efnotxoybxtfdjphl2w4gltwmm3cqkbq4wkh3xugxpu2f4
+MATCH        web      tree hash 1d32f9c35e08270870a2241b69a91e67c20950bfd923e5d8a0ca8d90753030d4, 6 files, IPFS bafybeidja3hkmymel2uwwmgbfy6iknnh6gasglxryr2ziixvapmihsof6m
 ```
 
 You can check a tree hash with standard tools and nothing from this repository. Inside the directory of the front end:
@@ -86,7 +86,7 @@ cd deploy/release/web && find . -type f -printf '%P\n' | LC_ALL=C sort | xargs -
 ```
 
 ```text
-d644de06a4c967d5a01a13540710d66c73defde61b7dd456bc13c9c5f820e2af  -
+1d32f9c35e08270870a2241b69a91e67c20950bfd923e5d8a0ca8d90753030d4  -
 ```
 
 And the program's hash with the Solana tool itself:
@@ -107,7 +107,7 @@ node deploy/scripts/verify.mjs deploy/release
 
 ```text
 OK: 13 files match SHA256SUMS
-sha256 of the list itself: b7a87c2ef3413c2b57e50794212de5f701999d06f9393a6332289f1dc18aa35a
+sha256 of the list itself: 63a5d5eb44ccedffed6f60c9bed9646ffb56fb37dc97674aaea70b06e96121de
 ```
 
 To run the bundle from a verified release directory, point it at the `web` folder:
@@ -132,10 +132,10 @@ pnpm --filter @xmrswap/deploy run verify releases/dev-snapshot --offline
 
 ```text
 Record   dev-snapshot (DEVELOPMENT SNAPSHOT, not a release)
-commit   6041b52587c35e33a2110dcbde88631795f083d1 (2026-11-30T20:40:08Z)
+commit   cb4e3ebbc7c795cc2e165a428b819b4bb41c6ba0 (2026-12-02T02:32:27Z)
 program  expected executable hash a54573c4474babbabb92d81fff8f5219351b04a55660bf3cf5f64a9ec35224c6 (from the Docker build)
 
-Building web, console, program from commit 6041b52587c35e33a2110dcbde88631795f083d1.
+Building web, console, program from commit cb4e3ebbc7c795cc2e165a428b819b4bb41c6ba0.
 build:
   install (9 s)
   wasm core (32 s)
@@ -143,13 +143,13 @@ build:
   console (1 s)
   program (compiled at /tmp/xmrswap-program-build) (28 s)
 
-MATCH        web      tree hash d644de06a4c967d5a01a13540710d66c73defde61b7dd456bc13c9c5f820e2af, 6 files, IPFS bafybeib4bsx2efnotxoybxtfdjphl2w4gltwmm3cqkbq4wkh3xugxpu2f4
-MATCH        console  tree hash eb096fe5e9c94d30a609834d70ea249e03db9f7b7c1c7066e55c36b5cba71617, 3 files, IPFS bafybeiab5j5g3mtr2si2npzsab64tg5jok2jlbgbczf7iqmz7qfkbpsbuy
+MATCH        web      tree hash 1d32f9c35e08270870a2241b69a91e67c20950bfd923e5d8a0ca8d90753030d4, 6 files, IPFS bafybeidja3hkmymel2uwwmgbfy6iknnh6gasglxryr2ziixvapmihsof6m
+MATCH        console  tree hash b8b0c59c85fa002c9db6c9dba4754d105099b3ff2cc1bfeb77956a39130fa9ab, 3 files, IPFS bafybeib6laaxasih4vck4yauzqr3hwlgvvjgl6notx4t3opxkshybvwvpy
 MATCH        program  executable hash 3d24a8daef8a4341bb1fd67ccdaa8ce4ece674fe8ad058d90c6bb56d4b21fa0a (local-sbf)
 NOT CHECKED  on-chain this record names no deployment: there is no on-chain program to verify yet
                       Once a program is deployed, compare it with: run verify <record> --onchain (RPC URL in SOLANA_RPC_URL).
 
-3 matched, 1 not compared, against a rebuild from commit 6041b52587c3.
+3 matched, 1 not compared, against a rebuild from commit cb4e3ebbc7c7.
 A match does not show that the source is safe: the software is unaudited.
 ```
 
@@ -187,13 +187,13 @@ For the snapshot the two hashes differ, as expected: the Docker image contains `
 To repeat the Docker build you need Docker (rootless Docker works; it was run that way here), git, and `solana-verify` 0.4 or later. Version 0.2 cannot read this program's lock file. The pinned version is installed with `cargo install solana-verify --version 0.4.11 --locked`. Then:
 
 ```sh
-bash deploy/scripts/program-docker-build.sh 6041b52587c35e33a2110dcbde88631795f083d1
+bash deploy/scripts/program-docker-build.sh cb4e3ebbc7c795cc2e165a428b819b4bb41c6ba0
 ```
 
 The script exports that commit's `solana/program` and `crates/escrow-logic` into two temporary directories, builds each in Docker, and requires the two results to be equal. It does not run `solana-verify build` on the checkout directly, because that cannot work for this repository as it is laid out: `solana-verify` wants a lock file that names the Solana version at the top of the tree it is given, and the program's lock file is in `solana/program`, while the crate it depends on is outside that directory. The script therefore gives `solana-verify` a tree that holds both directories as they are in the repository, with a copy of the program's lock file at the top. No source file is changed. The first run downloads the build image (about 3 GB) and the program's dependencies. Output:
 
 ```text
-Building solana/program of commit 6041b52587c35e33a2110dcbde88631795f083d1 in Docker with solana-verify 0.4.11, twice.
+Building solana/program of commit cb4e3ebbc7c795cc2e165a428b819b4bb41c6ba0 in Docker with solana-verify 0.4.11, twice.
 build 1: executable hash a54573c4474babbabb92d81fff8f5219351b04a55660bf3cf5f64a9ec35224c6
 build 2: executable hash a54573c4474babbabb92d81fff8f5219351b04a55660bf3cf5f64a9ec35224c6
 The two Docker builds are identical.
@@ -251,8 +251,8 @@ A mismatch never proves an attack, and a match never proves safety. A mismatch m
 When the bundle starts it hashes the UI directory it is about to serve and looks in `releases/` for a record with that tree hash. The start command prints the result:
 
 ```text
-Build:        recorded build dev-snapshot (development-snapshot), commit 6041b52587c3
-              UI tree hash d644de06a4c967d5a01a13540710d66c73defde61b7dd456bc13c9c5f820e2af
+Build:        recorded build dev-snapshot (development-snapshot), commit cb4e3ebbc7c7
+              UI tree hash 1d32f9c35e08270870a2241b69a91e67c20950bfd923e5d8a0ca8d90753030d4
 ```
 
 The status command has a line for it (`ok    Served UI is the recorded build dev-snapshot`, or `warn  Served UI is not a recorded build`), and the same information is served at `http://127.0.0.1:8780/release.json` for the page to show.
@@ -307,7 +307,7 @@ pnpm --filter @xmrswap/deploy run release --offline --record
 Output (about two minutes):
 
 ```text
-Building web, console, program from commit 6041b52587c35e33a2110dcbde88631795f083d1, twice, in two directories.
+Building web, console, program from commit cb4e3ebbc7c795cc2e165a428b819b4bb41c6ba0, twice, in two directories.
 build 1:
   install (8 s)
   wasm core (32 s)
@@ -324,13 +324,13 @@ The two builds are identical.
 
 release directory  <repository>/deploy/release
 version            dev-snapshot (development-snapshot)
-commit             6041b52587c35e33a2110dcbde88631795f083d1
+commit             cb4e3ebbc7c795cc2e165a428b819b4bb41c6ba0
 program            executable hash 3d24a8daef8a4341bb1fd67ccdaa8ce4ece674fe8ad058d90c6bb56d4b21fa0a (local-sbf)
                    solana-verify get-executable-hash prints the same value
-web                tree hash d644de06a4c967d5a01a13540710d66c73defde61b7dd456bc13c9c5f820e2af
-                   IPFS bafybeib4bsx2efnotxoybxtfdjphl2w4gltwmm3cqkbq4wkh3xugxpu2f4
-console            tree hash eb096fe5e9c94d30a609834d70ea249e03db9f7b7c1c7066e55c36b5cba71617
-                   IPFS bafybeiab5j5g3mtr2si2npzsab64tg5jok2jlbgbczf7iqmz7qfkbpsbuy
+web                tree hash 1d32f9c35e08270870a2241b69a91e67c20950bfd923e5d8a0ca8d90753030d4
+                   IPFS bafybeidja3hkmymel2uwwmgbfy6iknnh6gasglxryr2ziixvapmihsof6m
+console            tree hash b8b0c59c85fa002c9db6c9dba4754d105099b3ff2cc1bfeb77956a39130fa9ab
+                   IPFS bafybeib6laaxasih4vck4yauzqr3hwlgvvjgl6notx4t3opxkshybvwvpy
 double build       identical in two directories
 recorded           releases/dev-snapshot/ (release.json, web.SHA256SUMS, console.SHA256SUMS)
 

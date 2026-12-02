@@ -3,17 +3,17 @@
   "version": "dev-snapshot",
   "status": "development-snapshot",
   "note": "Development snapshot. Not a release: the program and both front ends are still changing, nothing is deployed, and no third party has verified this build.",
-  "commit": "6041b52587c35e33a2110dcbde88631795f083d1",
-  "commit_time": "2026-11-30T20:40:08Z",
+  "commit": "cb4e3ebbc7c795cc2e165a428b819b4bb41c6ba0",
+  "commit_time": "2026-12-02T02:32:27Z",
   "program_id": "5SDDBJfrRbEehBjzKwZKRLdRNyqHi6sNynGwmmUW947u",
   "contract": null,
   "chain_id": null,
   "program_executable_hash": "a54573c4474babbabb92d81fff8f5219351b04a55660bf3cf5f64a9ec35224c6",
   "program_hash_source": "docker",
-  "web_tree_hash": "d644de06a4c967d5a01a13540710d66c73defde61b7dd456bc13c9c5f820e2af",
-  "console_tree_hash": "eb096fe5e9c94d30a609834d70ea249e03db9f7b7c1c7066e55c36b5cba71617",
-  "web_cid": "bafybeib4bsx2efnotxoybxtfdjphl2w4gltwmm3cqkbq4wkh3xugxpu2f4",
-  "console_cid": "bafybeiab5j5g3mtr2si2npzsab64tg5jok2jlbgbczf7iqmz7qfkbpsbuy",
+  "web_tree_hash": "1d32f9c35e08270870a2241b69a91e67c20950bfd923e5d8a0ca8d90753030d4",
+  "console_tree_hash": "b8b0c59c85fa002c9db6c9dba4754d105099b3ff2cc1bfeb77956a39130fa9ab",
+  "web_cid": "bafybeidja3hkmymel2uwwmgbfy6iknnh6gasglxryr2ziixvapmihsof6m",
+  "console_cid": "bafybeib6laaxasih4vck4yauzqr3hwlgvvjgl6notx4t3opxkshybvwvpy",
   "cid_params": "unixfs; cidv1; sha2-256; raw-leaves; chunker=size-262144; layout=balanced-174; wrap-with-directory",
   "onchain": {
     "deployed": false
@@ -56,13 +56,13 @@
   ],
   "web": {
     "files": 6,
-    "bytes": 3122441,
+    "bytes": 3122949,
     "command": "pnpm --filter @xmrswap/core-wasm build && pnpm --filter @xmrswap/web build",
     "double_build": "identical"
   },
   "console": {
     "files": 3,
-    "bytes": 563816,
+    "bytes": 569957,
     "command": "pnpm --filter @xmrswap/console build",
     "double_build": "identical"
   }
