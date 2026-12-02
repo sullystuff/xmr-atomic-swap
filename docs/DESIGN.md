@@ -10,7 +10,7 @@ The design is deployed twice: a program on Solana for SOL and USDC, and a contra
 
 The main cost is maker privacy: a registered maker's address, volume and timing are public on the SOL side. The Monero leg stays private.
 
-This is a design sketch. Nothing here has been built or audited.
+This design has been built as ImmortalSwap and tested end to end on local test chains. Nothing has been deployed to a live network or audited.
 
 ## Decisions
 
@@ -25,10 +25,10 @@ These are settled. Where another section still says otherwise, this table wins.
 |  Withheld deposits | If still unreleased after 60 days, half returns to the taker and half goes to the protocol treasury. Before then the taker can message the maker to negotiate a release. |
 |  Maker claim without ready | Delay set per offer, 60 minutes at least, with a taker warning. |
 |  Deadlines | Lock notice: 10 minutes. Automatic refund cutoff: confirmation time plus 15 minutes. Final deadline: 7 days. |
-|  Protocol fee | 0.05% of each completed swap, paid to the protocol treasury. |
+|  Protocol fee | None during the beta. The admin sets it, capped at 0.05% of a completed swap; a swap keeps the fee it opened with. |
 |  Upgrades | Upgradable at launch, with the key held by the project owner. Made immutable later. |
 |  Launch scope | Both directions, on Solana and Ethereum. |
-|  Price sources | A wXMR pool is a cross-check only. |
+|  Price sources | Chosen by each maker. Any source, a wXMR pool included, may be the primary or the only one. |
 |  Confirmation depth | 2, 10, and 25 or more Monero confirmations, by swap size. |
 |  Contact | Every maker has a built-in encrypted inbox. Other contact channels are optional. |
 
@@ -36,6 +36,20 @@ Assumed until confirmed:
 - The browser tab uses a session key to refund automatically, with no wallet prompt.
 - Refund watchers are allowed only when the taker runs them.
 - BTC and Dash are left for later.
+
+## Decided after the first draft
+
+These were decided while the design was being built. Where an older section says otherwise, this list wins.
+- **Name and site.** The product is ImmortalSwap, served from immortalswap.io.
+- **Protocol fee.** None during the beta. The fee is an admin setting that starts at zero and can never exceed 0.05%. A swap keeps the fee it opened with, and whoever pays it states the highest fee they accept. The fee must be set to its long-term value before the contracts are frozen.
+- **Beta caps.** The admin sets a limit per swap and on the total open at once, per asset: 1,000 USD per swap and 10,000 USD open at launch. A fresh deployment opens nothing until caps are set. No cap, pause or other admin switch can block a claim, refund or any other exit of an open swap.
+- **Admin key.** Held by the project owner alone for the first deployment. The contracts stay upgradable for now.
+- **Price sources.** Each maker chooses. A wXMR pool can be the only source; its minimum-liquidity and averaging settings then carry the protection.
+- **Refills.** The wXMR bridge is the default venue. Each refill waits for the maker's approval by default; automatic mode is a setting.
+- **Payout address.** A taker selling XMR can have the proceeds paid to an address other than the wallet that took the offer.
+- **Pause by a watcher.** Where an offer allows it, a watcher named at lock time can delay the counterparty's claim by 1 to 72 hours without holding any key. It delays the claim and does not remove it. Makers can use one too, against daemon downtime.
+- **Wallet-derived key.** Optional, off by default: the swap keys can be derived from one wallet signature over a message that names immortalswap.io, as an alternative to the recovery file.
+- **Verification.** The escrow rules are model-checked, and each release records build hashes that anyone can reproduce.
 
 ## What the program holds
 
@@ -53,7 +67,7 @@ Two independent deployments enforce swaps: a Solana program for SOL and USDC leg
 
 |  | Solana program | Ethereum contract |
 |  Assets escrowed | SOL, USDC (Solana token) | ETH, USDC (Ethereum token) |
-|  Protocol fee | 0.05% of each completed swap, paid to the treasury | 0.05% of each completed swap, paid to the treasury |
+|  Protocol fee | None during the beta; set by the admin, capped at 0.05% | None during the beta; set by the admin, capped at 0.05% |
 |  Key-share check on claim | Direct, because Solana and Monero share a curve | Indirect: a twin key on Ethereum's curve, plus an off-chain proof that both keys hide the same secret |
 |  Offers | Published on-chain and refreshed by the maker | Short-lived signed quotes posted on Solana, checked by the contract |
 |  Finality before the maker locks XMR | Under a second | Roughly 13 to 15 minutes for full finality (to be verified) |
@@ -394,7 +408,7 @@ All four publish an API, so each can have its own adapter.
 
 ### wXMR bridge adapter
 
-The wXMR bridge is an enabled refill venue: the adapter buys wXMR on a Solana exchange and redeems it for native XMR, as long as the total cost stays inside the maker's limit. Terms below are from the bridge's own [site](https://wxmr.io/) and [docs](https://wxmr.io/docs).
+The wXMR bridge is the default refill venue, with each refill waiting for the maker's approval unless the maker switches to automatic: the adapter buys wXMR on a Solana exchange and redeems it for native XMR, as long as the total cost stays inside the maker's limit. Terms below are from the bridge's own [site](https://wxmr.io/) and [docs](https://wxmr.io/docs).
 
 |  Item | Detail |
 |  Fee | 0.1% in each direction, charged in wXMR |
@@ -643,14 +657,14 @@ Anyone can run the full web UI on their own machine, and the public documentatio
 
 ## Status and open items
 
-Nothing in this design has been built or audited, and two Solana specifics have not been checked against current documentation.
+The design is built and tested end to end on local test chains; the repository's docs/STATUS.md says what is proven and what is not. It has not been deployed to a live network or audited, and no refill has ever run against the live wXMR bridge.
 - Confirm how the Ethereum contract verifies a signed quote posted on Solana, and how each contract verifies an advance approval.
 - Confirm the curve syscall used to check a revealed key share is available on mainnet.
 - Model the economics: deposit percentage, deadlines and the protocol fee.
 - Draft the account layouts and instruction set as a program skeleton.
 - Confirm the Ethereum finality figure used for timeouts.
 - Specify the Ethereum contract, including the identity link between a maker's two registrations.
-- Decided: a wXMR pool is a cross-check price source only.
+- Decided: each maker chooses its price sources; a wXMR pool may be the primary or the only one.
 - Confirm the wXMR bridge's custody model, pause powers and program upgrade authority, and work out its direct program calls, since no integrator API is documented.
 - Read each instant-swap service's terms and limits for XMR before enabling its adapter by default.
 - Decided: each maker sets its claim delay, with a 60-minute floor and a taker warning.

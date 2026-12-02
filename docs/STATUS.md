@@ -88,12 +88,17 @@ The sign-off list in `docs/SPEC.md` was **accepted on 2026-11-30** at the defaul
 | Open item | What it blocks |
 | --- | --- |
 | Which exchange | Only the exchange refill venue, which stays off until one is named |
-| Who holds the admin, upgrade, treasury and Ethereum owner keys, and the procedure for using them | Any deployment; setting caps and the fee; freezing |
-| Whether automatic refills should ever be the default (today `approve`: every refill needs the maker's approval) | Nothing today; unattended makers later |
-| The total-open cap: 10,000 USD per asset is the integrator's figure, not the owner's | Setting caps at deployment |
-| Whether the app is served from `immortalswap.io` itself or a subdomain | The wallet-derived key: the site name in the signed message must match, any other host (subdomains included) shows a warning, and changing the name later changes every derived key |
-| The product name in the UI (still "XMR atomic swaps") | A public launch |
-| Updating `docs/DESIGN.md`, which differs from what was built in three decided places (price sources, protocol fee, default refill venue) | Nothing technical; the design doc misleads until then |
+| The treasury address | Nothing while the fee is zero; the destination of the half of a deposit left unreleased after 60 days, and of any fee set later |
+
+Decided by the owner on 2026-12-01 and built or recorded:
+
+- **Domain.** The app is served from `immortalswap.io` itself, not a subdomain, which is what the wallet-derived key's site name already says.
+- **Keys.** For the first deployment the project owner alone holds the admin, upgrade and Ethereum owner keys.
+- **Freezing.** The contracts are not frozen for now, so the fee and caps stay adjustable. The long-term fee must be set before any freeze.
+- **Caps.** 1,000 USD per swap and 10,000 USD open per asset stand.
+- **Refills.** Approval of each refill stays the default; `mode = "auto"` is an allowed setting.
+- **Name.** The product is ImmortalSwap in both interfaces and the documentation. Code identifiers keep the `xmrswap` prefix.
+- **Design doc.** `docs/DESIGN.md` and its original were updated to match what was built.
 
 ## Before any real use
 
