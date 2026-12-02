@@ -1,4 +1,4 @@
-# XMR atomic swaps: implementation specification
+# ImmortalSwap (XMR atomic swaps): implementation specification
 
 2026-12-01. Status: **everything in sections 1 to 12 is built and the end-to-end suite is green on it; this document describes what was built.** Nothing is audited and nothing has run on a live network. The owner accepted the sign-off list on 2026-11-30 at the built defaults. Amendment 1 is section 11; **Amendment 2 (no protocol fee during the beta; the fee as admin-set configuration) is section 12**, which also records the wXMR bridge as the default refill venue, the site name and two daemon fixes. `docs/STATUS.md` is the short honest summary; `docs/research/m1-followups.md` lists open follow-ups.
 
