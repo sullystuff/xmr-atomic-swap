@@ -353,7 +353,7 @@ describe('8. Safe to close', () => {
     expect(within(safe).getByText('Safe to close')).toBeTruthy();
     const d = deadlinesOf('solana', rig.chain.swaps.get(a.ref)!);
     expect(safe.textContent).toContain(`If the maker does not complete, come back before ${formatTime(d.tFinal - d.margin, rig.chain.now_)} to refund.`);
-    expect(rig.env.doc.title).toBe('Safe to close · XMR atomic swaps');
+    expect(rig.env.doc.title).toBe('Safe to close · ImmortalSwap');
 
     // Claimed (the XMR waits at the joint address) is still safe.
     rig.chain.maker.claim(a.ref);
@@ -515,5 +515,43 @@ describe('Consequences, not just instructions', () => {
     for (const text of [CONFIRM_TEXT, BACKUP_BLOCKER, CONTACT_WARNING]) expect(text).toMatch(/lose your funds|cannot be refunded or collected|nobody legitimate asks for a seed phrase or key share/);
     // Each connection mode says who learns the user's IP.
     for (const m of Object.values(MODE_INFO)) expect(m.learnsIp.length).toBeGreaterThan(20);
+  });
+});
+
+describe('the product is called ImmortalSwap', () => {
+  it('in the header, the tab title, the page document and the names of the files it hands out; saved data keeps its identifiers', async () => {
+    const { readFileSync } = await import('node:fs');
+    const path = await import('node:path');
+    const { BASE_TITLE, riskTitle } = await import('../src/lib/safety.js');
+    const html = readFileSync(path.resolve(__dirname, '../index.html'), 'utf8');
+    expect(html).toContain('<title>ImmortalSwap</title>');
+    expect(html).toContain('<meta name="application-name" content="ImmortalSwap" />');
+    expect(BASE_TITLE).toBe('ImmortalSwap');
+    // The at-risk title names no product: it is the instruction.
+    expect(riskTitle(null)).toBe('Do not close this tab');
+
+    const user = userEvent.setup();
+    const rig = makeRig();
+    await mount(rig, `#/swap/new/${rig.rows[0]!.id}`);
+    const home = screen.getByRole('link', { name: 'ImmortalSwap, home' });
+    expect(home.textContent).toBe('ImmortalSwap');
+    expect(document.body.textContent).not.toMatch(/XMR atomic swaps/);
+
+    // The recovery file is offered under the product's name; its format tag is unchanged, so old and new files load alike.
+    const names: string[] = [];
+    const click = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function (this: HTMLAnchorElement) {
+      if (this.download) names.push(this.download);
+    };
+    try {
+      await user.click(screen.getByRole('button', { name: 'Create a recovery file' }));
+      await user.click(screen.getByRole('button', { name: 'Download recovery file' }));
+      await waitFor(() => expect(names).toHaveLength(1));
+    } finally {
+      HTMLAnchorElement.prototype.click = click;
+    }
+    expect(names[0]).toMatch(/^immortalswap-recovery-[0-9a-f]{12}\.json$/);
+    expect(JSON.parse(rig.app.vault.fileText())).toMatchObject({ format: 'xmrswap-recovery/1' });
+    expect(Object.keys(localStorage).every((k) => k.startsWith('xmrswap.'))).toBe(true);
   });
 });

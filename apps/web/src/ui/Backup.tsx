@@ -37,7 +37,7 @@ function LoadFile({ onDone }: { onDone?: () => void }) {
   };
   return (
     <div className="grid gap-3">
-      <Field label="Recovery file" hint="The file named xmrswap-recovery….json that you saved before your first swap." error={error}>
+      <Field label="Recovery file" hint="The file named immortalswap-recovery….json that you saved before your first swap. A file saved under the earlier name, xmrswap-recovery….json, opens the same way." error={error}>
         {(p) => (
           <input
             {...p}
@@ -206,7 +206,7 @@ export function BackupStep({ heading = 'Save your recovery file' }: { heading?: 
     setTimeout(() => {
       try {
         const text = app.vault.fileText(pass || undefined);
-        downloadText(`xmrswap-recovery-${vault.tag ?? 'file'}.json`, text);
+        downloadText(`immortalswap-recovery-${vault.tag ?? 'file'}.json`, text);
         app.vault.markDownloaded();
       } catch (e) {
         setError(e instanceof Error ? e.message : String(e));

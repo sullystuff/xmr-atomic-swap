@@ -111,7 +111,7 @@ describe('buy XMR with SOL in the browser (H-A, U-1)', () => {
     expect(await safe.innerText()).toContain('Safe to close');
     expect(await safe.innerText()).toMatch(/If the maker does not complete, come back before .+ to refund\./);
     expect(await banner.count()).toBe(0);
-    await expect.poll(() => page.title()).toBe('Safe to close · XMR atomic swaps');
+    await expect.poll(() => page.title()).toBe('Safe to close · ImmortalSwap');
     await shots(page, 'safe-to-close');
 
     // ---- the maker claims; the XMR is ours but not spendable before 10 blocks

@@ -131,7 +131,7 @@ function SweepStatus({ t }: { t: Tracked }) {
   const sw = t.sweep;
   const exportKeys = () => {
     const keys = app.engine.exportKeys(t.ref);
-    downloadText(`xmrswap-keys-${t.ref.slice(0, 8)}.json`, JSON.stringify(keys, null, 2));
+    downloadText(`immortalswap-keys-${t.ref.slice(0, 8)}.json`, JSON.stringify(keys, null, 2));
     setConfirmExport(true);
   };
   return (

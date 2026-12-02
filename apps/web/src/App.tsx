@@ -60,12 +60,13 @@ function Shell({ app }: { app: AppObject }) {
       <WatchedBanner />
       <header className="topbar">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 pt-3">
-          <a href={href()} className="flex items-center gap-2 font-bold text-ink no-underline" aria-label="XMR atomic swaps, home">
+          <a href={href()} className="flex items-center gap-2 font-bold text-ink no-underline" aria-label="ImmortalSwap, home">
             <svg width="26" height="26" viewBox="0 0 32 32" aria-hidden="true">
               <rect width="32" height="32" rx="6" fill="#ff6600" />
-              <path d="M7 22V10h3l6 7 6-7h3v12h-3.2v-7.2L16 20.900l-5.800-6.100V22z" fill="#0d0d0d" />
+              {/* The ImmortalSwap mark: one unbroken loop, two halves changing sides. */}
+              <path d="M16 16C13.5 12.500 11.500 11.500 9.800 11.500a4.500 4.500 0 1 0 0 9c1.700 0 3.700-1 6.200-4.500 2.500-3.500 4.500-4.500 6.200-4.500a4.500 4.500 0 1 1 0 9c-1.700 0-3.700-1-6.200-4.500z" fill="none" stroke="#0d0d0d" strokeWidth="2.600" strokeLinejoin="round" />
             </svg>
-            <span>XMR atomic swaps</span>
+            <span>ImmortalSwap</span>
           </a>
           <div className="flex flex-wrap items-center gap-2">
             <SolanaWalletButton />

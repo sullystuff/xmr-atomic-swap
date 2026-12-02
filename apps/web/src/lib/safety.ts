@@ -93,4 +93,5 @@ export function secondsLeft(engine: EngineState, s: Safety, nowMs: number = Date
 
 /** The tab title while a leg is at risk (SPEC 8.5 item 3). */
 export const riskTitle = (left: number | null): string => (left === null ? 'Do not close this tab' : `Do not close this tab: ${formatClock(left)} left`);
-export const BASE_TITLE = 'XMR atomic swaps';
+/** The product name, as the tab title and wherever the page names itself. */
+export const BASE_TITLE = 'ImmortalSwap';

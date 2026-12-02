@@ -755,7 +755,7 @@ describe('11.6 at-risk logic and the changed warnings', () => {
     expect(before).toBe(s.tActive + BigInt(DAY) - 300n);
     expect(screen.getByTestId('watched-text').textContent).toContain(watchedSafeText(formatTime(before, rig.chain.now_), '0.015 SOL'));
     expect(rig.env.unloadHandlers.size).toBe(0);
-    expect(rig.env.doc.title).toBe('Safe to close, with a watcher · XMR atomic swaps');
+    expect(rig.env.doc.title).toBe('Safe to close, with a watcher · ImmortalSwap');
     expect(document.getElementById('watcher-ack')!.textContent).toMatch(/Watcher acknowledged.*Its acknowledgement is signed by the key this swap names/);
     expect(rig.app.safety()).toMatchObject({ watchedSafe: true, safeToClose: false });
 
