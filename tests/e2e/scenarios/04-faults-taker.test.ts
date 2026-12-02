@@ -305,7 +305,7 @@ describe('R-7 in the browser: ready is set and the maker never claims', () => {
     expect(await safe.innerText()).toContain('Safe to close');
     expect(await safe.innerText()).toMatch(/If the maker does not complete, come back before .+ to refund\./);
     expect(await page.getByTestId('risk-banner').count()).toBe(0);
-    await expect.poll(() => page.title()).toBe('Safe to close · XMR atomic swaps');
+    await expect.poll(() => page.title()).toBe('Safe to close · ImmortalSwap');
     const d = deadlines((await readSwap(w, ref))!);
     await w.sol.warpTo(d.tCd! - 1n);
     await page.waitForTimeout(2500);

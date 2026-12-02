@@ -47,7 +47,7 @@ Counts from the integrator's own re-runs on 2026-12-01, on the commit that inclu
 | `apps/web` | unit and build | 283 pass; browser 14 pass (author's figure) |
 | `deploy` | acceptance | 119 pass |
 | `deploy` | determinism (double builds, both program build methods) | reproduced for the last development snapshot (author's figure; not re-run) |
-| `tests/e2e` | full system | 125 pass in 44.2 min, no known failures, nothing left running or in the temp directory |
+| `tests/e2e` | full system | 125 pass in 44.2 min, no known failures, nothing left running or in the temp directory. After the rename to ImmortalSwap a full run passed 124 of 125; the one failure was a test still expecting the old name in the tab title, corrected, and that scenario file then passed 10 of 10. The full suite was not run again after that one-line correction. |
 
 ## What is proven, and how
 
