@@ -128,9 +128,9 @@ Amendment 2 (the protocol fee as configuration), the bridge as the default venue
 | C2 | `packages/daemon`, `packages/protocol` | Console request: the rebalancer's warnings are not in the API. | The console cannot show them. |
 | C3 | `packages/daemon`, `packages/protocol` | `SwapDetail.last_error` is still free text (N5). | The console cannot act on it. |
 | T1 | `packages/daemon` | One intermittent failure of the API contract test: seen once, not reproduced in about 50 reruns, never seen in the end-to-end suite. Unexplained. | An unexplained failure in the package that holds the keys. |
-| D1 | `docs/DESIGN.md` (owner) | Decisions row "Price sources: a wXMR pool is a cross-check only" → the maker chooses its price sources (2026-11-26). | The design doc differs from what was built. |
-| D2 | `docs/DESIGN.md` (owner) | Decisions row "Protocol fee: 0.05% of each completed swap" and the two-chain table → 0.05% is the ceiling; no fee during the beta; admin-set, pinned per swap (2026-11-30). | Same. |
-| D3 | `docs/DESIGN.md` (owner) | "Liquidity rebalancing": venues listed with none preferred and the example's `mode`/venue list → the wXMR bridge is the default venue, in `approve` mode (2026-11-30). | Same. |
+| D1 (done 2026-12-01) | `docs/DESIGN.md` (owner) | Decisions row "Price sources: a wXMR pool is a cross-check only" → the maker chooses its price sources (2026-11-26). | The design doc differs from what was built. |
+| D2 (done 2026-12-01) | `docs/DESIGN.md` (owner) | Decisions row "Protocol fee: 0.05% of each completed swap" and the two-chain table → 0.05% is the ceiling; no fee during the beta; admin-set, pinned per swap (2026-11-30). | Same. |
+| D3 (done 2026-12-01) | `docs/DESIGN.md` (owner) | "Liquidity rebalancing": venues listed with none preferred and the example's `mode`/venue list → the wXMR bridge is the default venue, in `approve` mode (2026-11-30). | Same. |
 | F1 | owner, at deployment | Set the long-term fee and the caps before `freeze_config` / `renounceOwnership`; both are fixed for good afterwards. | Cannot be undone. |
 
 Still open from before: P1, P2, P4, P5, P6 (= N7), P7, P8 (cross-machine comparison, signing), P9, P10, P11 (= N8), P12 (real venue fixtures, Kraken), and N1 to N12.
